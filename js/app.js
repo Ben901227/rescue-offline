@@ -12,10 +12,11 @@ import * as edit from './views/editor.js';
 import * as admin from './views/admin.js';
 import * as casesettings from './views/casesettings.js';
 import * as directory from './views/directory.js';
+import * as report from './views/report.js';
 import { checkUpdate, applyUpdate } from './update.js';
 import * as cloud from './cloud.js';
 
-const views = { summary, map, gps, tasks, cases, settings, edit, admin, case: casesettings, list: directory };
+const views = { summary, map, gps, tasks, cases, settings, edit, admin, case: casesettings, list: directory, report };
 const viewEl = document.getElementById('view');
 
 const app = {
@@ -64,7 +65,7 @@ async function route({ keepScroll = false } = {}) {
   document.querySelectorAll('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tabName));
   active = views[name];
   window.scrollTo(0, 0);
-  if (!app.current && !['cases', 'gps', 'settings', 'edit', 'admin', 'list'].includes(name)) {
+  if (!app.current && !['cases', 'gps', 'settings', 'edit', 'admin', 'list', 'report'].includes(name)) {
     viewEl.innerHTML = `<div class="card empty"><p>尚未選擇案件</p><a class="btn primary" href="#/list">選擇案件</a></div>`;
     return;
   }
@@ -138,11 +139,15 @@ const SAFE_RERENDER = ['summary', 'tasks', 'cases', 'list'];
 // 背景更新時保持捲動位置，不要把正在看的人跳回頂端
 window.addEventListener('cloud-data', () => SAFE_RERENDER.includes(currentTab()) && route({ keepScroll: true }));
 let lastCloud = '';
+let lastRole = cloud.state.role;
 cloud.onChange((s) => {
   const key = `${s.user?.email}|${s.role}|${s.status}|${cloud.loginMsg}`;
   if (key === lastCloud) return;
   lastCloud = key;
-  if (currentTab() === 'cases') route({ keepScroll: true });
+  // 管理員頁面在角色讀到之前會先顯示「只有管理員」，角色確定後重畫
+  const roleChanged = s.role !== lastRole;
+  lastRole = s.role;
+  if (currentTab() === 'cases' || (roleChanged && ['report', 'admin'].includes(currentTab()))) route({ keepScroll: true });
 });
 cloud.start(app);
 

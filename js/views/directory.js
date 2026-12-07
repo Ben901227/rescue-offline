@@ -122,6 +122,7 @@ export async function render(el, app) {
       <div class="stack">
         <a class="btn" style="width:100%" href="#/edit?id=${encodeURIComponent(c.id)}">編輯案件資料</a>
         <a class="btn" style="width:100%" href="#/case?id=${encodeURIComponent(c.id)}">案件設定（裝備清單、無線電）</a>
+        ${isAdmin() ? `<a class="btn" style="width:100%" href="#/report?id=${encodeURIComponent(c.id)}">${icon('download', { size: 18 })}匯出（協勤紀錄／存檔）</a>` : ''}
         ${c._sync?.source !== 'cloud' && cloud.user ? '<button class="btn primary" style="width:100%" id="up">上傳到雲端，給全隊使用</button>' : ''}
         ${c._sync?.source === 'cloud' ? (isAdmin() ? '<button class="btn danger" style="width:100%" id="delCloud">從雲端刪除（全隊都會移除）</button>' : '') : '<button class="btn danger" style="width:100%" id="del">從這支手機刪除</button>'}
       </div>`);

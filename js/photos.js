@@ -97,6 +97,12 @@ export async function listPhotos(caseId) {
   }
 }
 
+// 匯出存檔用：讀不到就丟出錯誤（不像 listPhotos 回傳空陣列），並告訴呼叫端是不是離線快取（可能不完整）
+export async function listPhotosForExport(caseId) {
+  const snap = await getDocs(query(collection(fs, 'cases', caseId, 'photos'), orderBy('created')));
+  return { list: snap.docs.map((d) => ({ id: d.id, ...d.data() })), fromCache: snap.metadata.fromCache };
+}
+
 export async function deletePhoto(caseId, id) {
   await deleteDoc(doc(fs, 'cases', caseId, 'photos', id));
   log.info('照片', '刪除照片', id);
