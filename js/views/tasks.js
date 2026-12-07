@@ -1,4 +1,4 @@
-import { esc, has, confirmBox, toast } from '../ui.js';
+import { esc, has, confirmBox, toast, linkify } from '../ui.js';
 import { kv } from '../db.js';
 import { icon } from '../icons.js';
 import { routeLength } from '../lib/route.js';
@@ -63,7 +63,7 @@ export async function render(el, app) {
                         (t) => `<div class="team"><b>${esc(t.name)}</b>${t.channel ? ` <span class="chip muted">${esc(t.channel)}</span>` : ''}
                           ${t.members ? `<div class="who">${esc(t.members)}</div>` : ''}
                           ${t.area ? `<div>負責：${esc(t.area)}</div>` : ''}
-                          ${t.note ? `<div class="muted small">${esc(t.note)}</div>` : ''}</div>`
+                          ${t.note ? `<div class="muted small">${linkify(t.note)}</div>` : ''}</div>`
                       )
                       .join('')}
                   </details>`

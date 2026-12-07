@@ -98,3 +98,15 @@ test('archive docx footer unchanged', async () => {
   assert.ok(partXml(files, /^word\/footer\d*\.xml$/).includes('含個資，僅限隊內存檔'));
   assert.ok(!Object.keys(files).some((f) => /^word\/header\d*\.xml$/.test(f)) || !partXml(files, /^word\/header\d*\.xml$/).includes('東臺灣'));
 });
+
+test('網址在 Word 裡變成超連結', async () => {
+  const c = fullCase();
+  c.report = '集合\nhttps://www.google.com/maps?q=25.1,121.8&g_ep=x%3D 後面文字';
+  const blob = await toDocx(buildArchive(c, null, opts), lib, () => null);
+  const files = unzip(Buffer.from(await blob.arrayBuffer()));
+  const xml = files['word/document.xml'].toString('utf8');
+  const rels = files['word/_rels/document.xml.rels'].toString('utf8');
+  assert.ok(xml.includes('<w:hyperlink'), '有 w:hyperlink');
+  assert.ok(rels.includes('https://www.google.com/maps?q=25.1,121.8&amp;g_ep=x%3D'), 'rels 有完整網址');
+  assert.ok(xml.includes('> 後面文字<'), '網址後的文字另成一段');
+});
