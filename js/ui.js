@@ -33,11 +33,65 @@ export function sheet(html) {
   }
   bd.addEventListener('click', closeSheet);
   document.body.append(bd, el);
+  swipeToClose(el, bd);
   lastFocus = document.activeElement;
   el.setAttribute('tabindex', '-1');
   el.focus();
   document.addEventListener('keydown', onSheetKey);
   return el;
+}
+
+// 面板捲到最上面時往下拉：面板跟著手指走，放開時拉夠遠（或甩得夠快）就關掉。
+// 關閉走「點背景」，讓各面板自己的取消邏輯（例如 ask 回傳 null）照樣執行。
+function swipeToClose(el, bd) {
+  let startY = 0;
+  let startX = 0;
+  let startT = 0;
+  let dy = 0;
+  let mode = null; // null 還沒判斷、'drag' 拖面板、'scroll' 交給瀏覽器捲動
+  el.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1) { mode = 'scroll'; return; }
+    startY = e.touches[0].clientY;
+    startX = e.touches[0].clientX;
+    startT = e.timeStamp;
+    dy = 0;
+    mode = null;
+  }, { passive: true });
+  el.addEventListener('touchmove', (e) => {
+    if (mode === 'scroll') return;
+    const y = e.touches[0].clientY - startY;
+    const x = e.touches[0].clientX - startX;
+    if (mode === null) {
+      if (Math.abs(y) < 6 && Math.abs(x) < 6) return;
+      // 只有在最上面、往下、而且主要是垂直方向時才拖面板；文字框裡照常
+      const inField = e.target.closest('textarea, input[type="range"]');
+      mode = el.scrollTop <= 0 && y > 0 && Math.abs(y) > Math.abs(x) && !inField ? 'drag' : 'scroll';
+      if (mode === 'scroll') return;
+      el.style.transition = 'none';
+    }
+    dy = Math.max(0, y);
+    e.preventDefault(); // 擋掉 iOS 的回彈，避免面板內容跟著抖
+    el.style.transform = `translateY(${dy}px)`;
+    bd.style.opacity = String(Math.max(0.2, 1 - dy / (el.offsetHeight || 1)));
+  }, { passive: false });
+  const end = (e) => {
+    if (mode !== 'drag') return;
+    mode = null;
+    const v = dy / Math.max(1, e.timeStamp - startT); // px/ms
+    const close = dy > Math.min(120, el.offsetHeight * 0.3) || (v > 0.5 && dy > 30);
+    el.style.transition = 'transform .18s ease-out';
+    bd.style.transition = 'opacity .18s ease-out';
+    if (close) {
+      el.style.transform = 'translateY(100%)';
+      bd.style.opacity = '0';
+      setTimeout(() => bd.isConnected && bd.click(), 180);
+    } else {
+      el.style.transform = '';
+      bd.style.opacity = '';
+    }
+  };
+  el.addEventListener('touchend', end);
+  el.addEventListener('touchcancel', end);
 }
 
 let lastFocus = null;

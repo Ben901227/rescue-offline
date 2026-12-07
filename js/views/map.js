@@ -130,6 +130,17 @@ export async function render(el, app) {
     });
   }
 
+  // 把地圖移到指定的幾份航跡（含航點）；用資料算範圍，隱藏中的航跡也算得到
+  function focusTracks(list) {
+    const b = L.latLngBounds([]);
+    for (const t of list) {
+      for (const tr of t.data.tracks) for (const p of tr.points) b.extend([p[0], p[1]]);
+      for (const w of t.data.waypoints) b.extend([w.lat, w.lng]);
+    }
+    if (b.isValid()) map.fitBounds(b, { padding: [30, 30], maxZoom: 16 });
+    return b.isValid();
+  }
+
   // 搜救路線（存在案件 JSON 的 routes，儲存時上傳 Drive 與全隊共享）
   const routeById = {};
   let drawing = null; // 規劃中的路線 { id, points: [[lat, lng]], base }
@@ -454,7 +465,7 @@ export async function render(el, app) {
       <h2>航跡與標記</h2>
       <div id="trackList">${
         tracks.length
-          ? tracks.map((t) => `<label class="check"><input type="checkbox" data-track="${esc(t.id)}" ${t.hidden ? '' : 'checked'}><button type="button" class="track-swatch" data-trackcolor="${esc(t.id)}" style="background:${trackColor(t)}" aria-label="更換「${esc(t.name)}」的顏色" title="更換顏色"></button><span style="flex:1;min-width:0">${esc(t.name)}<br><span class="muted small">${trackInfo(t)}</span></span>${canShare && !t.cloudId ? `<button class="btn small" data-sharetrack="${esc(t.id)}">分享給全隊</button>` : ''}<button type="button" class="btn small" data-dltrack="${esc(t.id)}" aria-label="下載「${esc(t.name)}」GPX" title="下載 GPX">${icon('download')}</button>${canDelete(t) ? `<button class="btn small danger" data-deltrack="${esc(t.id)}">刪除</button>` : ''}</label>`).join('')
+          ? tracks.map((t) => `<label class="check"><input type="checkbox" data-track="${esc(t.id)}" ${t.hidden ? '' : 'checked'}><button type="button" class="track-swatch" data-trackcolor="${esc(t.id)}" style="background:${trackColor(t)}" aria-label="更換「${esc(t.name)}」的顏色" title="更換顏色"></button><span style="flex:1;min-width:0">${esc(t.name)}<br><span class="muted small">${trackInfo(t)}</span></span>${canShare && !t.cloudId ? `<button class="btn small" data-sharetrack="${esc(t.id)}">分享給全隊</button>` : ''}<button type="button" class="btn small" data-gotrack="${esc(t.id)}" aria-label="移到「${esc(t.name)}」" title="移到這份航跡">${icon('locate')}</button><button type="button" class="btn small" data-dltrack="${esc(t.id)}" aria-label="下載「${esc(t.name)}」GPX" title="下載 GPX">${icon('download')}</button>${canDelete(t) ? `<button class="btn small danger" data-deltrack="${esc(t.id)}">刪除</button>` : ''}</label>`).join('')
           : '<p class="muted">尚未匯入航跡</p>'
       }</div>
       <div class="btn-row" style="margin-top:10px"><button class="btn primary" id="importTrack">匯入 GPX / KML</button>${tracks.length >= 2 ? '<button class="btn" id="mergeTrack">合併航跡</button>' : ''}</div>
@@ -474,6 +485,7 @@ export async function render(el, app) {
       if (!files.length) return;
       closeSheet();
       const ok = [];
+      const added = [];
       const failed = [];
       const notShared = [];
       for (const file of files) {
@@ -483,6 +495,7 @@ export async function render(el, app) {
           const t = { caseId: c.id, name: file.name.replace(/\.(gpx|kml)$/i, ''), data, added: new Date().toISOString() };
           t.id = await db.put('tracks', t);
           ok.push(file.name);
+          added.push(t);
           const r = canShare ? await shareTrack(t) : null;
           if (r && !r.uploaded) notShared.push(r.reason);
         } catch (e) {
@@ -491,7 +504,8 @@ export async function render(el, app) {
         }
       }
       await drawTracks();
-      if (ok.length && trackLayer.getLayers().length) map.fitBounds(trackLayer.getBounds(), { padding: [30, 30] });
+      // 只框剛匯入的這幾份，不被案件裡其他航跡拉遠
+      focusTracks(added);
       const head = files.length === 1 ? `已匯入 ${ok[0] || ''}` : `已匯入 ${ok.length} 個檔案`;
       const parts = [];
       if (ok.length) parts.push(canShare && !notShared.length ? `${head}，並分享給全隊` : head);
@@ -585,6 +599,19 @@ export async function render(el, app) {
             drawTracks();
           };
         });
+      };
+    });
+    s.querySelectorAll('[data-gotrack]').forEach((b) => {
+      b.onclick = async (e) => {
+        e.preventDefault();
+        const t = tracks.find((x) => String(x.id) === b.dataset.gotrack);
+        closeSheet();
+        if (t.hidden) {
+          t.hidden = false;
+          await db.put('tracks', t);
+          await drawTracks();
+        }
+        if (!focusTracks([t])) toast('這份航跡沒有座標');
       };
     });
     s.querySelectorAll('[data-deltrack]').forEach((b) => {
