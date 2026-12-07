@@ -134,6 +134,23 @@ test('assist: offline with no usable photos still warns photos may be missing', 
   assert.ok(!pics.blocks.some((b) => b.type === 'figures'));
 });
 
+test('archive: found written as plain text is kept', () => {
+  const c = fullCase();
+  c.found = '10/13 由消防尋獲';
+  const s = section(buildArchive(c, [], opts), '發現失聯者');
+  assert.ok(s && s.blocks.some((b) => b.type === 'text' && b.text === '10/13 由消防尋獲'));
+});
+
+test('assist: headcount is the largest day, full-width digits count', () => {
+  const c = fullCase();
+  c.log = [
+    { date: '10/12', personnel: '１２人', entries: [] },
+    { date: '10/13', personnel: '3 人', entries: [] },
+  ];
+  const m = buildAssistReport(c, [], opts);
+  assert.ok(m.subtitle.includes('12 人協勤'), m.subtitle);
+});
+
 test('weird shapes do not crash', () => {
   const c = fullCase();
   c.meta.assembly = '06:00 集合';

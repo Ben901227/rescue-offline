@@ -84,15 +84,18 @@ function blockHtml(b) {
 function reportHtml(m) {
   const opening =
     m.kind === 'assist'
-      ? `${m.header ? `<p class="report-header">${esc(m.header)}</p>` : ''}
-         ${m.org ? `<p class="report-org">${esc(m.org)}</p>` : ''}
+      ? `${m.org ? `<p class="report-org">${esc(m.org)}</p>` : ''}
          <h1>${esc(m.title)}</h1>
          ${m.subtitle ? `<p class="report-subtitle">${esc(m.subtitle)}</p>` : ''}`
       : `<h1>${esc(m.title)}</h1><p class="report-notice">${esc(m.notice)}</p>${fieldsHtml(m.cover)}`;
-  return `<article class="report report-${m.kind}">
-    ${opening}
-    ${m.sections.map((s) => `<section><h2>${esc(s.title)}</h2>${s.blocks.map(blockHtml).join('')}</section>`).join('')}
-  </article>`;
+  const body = `${opening}
+    ${m.sections.map((s) => `<section><h2>${esc(s.title)}</h2>${s.blocks.map(blockHtml).join('')}</section>`).join('')}`;
+  // 頁首要每頁都印：放進外框表格的 thead，瀏覽器列印時會在每一頁重複（跟 Word 的頁首一樣）
+  if (!m.header) return `<article class="report report-${m.kind}">${body}</article>`;
+  return `<article class="report report-${m.kind}"><table class="report-frame">
+    <thead><tr><td><p class="report-header">${esc(m.header)}</p></td></tr></thead>
+    <tbody><tr><td>${body}</td></tr></tbody>
+  </table></article>`;
 }
 
 export async function render(el) {

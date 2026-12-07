@@ -228,16 +228,17 @@ export function buildArchive(c, photos, { exportedAt, exportedBy, version, photo
       rowsOf('checklist', c.checklist).flatMap((g) => titled(g.group || '（未分類）', list(arr(g.items).map((it) => (isObj(it) ? it.text : it)))))
     ),
     section('發現失聯者', [
-      f
-        ? fields([
+      // 舊資料可能只寫一段文字，照原樣放，不能漏掉
+      !isObj(f)
+        ? text(f)
+        : fields([
             ['發現時間', f.time],
             ['座標', f.lat != null && f.lng != null ? coordText(f.lat, f.lng) : ''],
             ['距 IPP', f.distanceFromIpp],
             ['狀況', f.condition],
             ['經過', f.narrative],
             ['紀錄者', f.by],
-          ])
-        : null,
+          ]),
     ]),
     section('行後檢討', [
       c.debrief && typeof c.debrief === 'object'
@@ -309,10 +310,9 @@ export function buildAssistReport(c, photos, { exportedAt, photosPartial = false
   const f = isObj(c.found) ? c.found : null;
   const logs = arr(c.log).filter(isObj);
 
-  const people = logs
-    .map((l) => str(l.personnel).match(/(\d+)\s*人/))
-    .filter(Boolean)
-    .at(-1)?.[1];
+  // 取出勤人數最多的那一天（全形數字先轉半形）；每天人數不同時，最後一天常常只剩少數人
+  const counts = logs.map((l) => +(halfWidth(str(l.personnel)).match(/(\d+)\s*人/)?.[1] || 0));
+  const people = counts.length ? Math.max(...counts) : 0;
   const subtitle = [zhDate(f?.time) || zhDate(m.reportDate), m.location, people ? `${people} 人協勤` : ''].filter(Boolean).join('　');
 
   const entry = (t) => {
