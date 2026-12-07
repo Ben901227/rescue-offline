@@ -4,7 +4,7 @@ import { icon } from '../icons.js';
 import { routeLength } from '../lib/route.js';
 import { fmtDist } from '../markers.js';
 import { state as cloud } from '../cloud.js';
-import { listPhotos, deletePhoto, photoUrl, openLightbox, releaseUrls, pickAndUpload } from '../photos.js';
+import { listPhotos, deletePhoto, photoImg, openLightbox, releaseUrls, pickAndUpload } from '../photos.js';
 
 // 路線圖：別的 App 截的航跡／規劃圖，存成 kind=route 的照片。每張列出說明，上傳者或管理員可刪。
 let routePhotos = [];
@@ -15,7 +15,7 @@ async function loadRoutePhotos(el, c) {
   box.innerHTML = routePhotos.length
     ? `<ul class="photo-admin">${routePhotos
         .map(
-          (p) => `<li><button type="button" class="thumb" data-photo-view="${esc(p.id)}" aria-label="放大路線圖${p.caption ? `：${esc(p.caption)}` : ''}"><img src="${photoUrl(p)}" alt=""></button>
+          (p) => `<li><button type="button" class="thumb" data-photo-view="${esc(p.id)}" aria-label="放大路線圖${p.caption ? `：${esc(p.caption)}` : ''}">${photoImg(p)}</button>
             <span style="flex:1;min-width:0">${esc(p.caption || '（沒有說明）')}
             <br><span class="muted small">${esc((p.created || '').slice(0, 10))}・${esc((p.by || '').split('@')[0])}</span></span>
             <button type="button" class="btn small danger" data-photo-del="${esc(p.id)}" aria-label="刪除路線圖">${icon('x')}</button></li>`

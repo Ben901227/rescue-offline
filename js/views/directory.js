@@ -5,7 +5,7 @@ import { icon } from '../icons.js';
 import { db, kv } from '../db.js';
 import { caseStatus } from '../lib/caseSchema.js';
 import { isAdmin, deleteCase, saveAndUpload, state as cloud } from '../cloud.js';
-import { listPhotos, photoUrl, releaseUrls } from '../photos.js';
+import { listPhotos, photoImg, releaseUrls } from '../photos.js';
 
 const FILTERS = [
   ['all', '全部'],
@@ -86,7 +86,7 @@ export async function render(el, app) {
       if (c._sync?.source !== 'cloud') continue;
       const p = (await listPhotos(c.id)).find((x) => x.kind === 'subject');
       const box = list.querySelector(`[data-photo-for="${CSS.escape(c.id)}"]`);
-      if (p && box) box.innerHTML = `<img src="${photoUrl(p)}" alt="">`;
+      if (p && box) box.innerHTML = photoImg(p);
     }
   }
 

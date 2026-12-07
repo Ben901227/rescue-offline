@@ -6,7 +6,7 @@ import { parseTrackFile, toGpx, mergeTracks } from '../lib/gpx.js';
 import { routeLength, ROUTE_COLORS } from '../lib/route.js';
 import { validateCase } from '../lib/caseSchema.js';
 import { saveAndUpload, shareTrack, deleteTrack, setTrackColor, email, isAdmin, state as cloud, onChange as onCloudChange } from '../cloud.js';
-import { listPhotos, photoUrl, openLightbox, releaseUrls, pickAndUpload } from '../photos.js';
+import { listPhotos, photoImg, sensLabel, openLightbox, releaseUrls, pickAndUpload } from '../photos.js';
 import * as log from '../log.js';
 import { subscribe } from '../geo.js';
 import { caseMarkers, setMarkerCoords, clearMarkerCoords, addPoint, deletePoint, TYPE_LABEL, fmtDist } from '../markers.js';
@@ -86,7 +86,7 @@ export async function render(el, app) {
     photos = (await listPhotos(c.id)).filter((p) => p.lat != null);
     for (const p of photos) {
       L.marker([p.lat, p.lng], { icon: L.divIcon({ className: '', html: `<div class="pin photo">${icon('camera', { size: 14 })}</div>`, iconSize: [26, 26], iconAnchor: [13, 13], popupAnchor: [0, -12] }) })
-        .bindPopup(`<button type="button" class="popup-photo" data-photo-open="${esc(p.id)}" aria-label="放大照片"><img src="${photoUrl(p)}" alt=""></button>${p.caption ? `<br><b>${esc(p.caption)}</b>` : ''}<br><span class="muted small">${esc((p.created || '').replace('T', ' ').slice(0, 16))}・${esc((p.by || '').split('@')[0])}</span>`)
+        .bindPopup(`<button type="button" class="popup-photo" data-photo-open="${esc(p.id)}" aria-label="放大照片${sensLabel(p)}">${photoImg(p)}</button>${p.caption ? `<br><b>${esc(p.caption)}</b>` : ''}<br><span class="muted small">${esc((p.created || '').replace('T', ' ').slice(0, 16))}・${esc((p.by || '').split('@')[0])}</span>`)
         .addTo(photoLayer);
     }
   }

@@ -10,7 +10,7 @@ import { parseCoordinate, wgs84ToTwd97 } from '../lib/twd97.js';
 import { pickPoint, pickBounds } from '../mapPicker.js';
 import { TYPE_LABEL } from '../markers.js';
 import { saveAndUpload, state as cloud } from '../cloud.js';
-import { listPhotos, deletePhoto, photoUrl, openLightbox, releaseUrls, pickAndUpload } from '../photos.js';
+import { listPhotos, deletePhoto, setSensitive, photoImg, sensLabel, openLightbox, releaseUrls, pickAndUpload } from '../photos.js';
 
 const MARKER_TYPES = ['ipp', 'camp', 'cp', 'poi'];
 const DRAFT_KEY = 'editorDraft';
@@ -288,9 +288,10 @@ export async function render(el, app) {
   };
 
   let photos = [];
-  const photoItem = (p) => `<li><button type="button" class="thumb" data-photo-view="${esc(p.id)}" aria-label="放大"><img src="${photoUrl(p)}" alt=""></button>
-              <span style="flex:1;min-width:0">${esc(p.caption || '')}
+  const photoItem = (p) => `<li><button type="button" class="thumb" data-photo-view="${esc(p.id)}" aria-label="放大${sensLabel(p)}">${photoImg(p)}</button>
+              <span style="flex:1;min-width:0">${p.sensitive ? '<span class="chip warn">敏感</span> ' : ''}${esc(p.caption || '')}
               <br><span class="muted small">${esc((p.created || '').slice(0, 10))}・${esc((p.by || '').split('@')[0])}</span></span>
+              <button type="button" class="btn small" data-photo-sens="${esc(p.id)}" aria-pressed="${p.sensitive ? 'true' : 'false'}" aria-label="${p.sensitive ? '取消敏感標記' : '標為敏感照片'}" title="${p.sensitive ? '取消敏感標記' : '標為敏感照片'}">${icon('eyeOff')}</button>
               <button type="button" class="btn small danger" data-photo-del="${esc(p.id)}" aria-label="刪除照片">${icon('x')}</button></li>`;
 
   async function drawPhotos() {
@@ -319,12 +320,23 @@ export async function render(el, app) {
     });
   }
   root.addEventListener('click', async (e) => {
-    const pb = e.target.closest('[data-photo-add],[data-photo-view],[data-photo-del]');
+    const pb = e.target.closest('[data-photo-add],[data-photo-view],[data-photo-del],[data-photo-sens]');
     if (!pb) return;
     if (pb.dataset.photoView) {
       const p = photos.find((x) => x.id === pb.dataset.photoView);
       const group = (x) => (x.kind === 'subject' ? 'subject' : x.kind === 'route' ? 'route' : 'scene');
       return p && openLightbox(p, photos.filter((x) => group(x) === group(p)));
+    }
+    if (pb.dataset.photoSens) {
+      const p = photos.find((x) => x.id === pb.dataset.photoSens);
+      if (!p) return;
+      try {
+        await setSensitive(original.id, p.id, !p.sensitive);
+        toast(p.sensitive ? '已取消敏感標記' : '已標為敏感照片，全隊看到的都會先遮住');
+      } catch (err) {
+        return toast(`更新失敗：${err.message}`, 5000);
+      }
+      return drawPhotos();
     }
     if (pb.dataset.photoDel) {
       if (!(await confirmBox('刪除這張照片？全隊都會移除。'))) return;
