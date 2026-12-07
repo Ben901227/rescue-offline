@@ -1,7 +1,7 @@
 // 照片：手機上先壓縮（長邊 1280px、約 300KB 內＋縮圖），存在 Firestore 的 cases/{id}/photos。
 // 看過或同步過的照片留在手機的離線快取，沒網路也能看。
 import { fs, email, state } from './cloud.js';
-import { esc, pickFile, toast, ask } from './ui.js';
+import { esc, pickFiles, toast, ask, sheet, closeSheet } from './ui.js';
 import { icon } from './icons.js';
 import * as log from './log.js';
 import { collection, doc, getDocs, setDoc, deleteDoc, query, orderBy, Bytes } from '../vendor/firebase/firebase.js';
@@ -308,8 +308,86 @@ export function bindThumbs(container, list) {
   });
 }
 
-// 選照片（或拍照）→ 壓縮 → 上傳；回傳是否有上傳
+// 一次選多張：每張一列，縮圖＋說明＋敏感勾選。回傳 [{ file, caption, sensitive }]，取消回傳 null
+function batchSheet(files, { kind, caption = '', placeholder }) {
+  const canMark = kind !== 'route';
+  const thumbs = files.map((f) => URL.createObjectURL(f));
+  return new Promise((resolve) => {
+    const s = sheet(`
+      <h2>上傳 ${files.length} 張${KIND_LABEL[kind] || ''}照片</h2>
+      <p class="muted small">每張可以寫自己的說明${canMark ? '；遺體、傷勢等照片請勾「敏感照片」，全隊看到時會先遮住' : ''}。</p>
+      <form id="batchForm">
+        <div class="fld"><label for="batchAll">全部套用同一個說明（可留空）</label>
+          <div class="cl-row"><input type="text" id="batchAll" placeholder="${esc(placeholder)}" autocomplete="off">
+          <button type="button" class="btn small" id="batchApply">套用</button></div></div>
+        ${files
+          .map(
+            (f, i) => `<div class="batch-row">
+              <img src="${thumbs[i]}" alt="第 ${i + 1} 張">
+              <div class="batch-fields">
+                <label for="batchCap${i}" class="small muted">第 ${i + 1} 張・${esc(f.name)}</label>
+                <input type="text" id="batchCap${i}" data-cap="${i}" value="${esc(caption)}" placeholder="${esc(placeholder)}" autocomplete="off">
+                ${canMark ? `<label class="check batch-sens"><input type="checkbox" data-sens="${i}"><span>敏感照片</span></label>` : ''}
+              </div>
+            </div>`
+          )
+          .join('')}
+        <div class="btn-row" style="margin-top:12px">
+          <button type="submit" class="btn primary">上傳 ${files.length} 張</button>
+          <button type="button" class="btn" id="batchCancel">取消</button>
+        </div>
+      </form>`);
+    let done = false;
+    const finish = (v) => {
+      if (done) return;
+      done = true;
+      closeSheet();
+      thumbs.forEach((u) => URL.revokeObjectURL(u));
+      resolve(v);
+    };
+    s.querySelector('#batchApply').onclick = () => {
+      const v = s.querySelector('#batchAll').value;
+      s.querySelectorAll('[data-cap]').forEach((inp) => (inp.value = v));
+    };
+    s.querySelector('#batchForm').onsubmit = (e) => {
+      e.preventDefault();
+      finish(
+        files.map((file, i) => ({
+          file,
+          caption: s.querySelector(`[data-cap="${i}"]`).value.trim(),
+          sensitive: !!s.querySelector(`[data-sens="${i}"]`)?.checked,
+        }))
+      );
+    };
+    s.querySelector('#batchCancel').onclick = () => finish(null);
+    document.querySelector('.sheet-backdrop')?.addEventListener('click', () => finish(null));
+  });
+}
+
+// 依序上傳多張，顯示進度；回傳成功張數
+async function uploadBatch(caseId, kind, items, { lat = null, lng = null } = {}) {
+  let ok = 0;
+  const failed = [];
+  for (const [i, it] of items.entries()) {
+    toast(`壓縮並上傳中… ${i + 1}／${items.length}`, 20000);
+    try {
+      await addPhoto(caseId, it.file, { kind, caption: it.caption, lat, lng, sensitive: it.sensitive });
+      ok++;
+    } catch (err) {
+      failed.push(`第 ${i + 1} 張：${err.message}`);
+    }
+  }
+  if (failed.length) toast(`${ok} 張已上傳，${failed.length} 張失敗（${failed.join('；')}）`, 6000);
+  else toast(navigator.onLine ? `${ok} 張照片已上傳` : `${ok} 張照片已存在手機，連線後上傳`);
+  return ok;
+}
+
+// 選照片（可一次選多張）或拍照 → 填說明 → 壓縮 → 上傳；回傳是否有上傳
 export async function pickAndUpload(caseId, kind, { caption, lat = null, lng = null, camera = false, placeholder = '例如：發現腳印' } = {}) {
+  if (!state.user) {
+    toast('請先登入才能上傳照片');
+    return false;
+  }
   let file;
   if (camera) {
     file = await new Promise((resolve) => {
@@ -321,7 +399,14 @@ export async function pickAndUpload(caseId, kind, { caption, lat = null, lng = n
       input.click();
     });
   } else {
-    file = await pickFile('image/*');
+    const files = await pickFiles('image/*');
+    if (!files.length) return false;
+    if (files.length > 1) {
+      const items = await batchSheet(files, { kind, caption: caption ?? (kind === 'subject' ? '失聯者照片' : ''), placeholder });
+      if (!items) return false;
+      return (await uploadBatch(caseId, kind, items, { lat, lng })) > 0;
+    }
+    file = files[0];
   }
   if (!file) return false;
   // 路線圖不會是敏感內容，不問
