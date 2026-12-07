@@ -1,5 +1,5 @@
 // 改了任何 App 檔案就把版本號 +1，手機下次連線時會更新快取。
-const VERSION = 'v0.0.34';
+const VERSION = 'v0.0.35';
 const SHELL_CACHE = `shell-${VERSION}`;
 const TILE_CACHE = 'tiles-v1';
 const TILE_HOSTS = ['tile.happyman.idv.tw', 'wmts.nlsc.gov.tw'];
@@ -51,7 +51,10 @@ const SHELL = [
   'js/views/report.js',
   'js/lib/report.js',
   'js/export/docx.js',
+  'js/export/pdf.js',
+  'js/export/pdfRender.js',
   'vendor/docx/docx.mjs',
+  'vendor/html2canvas/html2canvas.esm.js',
   'vendor/leaflet/leaflet.js',
   'vendor/leaflet/leaflet.css',
   'vendor/leaflet/images/layers.png',

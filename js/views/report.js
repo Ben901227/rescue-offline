@@ -10,6 +10,7 @@ import { db } from '../db.js';
 import { normalizeCase } from '../lib/caseSchema.js';
 import { buildArchive, buildAssistReport } from '../lib/report.js';
 import { toDocx } from '../export/docx.js';
+import { renderPdf } from '../export/pdfRender.js';
 import { isAdmin, state as cloud } from '../cloud.js';
 import { listPhotosForExport, photoUrl, releaseUrls } from '../photos.js';
 import { APP_VERSION } from '../version.js';
@@ -27,6 +28,9 @@ const TYPES = {
     hint: '內容含失聯者與通報人個資、敏感照片，只在隊內存檔，不要外傳。',
   },
 };
+// iPhone 主畫面 App 不能列印（window.print() 沒反應），改在 App 裡畫成 PDF。網址加 &pdf=image 可在電腦上試這條路。
+const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || !!navigator.standalone;
 let restoreTitle = null;
 // 每次 render 拿一個號碼；await 回來時號碼不同（換頁、切換種類）就放棄，不蓋掉後來的畫面
 let renderToken = 0;
@@ -111,6 +115,7 @@ export async function render(el) {
   const id = params.get('id');
   const type = TYPES[params.get('type')] ? params.get('type') : 'assist';
   const T = TYPES[type];
+  const imagePdf = params.get('pdf') === 'image' || (isIOS() && isStandalone());
   // 先清掉畫面：切換種類時舊的「下載 Word」不能還按得到（以免把存檔版當協勤紀錄送出）
   el.innerHTML = `<p class="muted" style="text-align:center">整理${esc(T.label)}中…</p>`;
   const raw = id && (await db.get('cases', id));
@@ -150,10 +155,15 @@ export async function render(el) {
         .join('')}</div>
       <p class="small ${type === 'assist' ? '' : 'muted'}">${esc(T.hint)}</p>
       <div class="btn-row">
-        <button type="button" class="btn primary" id="printPdf">${icon('download', { size: 18 })}列印／儲存為 PDF</button>
+        <button type="button" class="btn primary" id="printPdf">${icon('download', { size: 18 })}${imagePdf ? '產生 PDF' : '列印／儲存為 PDF'}</button>
+        <button type="button" class="btn primary" id="sharePdf" hidden>${icon('download', { size: 18 })}分享／儲存 PDF</button>
         <button type="button" class="btn" id="saveDocx">${icon('download', { size: 18 })}下載 Word</button>
       </div>
-      <p class="small muted">PDF：在列印畫面的「目的地」選「儲存為 PDF」。iPhone 在列印畫面點分享 →「儲存到檔案」。</p>
+      <p class="small muted">${
+        imagePdf
+          ? 'PDF：按「產生 PDF」，好了再按「分享／儲存 PDF」，選「儲存到檔案」。每頁是圖片，文字不能選取。'
+          : 'PDF：在列印畫面的「目的地」選「儲存為 PDF」。iPhone 在列印畫面點分享 →「儲存到檔案」。'
+      }</p>
     </div>
     ${reportHtml(model)}`;
 
@@ -171,7 +181,9 @@ export async function render(el) {
     };
   });
 
-  el.querySelector('#printPdf').onclick = () => {
+  const pdfBtn = el.querySelector('#printPdf');
+  if (imagePdf) pdfBtn.onclick = () => makeImagePdf(el, model, T, c, pdfBtn, stale);
+  else pdfBtn.onclick = () => {
     const old = document.title;
     document.title = model.fileBase;
     restoreTitle = () => {
@@ -200,6 +212,47 @@ export async function render(el) {
       docxBtn.disabled = false;
     }
   };
+}
+
+// 不能列印時：在 App 裡畫成 PDF。產生要幾秒，iOS 的分享選單一定要使用者再按一下才叫得出來，所以好了之後換成「分享／儲存 PDF」按鈕。
+async function makeImagePdf(el, model, T, c, pdfBtn, stale) {
+  pdfBtn.disabled = true;
+  const label = pdfBtn.innerHTML;
+  try {
+    const { default: html2canvas } = await import('../../vendor/html2canvas/html2canvas.esm.js');
+    const article = el.querySelector('article.report');
+    const blob = await renderPdf(article, model, html2canvas, {
+      onProgress: (n, total) => {
+        pdfBtn.textContent = `PDF 產生中… ${n}/${total} 頁`;
+      },
+    });
+    if (stale()) return;
+    const name = `${model.fileBase}.pdf`;
+    const file = new File([blob], name, { type: 'application/pdf' });
+    log.info('匯出', `${T.label} PDF（App 內產生）`, `${c.meta.name}・${Math.round(blob.size / 1024)} KB`);
+    const shareBtn = el.querySelector('#sharePdf');
+    pdfBtn.hidden = true;
+    shareBtn.hidden = false;
+    toast('PDF 好了，按「分享／儲存 PDF」');
+    shareBtn.onclick = async () => {
+      if (navigator.canShare?.({ files: [file] })) {
+        try {
+          await navigator.share({ files: [file], title: model.title });
+        } catch (e) {
+          if (e.name !== 'AbortError') {
+            log.warn('匯出', 'PDF 分享失敗', e.message);
+            toast(`分享失敗：${e.message}`, 5000);
+          }
+        }
+      } else downloadFile(name, blob, 'application/pdf');
+    };
+  } catch (e) {
+    log.warn('匯出', 'PDF 產生失敗', e.message);
+    if (!stale()) toast(`PDF 產生失敗：${e.message}`, 5000);
+  } finally {
+    pdfBtn.disabled = false;
+    pdfBtn.innerHTML = label;
+  }
 }
 
 export function destroy() {
