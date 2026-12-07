@@ -76,6 +76,7 @@ node tools/compare-viewshed.mjs <DEM.tif> <QGIS結果.tif> <緯度> <經度>
 
 - 內容整理在 [js/lib/report.js](js/lib/report.js)（`buildAssistReport`、`buildArchive`），PDF 與 Word 共用同一份內容。
 - PDF：`#/report?id=…` 頁面就是列印版面，按「列印／儲存為 PDF」用瀏覽器存檔，不用內嵌中文字型。
+- iPhone 主畫面 App 不能列印（`window.print()` 沒反應），改成 App 內產生 PDF：[js/export/pdfRender.js](js/export/pdfRender.js) 用 [vendor/html2canvas](vendor/html2canvas/README.txt)（1.4.1）把匯出頁逐頁畫成圖片（分頁點避開段落、表格列、照片），[js/export/pdf.js](js/export/pdf.js) 組成 A4 PDF，再用分享選單存檔。電腦上網址加 `&pdf=image` 可以試這條路。
 - Word：[js/export/docx.js](js/export/docx.js) 用 [vendor/docx](vendor/docx/README.txt)（docx 9.16.0）在手機上產生 .docx，按下時才載入。
 
 ## 裝備清單

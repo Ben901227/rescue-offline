@@ -474,3 +474,13 @@ input[type="search"] { -webkit-appearance: none; appearance: none; }
   .report-sens img { display: block !important; }
   .report-sens .sens-cover { display: none !important; }
 }
+
+/* iPhone 主畫面 App 在 App 內產生 PDF（js/export/pdfRender.js）：畫面外的複本，樣式跟上面的列印版一樣 */
+.pdf-render { background: #fff; color: #000; }
+.pdf-render .report { border: 0; border-radius: 0; padding: 0; margin: 0; max-width: none; background: #fff; color: #000; }
+.pdf-render .report th, .pdf-render .report td { border-color: #999; }
+.pdf-render .report .report-frame > thead > tr > td, .pdf-render .report .report-frame > tbody > tr > td { border: 0; }
+.pdf-render .report thead th, .pdf-render .report .kv-table th { background: #eee; }
+.pdf-render .report .muted { color: #555; }
+.pdf-render .report h1, .pdf-render .report h2, .pdf-render .report h3 { color: #000; }
+.pdf-render .report-notice { color: #c00; }
