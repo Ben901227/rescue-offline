@@ -1,4 +1,4 @@
-import { esc, has, nl2br } from '../ui.js';
+import { esc, has, nl2br, linkify } from '../ui.js';
 import { icon } from '../icons.js';
 import { caseStatus } from '../lib/caseSchema.js';
 import { wgs84ToTwd97 } from '../lib/twd97.js';
@@ -122,7 +122,7 @@ function subjectCard(c) {
         ${s.phone ? `<dt>手機</dt><dd class="mono">${esc(s.phone)}</dd>` : ''}
         ${(s.social || []).map((x) => `<dt>${esc(x.type)}</dt><dd>${/^https?:/.test(x.value) ? `<a href="${esc(x.value)}" target="_blank" rel="noopener">${esc(x.value.replace(/^https?:\/\/(www\.)?/, ''))}</a>` : esc(x.value)}</dd>`).join('')}
       </dl>
-      ${has(s.notes) ? `<h3 style="margin:12px 0 6px">質性分析</h3>${s.notes.map((n) => `<div class="quote">${esc(n.text)}<cite>— ${esc(n.source)}</cite></div>`).join('')}` : ''}`
+      ${has(s.notes) ? `<h3 style="margin:12px 0 6px">質性分析</h3>${s.notes.map((n) => `<div class="quote">${nl2br(n.text)}<cite>— ${esc(n.source)}</cite></div>`).join('')}` : ''}`
   );
 }
 
@@ -161,21 +161,21 @@ function contactsCard(c) {
   return fold(
     'contacts',
     '聯絡窗口',
-    people.map((p) => `<div class="tel"><div><b>${esc(p.name)}</b>${p.note ? `<br><span class="muted small">${esc(p.note)}</span>` : ''}<br><span class="mono">${esc(p.phone)}</span></div>${telLink(p.phone)}</div>`).join('')
+    people.map((p) => `<div class="tel"><div><b>${esc(p.name)}</b>${p.note ? `<br><span class="muted small">${linkify(p.note)}</span>` : ''}<br><span class="mono">${esc(p.phone)}</span></div>${telLink(p.phone)}</div>`).join('')
   );
 }
 
 function timelineCard(c) {
   const items = [
-    ...c.itinerary.map((d) => ({ cls: 'plan', when: `${d.day} ${d.date}`, tag: '原定行程', body: `<p>${esc(d.plan)}</p>` })),
+    ...c.itinerary.map((d) => ({ cls: 'plan', when: `${d.day} ${d.date}`, tag: '原定行程', body: `<p>${nl2br(d.plan)}</p>` })),
     ...c.log.map((l) => ({
       cls: 'search',
       when: l.date,
       tag: '搜救紀錄',
-      body: `${l.personnel ? `<p class="muted small">出勤：${esc(l.personnel)}</p>` : ''}<ul>${(l.entries || []).map((e) => `<li>${esc(e)}</li>`).join('')}</ul>${l.meeting ? `<p class="small" style="margin-top:4px"><b>晚會：</b>${esc(l.meeting)}</p>` : ''}`,
+      body: `${l.personnel ? `<p class="muted small">出勤：${esc(l.personnel)}</p>` : ''}<ul>${(l.entries || []).map((e) => `<li>${linkify(e)}</li>`).join('')}</ul>${l.meeting ? `<p class="small" style="margin-top:4px"><b>晚會：</b>${nl2br(l.meeting)}</p>` : ''}`,
     })),
   ];
-  if (c.found?.time) items.push({ cls: 'found', when: c.found.time, tag: '尋獲', body: `<p>${esc(c.found.narrative || '')}</p>` });
+  if (c.found?.time) items.push({ cls: 'found', when: c.found.time, tag: '尋獲', body: `<p>${nl2br(c.found.narrative || '')}</p>` });
   if (!items.length) return '';
   return fold(
     'timeline',
@@ -215,7 +215,7 @@ function searchLogCard(c) {
           .map(
             (l) => `<li><div class="when">${esc(l.date)}</div>
               ${l.personnel ? `<p class="muted small">出勤：${esc(l.personnel)}</p>` : ''}
-              ${has(l.entries) ? `<ul>${l.entries.map((e) => `<li>${esc(e)}</li>`).join('')}</ul>` : ''}
+              ${has(l.entries) ? `<ul>${l.entries.map((e) => `<li>${linkify(e)}</li>`).join('')}</ul>` : ''}
               ${l.meeting ? `<p class="small" style="margin-top:4px"><b>晚會：</b>${nl2br(l.meeting)}</p>` : ''}</li>`
           )
           .join('')}

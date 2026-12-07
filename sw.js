@@ -50,6 +50,7 @@ const SHELL = [
   'js/views/editor.js',
   'js/views/report.js',
   'js/lib/report.js',
+  'js/lib/linkify.js',
   'js/export/docx.js',
   'js/export/pdf.js',
   'js/export/pdfRender.js',

@@ -1,4 +1,4 @@
-import { esc, sheet, closeSheet, toast, copyText, pickFile, pickFiles, fmtTime, downloadFile, ask, confirmBox } from '../ui.js';
+import { esc, linkify, sheet, closeSheet, toast, copyText, pickFile, pickFiles, fmtTime, downloadFile, ask, confirmBox } from '../ui.js';
 import { icon } from '../icons.js';
 import { db } from '../db.js';
 import { wgs84ToTwd97, parseCoordinate } from '../lib/twd97.js';
@@ -104,7 +104,7 @@ export async function render(el, app) {
       mk.bindPopup(
         `<b>${esc(m.name)}</b> <span class="muted">${esc(TYPE_LABEL[m.type] || '')}</span><br>
          <span class="mono">${coordText(m.lat, m.lng)}</span>
-         ${m.patched ? '<br><span class="small">座標由本機補上</span>' : m.note ? `<br><span class="small">${esc(m.note)}</span>` : ''}
+         ${m.patched ? '<br><span class="small">座標由本機補上</span>' : m.note ? `<br><span class="small">${linkify(m.note)}</span>` : ''}
          ${m.source === 'user' ? `<br><button class="btn small danger" data-del-point="${m.id}" style="margin-top:6px">刪除</button>` : ''}
          ${m.patched ? `<br><button class="btn small" data-clear="${esc(m.key)}" style="margin-top:6px">清除補上的座標</button>` : ''}`
       );
@@ -154,7 +154,7 @@ export async function render(el, app) {
       L.circleMarker(r.points[r.points.length - 1], { radius: 6, color, weight: 3, fillColor: '#fff', fillOpacity: 1 }).addTo(routeLayer);
       line.bindPopup(
         `<b>${esc(r.name)}</b>${r.team ? `<br>負責：${esc(r.team)}` : ''}<br>長度 ${fmtDist(routeLength(r.points))}・${r.points.length} 點
-         ${r.note ? `<br><span class="small">${esc(r.note)}</span>` : ''}
+         ${r.note ? `<br><span class="small">${linkify(r.note)}</span>` : ''}
          <div class="btn-row" style="margin-top:8px">
            <button class="btn small" data-route-edit="${esc(r.id)}">編輯</button>
            <button class="btn small" data-route-gpx="${esc(r.id)}">GPX</button>

@@ -1,6 +1,8 @@
 // 把匯出內容模型（js/lib/report.js）轉成 Word（.docx）。
 // docx 套件由呼叫端傳入（瀏覽器端用 import() 從 vendor/docx 載入），這裡不直接 import，node 測試也能用同一份程式。
 
+import { splitLinks } from '../lib/linkify.js';
+
 const IMG_WIDTH = 450; // 版面寬約 6.3 吋，照片寬 450px
 const BORDER = { style: 'single', size: 4, color: 'BBBBBB' };
 const BORDERS = { top: BORDER, bottom: BORDER, left: BORDER, right: BORDER, insideHorizontal: BORDER, insideVertical: BORDER };
@@ -35,10 +37,20 @@ export function fitSize({ w, h }, maxW, maxH) {
 }
 
 export async function toDocx(model, lib, readImage) {
-  const { Document, Packer, Paragraph, TextRun, HeadingLevel, Table, TableRow, TableCell, WidthType, ImageRun, Header, Footer, PageNumber, AlignmentType } = lib;
+  const { Document, Packer, Paragraph, TextRun, ExternalHyperlink, HeadingLevel, Table, TableRow, TableCell, WidthType, ImageRun, Header, Footer, PageNumber, AlignmentType } = lib;
 
   // 文字依換行拆成多個 run，Word 才會保留換行
-  const runs = (text, opt = {}) => String(text ?? '').split('\n').map((line, i) => new TextRun({ text: line, break: i ? 1 : 0, ...opt }));
+  const runs = (text, opt = {}) =>
+    String(text ?? '')
+      .split('\n')
+      .flatMap((line, i) => {
+        const parts = splitLinks(line);
+        if (!parts.length) parts.push({ text: '' });
+        return parts.map((p, j) => {
+          const run = new TextRun({ text: p.text, break: i && !j ? 1 : 0, ...opt, ...(p.url ? { color: '0563C1', underline: {} } : {}) });
+          return p.url ? new ExternalHyperlink({ link: p.url, children: [run] }) : run;
+        });
+      });
   const para = (text, opt = {}) => new Paragraph({ children: runs(text, opt) });
   const cell = (text, { bold = false, width } = {}) =>
     new TableCell({ children: [new Paragraph({ children: runs(text, { bold }) })], ...(width ? { width: { size: width, type: WidthType.PERCENTAGE } } : {}) });
