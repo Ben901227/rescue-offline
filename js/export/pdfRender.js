@@ -1,7 +1,7 @@
 // 把匯出頁（article.report）畫成 A4 圖片、組成 PDF。給不能列印的 iPhone 主畫面 App 用。
 // 做法：複製一份到畫面外、排成 A4 內文寬度，量出段落／表格列／照片的位置決定分頁點，
 // 每頁用 html2canvas 截一段，再畫上頁首與頁碼。每頁分開截圖，iPhone 的 canvas 大小上限才不會爆。
-import { pageBreaks, makePdf } from './pdf.js';
+import { pageBreaks, pageLinks, makePdf } from './pdf.js';
 
 const PX_PER_MM = 4; // 排版用：1 mm = 4 CSS px，內文寬 180 mm = 720 px
 const MARGIN = 15; // mm，跟列印的 @page margin 一樣
@@ -38,6 +38,11 @@ export async function renderPdf(article, model, html2canvas, { scale = 2, onProg
       .sort((a, b) => a.top - b.top || a.bottom - b.bottom);
     const total = Math.ceil(clone.getBoundingClientRect().height);
     const ranges = pageBreaks(atoms, total, contentH);
+    // 連結的位置（折行的連結每一段各一塊），PDF 上才點得到
+    const baseLeft = clone.getBoundingClientRect().left;
+    const anchors = [...clone.querySelectorAll('a[href]')].flatMap((a) =>
+      [...a.getClientRects()].map((r) => ({ url: a.href, left: r.left - baseLeft, right: r.right - baseLeft, top: r.top - base, bottom: r.bottom - base }))
+    );
 
     const pages = [];
     for (let i = 0; i < ranges.length; i++) {
@@ -53,7 +58,7 @@ export async function renderPdf(article, model, html2canvas, { scale = 2, onProg
         // 只畫這份複本，App 其他畫面略過（快很多）
         ignoreElements: (node) => node.parentElement === document.body && node !== host,
       });
-      pages.push(await pageJpeg(shot, model, i + 1, scale));
+      pages.push({ ...(await pageJpeg(shot, model, i + 1, scale)), links: pageLinks(anchors, ranges[i], { pxPerMm: PX_PER_MM, margin: MARGIN }) });
       shot.width = shot.height = 0;
     }
     return new Blob([makePdf(pages)], { type: 'application/pdf' });

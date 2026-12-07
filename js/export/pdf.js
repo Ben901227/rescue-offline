@@ -33,7 +33,27 @@ export function pageBreaks(atoms, total, pageH) {
   }
 }
 
-// 每頁一張 JPEG，鋪滿 A4。pages：[{ jpeg: Uint8Array, width, height }]（像素）
+const PT_PER_MM = 72 / 25.4;
+
+// 把排版畫面上連結的位置換成這一頁 PDF 上的可點區域。
+// anchors：[{ url, left, top, right, bottom }]（CSS px，相對於內文左上角）；range：這頁的 [開始, 結束]。
+// 連結垂直中心落在這頁的才算；回傳 [{ url, rect: [x1, y1, x2, y2] }]（pt，PDF 原點在左下）。
+export function pageLinks(anchors, [start, end], { pxPerMm, margin }) {
+  const x = (px) => +((margin + px / pxPerMm) * PT_PER_MM).toFixed(2);
+  const y = (px) => +(A4.height - (margin + (px - start) / pxPerMm) * PT_PER_MM).toFixed(2);
+  return anchors
+    .filter((a) => /^https?:/i.test(a.url) && a.right > a.left && a.bottom > a.top)
+    .filter((a) => {
+      const mid = (a.top + a.bottom) / 2;
+      return mid >= start && mid < end;
+    })
+    .map((a) => ({ url: a.url, rect: [x(a.left), y(a.bottom), x(a.right), y(a.top)] }));
+}
+
+// PDF 字串：跳脫反斜線與括號，非 ASCII 先轉成 %XX
+const pdfString = (s) => `(${s.replace(/[^\x20-\x7e]/g, (c) => encodeURIComponent(c)).replace(/[\\()]/g, (c) => `\\${c}`)})`;
+
+// 每頁一張 JPEG，鋪滿 A4。pages：[{ jpeg: Uint8Array, width, height, links? }]（像素；links 來自 pageLinks）
 export function makePdf(pages) {
   const enc = (s) => Uint8Array.from(s, (ch) => ch.charCodeAt(0) & 0xff);
   const chunks = [];
@@ -60,7 +80,9 @@ export function makePdf(pages) {
   obj(2, () => put(`<< /Type /Pages /Kids [${pages.map((_, i) => `${pageNo(i)} 0 R`).join(' ')}] /Count ${pages.length} >>`));
   pages.forEach((p, i) => {
     const n = pageNo(i);
-    obj(n, () => put(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /XObject << /Im0 ${n + 2} 0 R >> >> /Contents ${n + 1} 0 R >>`));
+    const annots = (p.links || []).map((l) => `<< /Type /Annot /Subtype /Link /Rect [${l.rect.join(' ')}] /Border [0 0 0] /A << /S /URI /URI ${pdfString(l.url)} >> >>`);
+    const annotsKey = annots.length ? ` /Annots [${annots.join(' ')}]` : '';
+    obj(n, () => put(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /XObject << /Im0 ${n + 2} 0 R >> >> /Contents ${n + 1} 0 R${annotsKey} >>`));
     const content = `q ${W} 0 0 ${H} 0 0 cm /Im0 Do Q`;
     obj(n + 1, () => put(`<< /Length ${content.length} >>\nstream\n${content}\nendstream`));
     obj(n + 2, () => {

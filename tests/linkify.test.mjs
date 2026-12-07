@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { splitLinks } from '../js/lib/linkify.js';
+import { splitLinks, shortUrl } from '../js/lib/linkify.js';
 import { linkify, nl2br } from '../js/ui.js';
 
 test('沒有網址就原樣', () => {
@@ -33,11 +33,23 @@ test('linkify 會跳脫 HTML 並產生安全的 <a>', () => {
   assert.equal(linkify('<b>x</b>'), '&lt;b&gt;x&lt;/b&gt;');
   assert.equal(
     linkify('a https://x.tw/?a=1&b="2" z'),
-    'a <a href="https://x.tw/?a=1&amp;b=" target="_blank" rel="noopener noreferrer">https://x.tw/?a=1&amp;b=</a>&quot;2&quot; z'
+    'a <a class="url" href="https://x.tw/?a=1&amp;b=" target="_blank" rel="noopener noreferrer">https://x.tw/?a=1&amp;b=</a>&quot;2&quot; z'
   );
   assert.equal(linkify('javascript:alert(1)'), 'javascript:alert(1)');
 });
 
 test('nl2br 也會轉連結並保留換行', () => {
-  assert.equal(nl2br('a\nhttps://x.tw'), 'a<br><a href="https://x.tw" target="_blank" rel="noopener noreferrer">https://x.tw</a>');
+  assert.equal(nl2br('a\nhttps://x.tw'), 'a<br><a class="url" href="https://x.tw" target="_blank" rel="noopener noreferrer">https://x.tw</a>');
+});
+
+test('長網址顯示截成一行，連結仍是完整網址', () => {
+  const url = 'https://www.google.com/maps?q=25.125416,121.847132&g_ep=Eg1tbF8yMDI2MTIwMV8wIOC7DCoASAJQAg%3D%3D';
+  const shown = shortUrl(url);
+  assert.equal(shown, 'https://www.google.com/maps?q=25.125416,121.847132…');
+  assert.ok(shown.length <= 52);
+  assert.equal(shortUrl('https://x.tw'), 'https://x.tw');
+  const html = linkify(url);
+  assert.ok(html.includes(`href="${url.replace(/&/g, '&amp;')}"`), 'href 是完整網址');
+  assert.ok(html.includes(`title="${url.replace(/&/g, '&amp;')}"`), 'title 放完整網址');
+  assert.ok(html.includes('>https://www.google.com/maps?q=25.125416,121.847132…</a>'));
 });

@@ -70,6 +70,8 @@ body {
   overflow-x: hidden;
 }
 a { color: var(--accent); }
+/* 文字裡的網址：只佔一行，太長由 linkify 截短，螢幕更窄時再用「…」截掉 */
+a.url { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 h1, h2, h3 { line-height: 1.3; margin: 0; }
 h2 { font-size: 1.05rem; }
 h3 { font-size: .95rem; color: var(--muted); font-weight: 600; }
