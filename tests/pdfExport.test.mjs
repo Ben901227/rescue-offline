@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pageBreaks, makePdf } from '../js/export/pdf.js';
+import { pageBreaks, pageLinks, makePdf, A4 } from '../js/export/pdf.js';
 
 const latin1 = (u8) => Buffer.from(u8).toString('latin1');
 
@@ -82,4 +82,36 @@ test('makePdf: one A4 page per image, valid xref', () => {
     const off = +lines[2 + n].slice(0, 10);
     assert.ok(s.startsWith(`${n} 0 obj`, off), `object ${n} at ${off}`);
   }
+});
+
+test('pageLinks: 換成 PDF 座標，只留中心落在這頁的連結，折行的每段各一塊', () => {
+  const opt = { pxPerMm: 4, margin: 15 };
+  const anchors = [
+    { url: 'https://a.tw/1', left: 0, right: 40, top: 100, bottom: 120 },
+    { url: 'https://a.tw/1', left: 0, right: 80, top: 120, bottom: 140 },
+    { url: 'https://b.tw', left: 0, right: 10, top: 1100, bottom: 1120 },
+    { url: 'javascript:alert(1)', left: 0, right: 10, top: 100, bottom: 120 },
+  ];
+  const links = pageLinks(anchors, [0, 1068], opt);
+  assert.equal(links.length, 2);
+  const pt = 72 / 25.4;
+  const [x1, y1, x2, y2] = links[0].rect;
+  assert.ok(Math.abs(x1 - 15 * pt) < 0.01 && Math.abs(x2 - 25 * pt) < 0.01);
+  assert.ok(Math.abs(y2 - (A4.height - 40 * pt)) < 0.01 && Math.abs(y1 - (A4.height - 45 * pt)) < 0.01);
+  const next = pageLinks(anchors, [1068, 2136], opt);
+  assert.deepEqual(next.map((l) => l.url), ['https://b.tw']);
+  assert.ok(Math.abs(next[0].rect[3] - (A4.height - (15 + 32 / 4) * pt)) < 0.01, '以這頁開頭為基準');
+});
+
+test('makePdf: 有連結時頁面帶 /Annots 與 /URI，括號會跳脫', () => {
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+  const pdf = new TextDecoder('latin1').decode(
+    makePdf([{ jpeg, width: 10, height: 10, links: [{ url: 'https://w.org/Foo_(bar)?q=1&x=%3D', rect: [1, 2, 3, 4] }] }, { jpeg, width: 10, height: 10 }])
+  );
+  assert.ok(pdf.includes('/Annots [<< /Type /Annot /Subtype /Link /Rect [1 2 3 4] /Border [0 0 0] /A << /S /URI /URI (https://w.org/Foo_\\(bar\\)?q=1&x=%3D) >> >>]'));
+  assert.equal(pdf.match(/\/Annots/g).length, 1, '沒有連結的頁不加 /Annots');
+  // xref 位移仍正確：每個 offset 指到「n 0 obj」
+  const xref = pdf.slice(pdf.lastIndexOf('xref'));
+  const offsets = [...xref.matchAll(/^(\d{10}) 00000 n $/gm)].map((m) => +m[1]);
+  offsets.forEach((o, i) => assert.ok(pdf.startsWith(`${i + 1} 0 obj`, o)));
 });

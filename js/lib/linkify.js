@@ -35,3 +35,9 @@ export function splitLinks(text) {
   if (last < s.length) parts.push({ text: s.slice(last) });
   return parts;
 }
+
+// 畫面／PDF 上顯示用：太長的網址截成一行，結尾加「…」（點下去仍是完整網址）。
+// 52 字在 A4 內文寬度一定放得下一行；手機更窄時再由 CSS 截掉。
+export const URL_DISPLAY_MAX = 52;
+export const shortUrl = (text, max = URL_DISPLAY_MAX) =>
+  text.length > max ? `${text.slice(0, max - 1).replace(/[&?=#/,;.:+-]+$/, '')}…` : text;

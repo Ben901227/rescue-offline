@@ -1,5 +1,5 @@
 // 共用的小工具：HTML 跳脫、提示訊息、底部面板、剪貼簿、下載。
-import { splitLinks } from './lib/linkify.js';
+import { splitLinks, shortUrl } from './lib/linkify.js';
 
 export const esc = (v) =>
   String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -7,10 +7,15 @@ export const esc = (v) =>
 // 有內容才輸出，空欄位自動隱藏
 export const has = (v) => v != null && v !== '' && !(Array.isArray(v) && v.length === 0);
 
-// 跳脫後把網址轉成可點的連結（另開分頁）
+// 跳脫後把網址轉成可點的連結（另開分頁）；太長的網址只顯示一行，完整網址放在 title
 export const linkify = (v) =>
   splitLinks(v)
-    .map((p) => (p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.text)}</a>` : esc(p.text)))
+    .map((p) => {
+      if (!p.url) return esc(p.text);
+      const shown = shortUrl(p.text);
+      const title = shown === p.text ? '' : ` title="${esc(p.text)}"`;
+      return `<a class="url" href="${esc(p.url)}"${title} target="_blank" rel="noopener noreferrer">${esc(shown)}</a>`;
+    })
     .join('');
 
 export const nl2br = (v) => linkify(v).replace(/\n/g, '<br>');
