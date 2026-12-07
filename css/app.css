@@ -176,6 +176,7 @@ dl.kv dd { margin: 0; overflow-wrap: anywhere; }
 .btn.danger { color: var(--danger); }
 .btn.small { min-height: 44px; padding: 0 12px; font-size: .9rem; }
 .btn:disabled { opacity: .45; cursor: not-allowed; }
+.btn[hidden] { display: none; } /* .btn 的 display 會蓋過 hidden 屬性 */
 .btn:not(:disabled):active { filter: brightness(.9); }
 .btn, .tabbar a, .icon-btn, .check { transition: background-color .15s ease, color .15s ease, filter .15s ease, border-color .15s ease; }
 .btn .ico { flex: none; }
