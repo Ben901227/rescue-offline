@@ -424,3 +424,53 @@ details.fold > summary h2 { flex: 1; min-width: 0; }
 .dir-title { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .dir-more { flex: none; width: 44px; padding: 0; }
 input[type="search"] { -webkit-appearance: none; appearance: none; }
+
+/* 案件匯出（存檔版）：螢幕上是預覽，列印時就是 PDF 版面 */
+.report { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; margin-top: 12px; max-width: 210mm; overflow-wrap: anywhere; }
+.report h1 { font-size: 1.4rem; }
+.report h2 { font-size: 1.15rem; margin: 20px 0 8px; padding-bottom: 4px; border-bottom: 2px solid var(--line); }
+.report h3 { font-size: 1rem; margin: 12px 0 6px; }
+.report p, .report ul { margin: 4px 0 8px; }
+.report ul { padding-left: 20px; }
+.report-notice { color: var(--accent); font-weight: 700; }
+.report table { width: 100%; border-collapse: collapse; margin: 6px 0 10px; font-size: 0.92rem; }
+.report th, .report td { border: 1px solid var(--line); padding: 4px 6px; text-align: left; vertical-align: top; }
+.report thead th, .report .kv-table th { background: var(--bg); }
+.report .kv-table th { width: 25%; font-weight: 600; }
+.report-photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+.report figure { margin: 0; break-inside: avoid; }
+.report figure img { display: block; width: 100%; max-height: 120mm; object-fit: contain; border-radius: 6px; }
+.report figcaption { margin-top: 4px; font-size: 0.9rem; }
+/* 協勤紀錄：單位、副標、一列兩張的圖；頁首只在列印時出現（放在外框表格的 thead，每頁重複） */
+.report .report-frame { width: 100%; margin: 0; font-size: inherit; border-collapse: collapse; }
+.report .report-frame > thead > tr > td, .report .report-frame > tbody > tr > td { border: 0; padding: 0; background: none; }
+.report-header { display: none; font-size: 0.8rem; color: var(--muted); margin: 0 0 8px; }
+.report-org { font-style: italic; font-weight: 700; margin: 0 0 4px; }
+.report-subtitle { margin: 6px 0 12px; }
+.report-figs { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 8px 0 12px; }
+.report-figs figcaption { text-align: center; }
+.report-figs figure img { max-height: 95mm; }
+/* 存檔版的敏感照片：螢幕上先遮住，點一下才顯示；列印時照常印出 */
+.report-sens .sens-cover { min-height: 160px; border: 0; border-radius: 6px; cursor: pointer; font: inherit; font-size: .85rem; }
+.report-sens img { display: none; }
+.report-sens.revealed img { display: block; }
+.report-sens.revealed .sens-cover { display: none; }
+
+@media print {
+  @page { size: A4; margin: 15mm; }
+  .topbar, .tabbar, .update-bar, .report-tools, .toast { display: none !important; }
+  html, body, #view { background: #fff !important; color: #000 !important; padding: 0 !important; margin: 0 !important; }
+  .report { border: 0; padding: 0; margin: 0; max-width: none; background: #fff; color: #000; }
+  .report h2, .report h3 { break-after: avoid; }
+  .report tr { break-inside: avoid; }
+  .report th, .report td { border-color: #999; }
+  .report thead th, .report .kv-table th { background: #eee; }
+  .report .muted { color: #555; }
+  .report h1, .report h2, .report h3 { color: #000; }
+  .report-notice { color: #c00; }
+  .report-header { display: block; color: #555; }
+  .report .report-frame > thead { display: table-header-group; }
+  .report .report-frame > tbody > tr { break-inside: auto; }
+  .report-sens img { display: block !important; }
+  .report-sens .sens-cover { display: none !important; }
+}

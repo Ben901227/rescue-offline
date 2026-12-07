@@ -99,6 +99,12 @@ export async function listPhotos(caseId) {
   }
 }
 
+// 匯出存檔用：讀不到就丟出錯誤（不像 listPhotos 回傳空陣列），並告訴呼叫端是不是離線快取（可能不完整）
+export async function listPhotosForExport(caseId) {
+  const snap = await getDocs(query(collection(fs, 'cases', caseId, 'photos'), orderBy('created')));
+  return { list: snap.docs.map((d) => ({ id: d.id, ...d.data() })), fromCache: snap.metadata.fromCache };
+}
+
 // 標成敏感照片（遺體、傷勢等）：縮圖與大圖都先遮住，要看的人再點一下。只改這個欄位，圖片本身不動。
 export async function setSensitive(caseId, id, on) {
   const p = setDoc(doc(fs, 'cases', caseId, 'photos', id), { sensitive: !!on }, { merge: true });
