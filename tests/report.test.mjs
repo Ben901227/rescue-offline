@@ -126,6 +126,14 @@ test('photos partial (offline cache) noted', () => {
   assert.ok(blocks.some((b) => b.type === 'photos'));
 });
 
+test('assist: offline with no usable photos still warns photos may be missing', () => {
+  const m = buildAssistReport(fullCase(), [], { ...opts, photosPartial: true });
+  const pics = section(m, '圖片');
+  assert.ok(pics, '圖片 section kept');
+  assert.ok(pics.blocks.some((b) => b.type === 'note' && b.text.includes('可能不完整')));
+  assert.ok(!pics.blocks.some((b) => b.type === 'figures'));
+});
+
 test('weird shapes do not crash', () => {
   const c = fullCase();
   c.meta.assembly = '06:00 集合';

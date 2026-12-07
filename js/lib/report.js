@@ -337,7 +337,8 @@ export function buildAssistReport(c, photos, { exportedAt, photosPartial = false
       label: `圖 ${idx + 1}`,
       caption: [str(p.caption).trim(), p.lat != null && p.lng != null ? `（${p.lat}, ${p.lng}）` : ''].filter(Boolean).join(' '),
     }));
-    pics = section('圖片', items.length ? [photosPartial ? { type: 'note', text: PHOTOS_PARTIAL } : null, { type: 'figures', items }] : []);
+    // 離線時就算一張都沒讀到也要留提醒，不能讓圖片章節整段消失、看起來像本來就沒照片
+    pics = section('圖片', [photosPartial ? { type: 'note', text: PHOTOS_PARTIAL } : null, items.length ? { type: 'figures', items } : null]);
   }
 
   // 分組跨好幾天時，組名前面加日期才分得出來；只有一天就只寫組名

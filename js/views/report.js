@@ -41,8 +41,15 @@ function imgHtml(photo, alt) {
   }
 }
 
+// 敏感照片在螢幕上先遮住（跟 App 其他地方一樣），點一下才顯示；列印／PDF 時照常印出
+function sensitiveHtml(img) {
+  if (!img) return '';
+  return `<div class="report-sens"><button type="button" class="sens-cover" data-reveal aria-label="顯示敏感照片">${icon('eyeOff', { size: 22 })}<span>敏感照片，點一下顯示</span></button>${img}</div>`;
+}
+
 function photoHtml(it) {
-  return `<figure>${imgHtml(it.photo, it.caption) || '<p class="muted">（照片讀取失敗）</p>'}
+  const img = imgHtml(it.photo, it.caption);
+  return `<figure>${(it.sensitive ? sensitiveHtml(img) : img) || '<p class="muted">（照片讀取失敗）</p>'}
     <figcaption>${it.sensitive ? '<span class="chip warn">敏感</span> ' : ''}<b>${esc(it.caption || '（無說明）')}</b>${it.info ? `<br><span class="muted small">${esc(it.info)}</span>` : ''}</figcaption></figure>`;
 }
 
@@ -146,6 +153,10 @@ export async function render(el) {
       <p class="small muted">PDF：在列印畫面的「目的地」選「儲存為 PDF」。iPhone 在列印畫面點分享 →「儲存到檔案」。</p>
     </div>
     ${reportHtml(model)}`;
+
+  el.querySelectorAll('[data-reveal]').forEach((b) => {
+    b.onclick = () => b.parentElement.classList.add('revealed');
+  });
 
   el.querySelectorAll('[data-type]').forEach((b) => {
     b.onclick = () => {

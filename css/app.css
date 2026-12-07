@@ -448,6 +448,11 @@ input[type="search"] { -webkit-appearance: none; appearance: none; }
 .report-figs { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 8px 0 12px; }
 .report-figs figcaption { text-align: center; }
 .report-figs figure img { max-height: 95mm; }
+/* 存檔版的敏感照片：螢幕上先遮住，點一下才顯示；列印時照常印出 */
+.report-sens .sens-cover { min-height: 160px; border: 0; border-radius: 6px; cursor: pointer; font: inherit; font-size: .85rem; }
+.report-sens img { display: none; }
+.report-sens.revealed img { display: block; }
+.report-sens.revealed .sens-cover { display: none; }
 
 @media print {
   @page { size: A4; margin: 15mm; }
@@ -462,4 +467,6 @@ input[type="search"] { -webkit-appearance: none; appearance: none; }
   .report h1, .report h2, .report h3 { color: #000; }
   .report-notice { color: #c00; }
   .report-header { display: block; color: #555; }
+  .report-sens img { display: block !important; }
+  .report-sens .sens-cover { display: none !important; }
 }
