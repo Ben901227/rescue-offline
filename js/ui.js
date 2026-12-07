@@ -177,13 +177,15 @@ export const fmtTime = (d = new Date()) =>
 
 // 取代 window.prompt（部分瀏覽器／App 內嵌網頁不支援）：在底部面板輸入一行文字
 // 回傳輸入內容；按取消或點背景回傳 null
-export function ask(title, { value = '', placeholder = '', ok = '確定', hint = '' } = {}) {
+// 有給 check（勾選框的文字）時，回傳 { value, checked }。
+export function ask(title, { value = '', placeholder = '', ok = '確定', hint = '', check = '', checkHint = '' } = {}) {
   return new Promise((resolve) => {
     const s = sheet(`
       <h2>${esc(title)}</h2>
       <form id="askForm">
         <input type="text" id="askInput" value="${esc(value)}" placeholder="${esc(placeholder)}" autocomplete="off">
         ${hint ? `<p class="muted small" style="margin-top:6px">${esc(hint)}</p>` : ''}
+        ${check ? `<label class="check" style="border:0;margin-top:6px"><input type="checkbox" id="askCheck"><span>${esc(check)}${checkHint ? `<br><span class="muted small">${esc(checkHint)}</span>` : ''}</span></label>` : ''}
         <div class="btn-row" style="margin-top:12px">
           <button type="submit" class="btn primary">${esc(ok)}</button>
           <button type="button" class="btn" id="askCancel">取消</button>
@@ -203,7 +205,7 @@ export function ask(title, { value = '', placeholder = '', ok = '確定', hint =
     }, 50);
     s.querySelector('#askForm').onsubmit = (e) => {
       e.preventDefault();
-      finish(input.value);
+      finish(check ? { value: input.value, checked: s.querySelector('#askCheck').checked } : input.value);
     };
     s.querySelector('#askCancel').onclick = () => finish(null);
     document.querySelector('.sheet-backdrop')?.addEventListener('click', () => finish(null));
