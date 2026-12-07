@@ -2,7 +2,7 @@ import { esc, has, nl2br } from '../ui.js';
 import { icon } from '../icons.js';
 import { caseStatus } from '../lib/caseSchema.js';
 import { wgs84ToTwd97 } from '../lib/twd97.js';
-import { listPhotos, thumbsHtml, bindThumbs, releaseUrls, photoUrl, openLightbox, pickAndUpload } from '../photos.js';
+import { listPhotos, thumbsHtml, bindThumbs, releaseUrls, photoImg, sensLabel, pickAndUpload } from '../photos.js';
 import { state as cloud } from '../cloud.js';
 
 const telLink = (phone) => `<a class="btn small primary" href="tel:${esc(phone.replace(/[^\d+]/g, ''))}">撥打</a>`;
@@ -330,7 +330,7 @@ async function loadPhotos(wrap, c) {
     const [main, ...more] = subject;
     sp.innerHTML = main
       ? `<div class="portrait-row">
-          <button type="button" class="portrait" data-photo="${esc(main.id)}" aria-label="放大失蹤者照片"><img src="${photoUrl(main, 'image')}" alt="${esc(main.caption || '失蹤者照片')}"></button>
+          <button type="button" class="portrait" data-photo="${esc(main.id)}" aria-label="放大失蹤者照片${sensLabel(main)}">${photoImg(main, { which: 'image', alt: main.caption || '失蹤者照片' })}</button>
           ${more.length ? `<div class="portrait-more">${thumbsHtml(more)}</div>` : ''}
         </div>
         <button type="button" class="btn small" id="addSubjectPhoto">${icon('camera', { size: 18 })}再加一張</button>`
@@ -346,8 +346,8 @@ async function loadPhotos(wrap, c) {
     sc.innerHTML = scene.length
       ? thumbsHtml(scene) +
         `<ul class="photo-notes">${scene
-          .filter((p) => p.caption || p.lat != null)
-          .map((p) => `<li>${esc(p.caption || '（無說明）')}${p.lat != null ? `　<a href="#/map?lat=${p.lat}&lng=${p.lng}">在地圖上看</a>` : ''}</li>`)
+          .filter((p) => p.caption || p.lat != null || p.sensitive)
+          .map((p) => `<li>${p.sensitive ? '<span class="chip warn">敏感</span> ' : ''}${esc(p.caption || '（無說明）')}${p.lat != null ? `　<a href="#/map?lat=${p.lat}&lng=${p.lng}">在地圖上看</a>` : ''}</li>`)
           .join('')}</ul>`
       : '<p class="muted small">還沒有現場照片。在地圖上按住某個位置，可以拍照並標在那裡。</p>';
     bindThumbs(sc, scene);

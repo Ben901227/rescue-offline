@@ -78,6 +78,10 @@ test('照片大小限制、只能用自己的名義上傳、只能刪自己的',
   await assertFails(setDoc(ref(MEMBER), { image: bytes(800 * 1024), thumb: bytes(10), by: MEMBER }));
   await assertFails(setDoc(ref(MEMBER), { image: bytes(1000), thumb: bytes(10), by: ADMIN }));
   await assertSucceeds(setDoc(ref(MEMBER), { image: bytes(300 * 1024), thumb: bytes(20 * 1024), by: MEMBER, caption: 'a' }));
+  // 敏感標記：任何成員都能改（不動圖片）；不能藉機換掉圖片
+  await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'members', 'm3@example.com'), { role: 'member' }));
+  await assertSucceeds(setDoc(ref('m3@example.com'), { sensitive: true }, { merge: true }));
+  await assertFails(setDoc(ref('m3@example.com'), { sensitive: false, image: bytes(5) }, { merge: true }));
   await assertFails(deleteDoc(doc(as(ADMIN.replace('admin2', 'other')), 'cases', 'c1', 'photos', 'p1')));
   await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'members', 'm2@example.com'), { role: 'member' }));
   await assertFails(deleteDoc(doc(as('m2@example.com'), 'cases', 'c1', 'photos', 'p1')));
