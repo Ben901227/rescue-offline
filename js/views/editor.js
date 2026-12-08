@@ -116,7 +116,7 @@ const SECTIONS = [
     key: 'log',
     title: '每日搜救紀錄',
     fields: [
-      { path: 'log', label: '紀錄', type: 'repeat', add: '新增一天', fields: [{ path: 'date', label: '日期', hint: '10/11' }, { path: 'personnel', label: '出勤人員' }, { path: 'entries', label: '搜救紀錄', type: 'lines', hint: '一行一則' }, { path: 'meeting', label: '晚會內容', type: 'textarea' }] },
+      { path: 'log', label: '紀錄', type: 'repeat', add: '新增一天', fields: [{ path: 'date', label: '日期', hint: '10/11' }, { path: 'personnel', label: '出勤人員' }, { path: 'names', label: '協勤人員名單', type: 'lines', hint: '一行一個名字，只寫本隊的人；協勤紀錄最後會列出。沒填就用分組的成員' }, { path: 'entries', label: '搜救紀錄', type: 'lines', hint: '一行一則' }, { path: 'meeting', label: '晚會內容', type: 'textarea' }] },
     ],
   },
   {

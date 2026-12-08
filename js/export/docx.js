@@ -8,7 +8,18 @@ const BORDER = { style: 'single', size: 4, color: 'BBBBBB' };
 const BORDERS = { top: BORDER, bottom: BORDER, left: BORDER, right: BORDER, insideHorizontal: BORDER, insideVertical: BORDER };
 const NONE = { style: 'none', size: 0, color: 'FFFFFF' };
 const NO_BORDERS = { top: NONE, bottom: NONE, left: NONE, right: NONE, insideHorizontal: NONE, insideVertical: NONE };
+const FONT = { ascii: 'Calibri', hAnsi: 'Calibri', eastAsia: 'Microsoft JhengHei' };
+// 協勤紀錄照總會範本：內文 11pt、行距寬一點；標題黑色 18pt；章節標題黑色粗體 14pt（不用 Word 預設的藍色）
+const ASSIST_STYLES = {
+  default: {
+    document: { run: { font: FONT, size: 22 }, paragraph: { spacing: { after: 120, line: 400 } } },
+    title: { run: { font: FONT, size: 36, color: '000000' }, paragraph: { spacing: { after: 240, line: 440 } } },
+    heading1: { run: { font: FONT, size: 28, bold: true, color: '000000' }, paragraph: { spacing: { before: 360, after: 160 }, keepNext: true } },
+    heading2: { run: { font: FONT, size: 24, bold: true, color: '000000' }, paragraph: { spacing: { before: 200, after: 80 }, keepNext: true } },
+  },
+};
 const FIG_WIDTH = 290; // 協勤紀錄一列兩張，每張寬 290px
+const ROUTE_WIDTH = 400; // 協勤紀錄單張一列（路線圖、最後落單的一張）
 const FIG_MAX_H = 380; // 約 10 cm，一頁至少放得下一列圖加圖說
 const IMG_MAX_H = 600; // 存檔版單張照片的高度上限
 
@@ -79,18 +90,21 @@ export async function toDocx(model, lib, readImage) {
   }
 
   // 協勤紀錄的圖：兩欄無框表格，一列兩張，圖說「圖 n　說明」置中
-  function figures(items) {
+  // 協勤紀錄的圖：一列兩張（無框表格）或一張置中，圖說在整列下面一行、靠左粗體「圖 2、3　說明。」
+  function figures(rows) {
     const cellOf = (it) =>
       new TableCell({
         width: { size: 50, type: WidthType.PERCENTAGE },
         borders: NO_BORDERS,
-        children: it
-          ? [image(it.photo, FIG_WIDTH, AlignmentType.CENTER, FIG_MAX_H), new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: [it.label, it.caption].filter(Boolean).join('　'), bold: true, size: 18 })] })]
-          : [new Paragraph({ text: '' })],
+        children: [image(it.photo, FIG_WIDTH, AlignmentType.CENTER, FIG_MAX_H)],
       });
-    const rows = [];
-    for (let k = 0; k < items.length; k += 2) rows.push(new TableRow({ cantSplit: true, children: [cellOf(items[k]), cellOf(items[k + 1])] }));
-    return [new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, borders: NO_BORDERS, rows }), spacer()];
+    return rows.flatMap((r) => [
+      r.items.length === 1
+        ? image(r.items[0].photo, ROUTE_WIDTH, AlignmentType.CENTER, IMG_MAX_H)
+        : new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, borders: NO_BORDERS, rows: [new TableRow({ cantSplit: true, children: r.items.map(cellOf) })] }),
+      new Paragraph({ keepLines: true, children: [new TextRun({ text: r.caption, bold: true, size: 18 })] }),
+      spacer(),
+    ]);
   }
 
   function photo(item) {
@@ -118,7 +132,7 @@ export async function toDocx(model, lib, readImage) {
       case 'photos':
         return b.groups.flatMap((g) => [new Paragraph({ text: g.label, heading: HeadingLevel.HEADING_2 }), ...g.items.flatMap(photo)]);
       case 'figures':
-        return figures(b.items);
+        return figures(b.rows);
       default:
         return [];
     }
@@ -128,13 +142,17 @@ export async function toDocx(model, lib, readImage) {
   const opening =
     model.kind === 'assist'
       ? [
-          ...(model.org ? [new Paragraph({ children: [new TextRun({ text: model.org, italics: true, bold: true })] })] : []),
-          new Paragraph({ text: model.title, heading: HeadingLevel.TITLE }),
+          // 兩行標題：單位、案名協勤紀錄，下面一條藍線
+          new Paragraph({
+            heading: HeadingLevel.TITLE,
+            border: { bottom: { style: 'single', size: 12, color: '3B6FD8', space: 4 } },
+            children: model.org ? [new TextRun({ text: model.org }), new TextRun({ text: model.title, break: 1 })] : [new TextRun({ text: model.title })],
+          }),
           ...(model.subtitle ? [para(model.subtitle)] : []),
         ]
       : [new Paragraph({ text: model.title, heading: HeadingLevel.TITLE }), new Paragraph({ children: [new TextRun({ text: model.notice, bold: true, color: 'C00000' })] }), table(null, model.cover, [25, 75])];
 
-  const children = [...opening, ...model.sections.flatMap((s) => [new Paragraph({ text: s.title, heading: HeadingLevel.HEADING_1 }), ...s.blocks.flatMap(block)])];
+  const children = [...opening, ...model.sections.flatMap((s) => [...(s.title ? [new Paragraph({ text: s.title, heading: HeadingLevel.HEADING_1 })] : []), ...s.blocks.flatMap(block)])];
 
   const small = { size: 16, color: '888888' };
   const footer = new Footer({
@@ -143,17 +161,17 @@ export async function toDocx(model, lib, readImage) {
         alignment: model.kind === 'assist' ? AlignmentType.RIGHT : AlignmentType.CENTER,
         children:
           model.kind === 'assist'
-            ? [new TextRun({ text: `${model.footer} / `, ...small }), new TextRun({ children: [PageNumber.CURRENT], ...small })]
+            ? [new TextRun({ text: `${model.footer}　／　`, ...small }), new TextRun({ children: [PageNumber.CURRENT], ...small })]
             : [new TextRun({ text: `${model.footer}・第 `, ...small }), new TextRun({ children: [PageNumber.CURRENT], ...small }), new TextRun({ text: ' 頁', ...small })],
       }),
     ],
   });
-  const headers = model.header ? { default: new Header({ children: [new Paragraph({ children: [new TextRun({ text: model.header, ...small })] })] }) } : undefined;
+  const headers = model.header ? { default: new Header({ children: [new Paragraph({ children: [new TextRun({ text: model.header, ...small, ...(model.kind === 'assist' ? { bold: true, color: '000000' } : {}) })] })] }) } : undefined;
 
   const doc = new Document({
     creator: '搜救資訊離線版',
     title: model.title,
-    styles: { default: { document: { run: { font: { ascii: 'Calibri', hAnsi: 'Calibri', eastAsia: 'Microsoft JhengHei' }, size: 22 } } } },
+    styles: model.kind === 'assist' ? ASSIST_STYLES : { default: { document: { run: { font: FONT, size: 22 } } } },
     sections: [{ properties: { page: { size: { width: 11906, height: 16838 }, margin: { top: 1134, bottom: 1134, left: 1134, right: 1134 } } }, footers: { default: footer }, ...(headers ? { headers } : {}), children }],
   });
   return Packer.toBlob(doc);

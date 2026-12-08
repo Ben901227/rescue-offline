@@ -5,12 +5,12 @@ import { pageBreaks, pageLinks, makePdf } from './pdf.js';
 
 const PX_PER_MM = 4; // 排版用：1 mm = 4 CSS px，內文寬 180 mm = 720 px
 const MARGIN = 15; // mm，跟列印的 @page margin 一樣
-const ATOMS = 'h1, h2, h3, p, li, tr, figure';
+const ATOMS = 'h1, h2, h3, p, li, tr, figure, .report-figrow';
 const FONT = "-apple-system, 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif";
 
 // 頁碼文字，跟 Word 版一致
 export function footerText(model, n) {
-  return model.kind === 'assist' ? `${model.footer} / ${n}` : `${model.footer}・第 ${n} 頁`;
+  return model.kind === 'assist' ? `${model.footer}　／　${n}` : `${model.footer}・第 ${n} 頁`;
 }
 
 export async function renderPdf(article, model, html2canvas, { scale = 2, onProgress } = {}) {
@@ -77,12 +77,15 @@ async function pageJpeg(shot, model, n, scale) {
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(shot, Math.round(MARGIN * k), Math.round(MARGIN * k));
-  ctx.fillStyle = '#666';
+  ctx.fillStyle = model.kind === 'assist' ? '#000' : '#666';
   ctx.font = `${Math.round(2.8 * k)}px ${FONT}`;
   ctx.textBaseline = 'middle';
   if (model.header) {
+    // 協勤紀錄的頁首照範本用粗體
+    if (model.kind === 'assist') ctx.font = `700 ${Math.round(2.8 * k)}px ${FONT}`;
     ctx.textAlign = 'left';
     ctx.fillText(model.header, MARGIN * k, (MARGIN / 2) * k);
+    ctx.font = `${Math.round(3 * k)}px ${FONT}`;
   }
   ctx.textAlign = model.kind === 'assist' ? 'right' : 'center';
   ctx.fillText(footerText(model, n), model.kind === 'assist' ? (210 - MARGIN) * k : 105 * k, (297 - MARGIN / 2) * k);

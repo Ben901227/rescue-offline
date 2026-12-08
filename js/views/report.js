@@ -57,9 +57,10 @@ function photoHtml(it) {
     <figcaption>${it.sensitive ? '<span class="chip warn">敏感</span> ' : ''}<b>${esc(it.caption || '（無說明）')}</b>${it.info ? `<br><span class="muted small">${esc(it.info)}</span>` : ''}</figcaption></figure>`;
 }
 
-function figureHtml(it) {
-  return `<figure>${imgHtml(it.photo, it.caption) || '<p class="muted">（照片讀取失敗）</p>'}
-    <figcaption><b>${esc([it.label, it.caption].filter(Boolean).join('　'))}</b></figcaption></figure>`;
+// 協勤紀錄的一列圖（一張置中或兩張並排），圖說在整列下面一行、靠左
+function figureRowHtml(row) {
+  const figs = row.items.map((it) => `<figure>${imgHtml(it.photo, it.photo.caption) || '<p class="muted">（照片讀取失敗）</p>'}</figure>`).join('');
+  return `<div class="report-figrow"><div class="report-figs${row.items.length === 1 ? ' single' : ''}">${figs}</div><p class="report-figcap">${esc(row.caption)}</p></div>`;
 }
 
 function blockHtml(b) {
@@ -79,7 +80,7 @@ function blockHtml(b) {
     case 'photos':
       return b.groups.map((g) => `<h3>${esc(g.label)}</h3><div class="report-photos">${g.items.map(photoHtml).join('')}</div>`).join('');
     case 'figures':
-      return `<div class="report-figs">${b.items.map(figureHtml).join('')}</div>`;
+      return b.rows.map(figureRowHtml).join('');
     default:
       return '';
   }
@@ -88,12 +89,11 @@ function blockHtml(b) {
 function reportHtml(m) {
   const opening =
     m.kind === 'assist'
-      ? `${m.org ? `<p class="report-org">${esc(m.org)}</p>` : ''}
-         <h1>${esc(m.title)}</h1>
+      ? `<h1 class="report-title">${m.org ? `${esc(m.org)}<br>` : ''}${esc(m.title)}</h1>
          ${m.subtitle ? `<p class="report-subtitle">${esc(m.subtitle)}</p>` : ''}`
       : `<h1>${esc(m.title)}</h1><p class="report-notice">${esc(m.notice)}</p>${fieldsHtml(m.cover)}`;
   const body = `${opening}
-    ${m.sections.map((s) => `<section><h2>${esc(s.title)}</h2>${s.blocks.map(blockHtml).join('')}</section>`).join('')}`;
+    ${m.sections.map((s) => `<section>${s.title ? `<h2>${esc(s.title)}</h2>` : ''}${s.blocks.map(blockHtml).join('')}</section>`).join('')}`;
   // 頁首要每頁都印：放進外框表格的 thead，瀏覽器列印時會在每一頁重複（跟 Word 的頁首一樣）
   if (!m.header) return `<article class="report report-${m.kind}">${body}</article>`;
   return `<article class="report report-${m.kind}"><table class="report-frame">

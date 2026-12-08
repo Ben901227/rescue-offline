@@ -86,11 +86,16 @@ test('assist docx: header, footer, numbered figures, odd count', async () => {
   const files = unzip(Buffer.from(await blob.arrayBuffer()));
   const xml = files['word/document.xml'].toString('utf8');
   assert.ok(xml.includes('牡丹岩協勤紀錄'));
-  assert.ok(xml.includes('圖 1') && xml.includes('圖 3'));
+  // 兩行標題：單位在上
+  assert.ok(xml.indexOf('東臺灣搜救協會') < xml.indexOf('牡丹岩協勤紀錄'));
+  // 一列一行圖說；第 3 張單獨一列
+  assert.ok(xml.includes('圖 1　現場 1。圖 2　現場 2。'));
+  assert.ok(xml.includes('圖 3　現場 3。'));
+  assert.ok(xml.includes('協勤人員：甲、乙'));
   assert.ok(!xml.includes('含個資'));
   assert.equal(Object.keys(files).filter((f) => f.startsWith('word/media/')).length, 3);
   assert.ok(partXml(files, /^word\/header\d*\.xml$/).includes('東臺灣搜救協會'));
-  assert.ok(partXml(files, /^word\/footer\d*\.xml$/).includes('協勤紀錄'));
+  assert.ok(partXml(files, /^word\/footer\d*\.xml$/).includes('協勤紀錄　／　'));
 });
 
 test('archive docx footer unchanged', async () => {
