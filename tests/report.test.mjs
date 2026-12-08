@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeCase } from '../js/lib/caseSchema.js';
-import { buildArchive, buildAssistReport, splitEntry, fileBase } from '../js/lib/report.js';
+import { buildArchive, buildAssistReport, memberNames, fileBase } from '../js/lib/report.js';
 
 import { fullCase, opts } from './fixtures/archiveCase.mjs';
 
@@ -128,8 +128,8 @@ test('photos partial (offline cache) noted', () => {
 
 test('assist: offline with no usable photos still warns photos may be missing', () => {
   const m = buildAssistReport(fullCase(), [], { ...opts, photosPartial: true });
-  const pics = section(m, '圖片');
-  assert.ok(pics, '圖片 section kept');
+  const pics = section(m, '現場照片');
+  assert.ok(pics, '現場照片 section kept');
   assert.ok(pics.blocks.some((b) => b.type === 'note' && b.text.includes('可能不完整')));
   assert.ok(!pics.blocks.some((b) => b.type === 'figures'));
 });
@@ -141,8 +141,9 @@ test('archive: found written as plain text is kept', () => {
   assert.ok(s && s.blocks.some((b) => b.type === 'text' && b.text === '10/13 由消防尋獲'));
 });
 
-test('assist: headcount is the largest day, full-width digits count', () => {
+test('assist: without a name list, headcount is the largest day, full-width digits count', () => {
   const c = fullCase();
+  c.teams = [];
   c.log = [
     { date: '10/12', personnel: '１２人', entries: [] },
     { date: '10/13', personnel: '3 人', entries: [] },
@@ -185,87 +186,115 @@ test('assist no personal data', () => {
   const m = buildAssistReport(fullCase(), [{ id: 'p', kind: 'scene', caption: 'x' }], opts);
   const s = JSON.stringify(m);
   for (const v of ['0912-345-678', '0987-654-321', '高血壓', '王太太', '習慣走捷徑']) assert.ok(!s.includes(v), v);
-  assert.deepEqual(m.sections.map((x) => x.title), ['任務經過', '圖片', '協勤分工']);
+  assert.deepEqual(m.sections.map((x) => x.title), ['任務經過', '尋獲位置與現場', '現場照片', '']);
   assert.equal(m.kind, 'assist');
   assert.deepEqual(m.cover, []);
 });
 
-test('assist header and subtitle', () => {
+test('assist header, two-line title, subtitle counts the name list', () => {
   const c = fullCase();
   c.log[0].personnel = '12 人';
   const m = buildAssistReport(c, [], opts);
   assert.equal(m.header, '東臺灣搜救協會　牡丹岩');
   assert.equal(m.footer, '協勤紀錄');
+  assert.equal(m.org, '東臺灣搜救協會');
   assert.equal(m.title, '牡丹岩協勤紀錄');
-  for (const v of ['2026 年 10 月 13 日', '花蓮', '12 人協勤']) assert.ok(m.subtitle.includes(v), v);
+  // 分組成員「甲、乙」→ 2 人；名單比「出勤人員」的數字準
+  for (const v of ['2026 年 10 月 13 日', '花蓮', '2 人協勤']) assert.ok(m.subtitle.includes(v), v);
   assert.equal(m.fileBase, '牡丹岩_協勤紀錄_20261207');
 });
 
-test('assist splitEntry', () => {
-  assert.deepEqual(splitEntry('08:30 集結'), { head: '08:30', body: '集結' });
-  assert.deepEqual(splitEntry('上午，三組分別搜索'), { head: '上午', body: '三組分別搜索' });
-  assert.deepEqual(splitEntry('派員搜尋'), { head: '', body: '派員搜尋' });
+test('memberNames: from team members, roles in brackets dropped, counts skipped', () => {
+  const c = fullCase();
+  c.teams = [
+    { name: 'A', members: '林宛君（領隊）、陳建宏(玉里站)，Mia' },
+    { name: 'B', members: '花消 3 + 護管員 1（彥傑）' },
+    { name: 'C', members: '東搜 5 人（賢哥等）' },
+    { name: 'D', members: '林宛君\n郭昱均；王馨儀' },
+  ];
+  assert.deepEqual(memberNames(c), ['林宛君', '陳建宏', 'Mia', '郭昱均', '王馨儀']);
 });
 
-test('assist splitEntry full-width time and ranges', () => {
-  assert.deepEqual(splitEntry('08：30 集結'), { head: '08:30', body: '集結' });
-  assert.deepEqual(splitEntry('０８:３０ 集結'), { head: '08:30', body: '集結' });
-  assert.deepEqual(splitEntry('10:30-11:00 抵達'), { head: '10:30-11:00', body: '抵達' });
-  assert.deepEqual(splitEntry('下午茶敘'), { head: '', body: '下午茶敘' });
+test('memberNames: the 協勤人員名單 field wins over team members', () => {
+  const c = fullCase();
+  c.log = [
+    { date: '12/6', names: ['張雪茹', '李美琪', ''] },
+    { date: '12/7', names: ['李美琪', '黃立騏（領隊）'] },
+  ];
+  assert.deepEqual(memberNames(c), ['張雪茹', '李美琪', '黃立騏']);
 });
 
-test('assist entries become head/text', () => {
+test('assist ends with the 協勤人員 line', () => {
+  const m = buildAssistReport(fullCase(), [], opts);
+  assert.deepEqual(m.sections.at(-1), { title: '', blocks: [{ type: 'text', text: '協勤人員：甲、乙' }] });
+});
+
+test('assist story is plain paragraphs; date headings only over several days', () => {
   const c = fullCase();
   c.log[0].entries = ['08:30 集結與勤前會議', '無時間的紀錄'];
-  const b = blocksOf(buildAssistReport(c, [], opts), '任務經過');
+  let b = blocksOf(buildAssistReport(c, [], opts), '任務經過');
+  assert.ok(!b.some((x) => x.type === 'heading' && x.text === '10/12'), 'one day: no date heading');
+  assert.ok(b.some((x) => x.type === 'text' && x.text === '08:30 集結與勤前會議'));
+  assert.ok(b.some((x) => x.type === 'text' && x.text === '無時間的紀錄'));
+  c.log.push({ date: '10/13', entries: ['第二天'] });
+  b = blocksOf(buildAssistReport(c, [], opts), '任務經過');
   const seq = b.map((x) => `${x.type}:${x.text}`);
-  const want = ['heading:10/12', 'heading:08:30', 'text:集結與勤前會議', 'text:無時間的紀錄'];
-  let at = -1;
-  for (const w of want) {
-    const i = seq.indexOf(w, at + 1);
-    assert.ok(i > at, w);
-    at = i;
-  }
-  const fi = seq.indexOf('heading:2026-10-13 11:36 尋獲');
-  assert.ok(fi > at, '尋獲在最後');
-  assert.ok(b.slice(fi).some((x) => x.type === 'text' && x.text.includes('溪谷發現')));
+  assert.ok(seq.indexOf('heading:10/12') < seq.indexOf('heading:10/13'));
 });
 
-test('assist figures exclude subject and sensitive', () => {
+test('assist found section: time, story and coordinates', () => {
+  const b = blocksOf(buildAssistReport(fullCase(), [], opts), '尋獲位置與現場');
+  const t = b.map((x) => x.text);
+  assert.ok(t.includes('尋獲時間：2026-10-13 11:36'));
+  assert.ok(t.includes('溪谷發現'));
+  assert.ok(t.includes('尋獲位置：北緯 23.92、東經 121.52。'));
+});
+
+const figRows = (m, title) => blocksOf(m, title).find((b) => b.type === 'figures')?.rows || [];
+
+test('assist figures: route maps alone after the story, scene photos in pairs, one caption per row', () => {
   const photos = [
     { id: 's', kind: 'subject', caption: '本人' },
-    { id: 'a', kind: 'scene', caption: '', lat: 23.9, lng: 121.5 },
-    { id: 'r', kind: 'route', caption: '下午路線' },
+    { id: 'r', kind: 'route', caption: '預計搜救路線' },
+    { id: 'a', kind: 'scene', caption: '尋獲現場照片', lat: 23.9, lng: 121.5 },
+    { id: 'b', kind: 'scene', caption: '尋獲現場照片' },
     { id: 'x', kind: 'scene', caption: '遺體', sensitive: true },
+    { id: 'c', kind: 'scene', caption: '擔架搬運' },
+    { id: 'd', kind: 'scene', caption: '通過林下路段。' },
+    { id: 'e', kind: 'scene', caption: '' },
   ];
-  const f = blocksOf(buildAssistReport(fullCase(), photos, opts), '圖片').find((b) => b.type === 'figures');
-  assert.deepEqual(f.items.map((i) => i.label), ['圖 1', '圖 2']);
-  assert.ok(f.items[0].caption.includes('（23.9, 121.5）'));
-  assert.ok(!f.items[0].caption.includes('undefined'));
-  assert.equal(f.items[1].caption, '下午路線');
+  const m = buildAssistReport(fullCase(), photos, opts);
+  const route = figRows(m, '任務經過');
+  assert.deepEqual(route.map((r) => [r.items.map((i) => i.photo.id), r.caption]), [[['r'], '圖 1　預計搜救路線。']]);
+  const scene = figRows(m, '現場照片');
+  assert.deepEqual(
+    scene.map((r) => [r.items.map((i) => i.photo.id), r.caption]),
+    [
+      [['a', 'b'], '圖 2、3　尋獲現場照片。'],
+      [['c', 'd'], '圖 4　擔架搬運。圖 5　通過林下路段。'],
+      [['e'], '圖 6'],
+    ]
+  );
+  assert.ok(!JSON.stringify(m).includes('121.5）'), 'no coordinates in captions');
 });
 
-test('assist no figures section when only subject photos', () => {
+test('assist no photo section when only subject photos', () => {
   const m = buildAssistReport(fullCase(), [{ id: 's', kind: 'subject' }], opts);
-  assert.ok(!m.sections.some((s) => s.title === '圖片'));
+  assert.ok(!m.sections.some((s) => s.title === '現場照片'));
+  assert.equal(figRows(m, '任務經過').length, 0);
 });
 
 test('assist photos unavailable', () => {
-  const b = blocksOf(buildAssistReport(fullCase(), null, opts), '圖片');
+  const b = blocksOf(buildAssistReport(fullCase(), null, opts), '現場照片');
   assert.deepEqual(b, [{ type: 'note', text: '照片未讀取（未登入、離線，或案件只在這支手機）' }]);
 });
 
-test('assist only found', () => {
+test('assist without found or log', () => {
   const c = fullCase();
   c.log = [];
-  const b = blocksOf(buildAssistReport(c, [], opts), '任務經過');
-  assert.equal(b[0].text, '2026-10-13 11:36 尋獲');
-});
-
-test('assist teams', () => {
-  const b = blocksOf(buildAssistReport(fullCase(), [], opts), '協勤分工');
-  const seq = b.map((x) => `${x.type}:${x.text}`);
-  for (const w of ['heading:A 隊', 'text:甲、乙', 'text:負責：稜線']) assert.ok(seq.includes(w), w);
+  c.found = null;
+  const m = buildAssistReport(c, [], opts);
+  assert.ok(!m.sections.some((s) => s.title === '任務經過' || s.title === '尋獲位置與現場'));
 });
 
 test('fileBase label', () => {

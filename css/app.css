@@ -454,11 +454,15 @@ input[type="search"] { -webkit-appearance: none; appearance: none; }
 .report .report-frame { width: 100%; margin: 0; font-size: inherit; border-collapse: collapse; }
 .report .report-frame > thead > tr > td, .report .report-frame > tbody > tr > td { border: 0; padding: 0; background: none; }
 .report-header { display: none; font-size: 0.8rem; color: var(--muted); margin: 0 0 8px; }
-.report-org { font-style: italic; font-weight: 700; margin: 0 0 4px; }
-.report-subtitle { margin: 6px 0 12px; }
-.report-figs { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 8px 0 12px; }
-.report-figs figcaption { text-align: center; }
+.report-assist .report-header { font-weight: 700; }
+.report-assist h1.report-title { font-size: 1.45rem; line-height: 1.4; margin: 4px 0 0; padding-bottom: 6px; border-bottom: 2px solid #3b6fd8; }
+.report-assist h2 { border-bottom: 0; padding-bottom: 0; }
+.report-subtitle { margin: 10px 0 16px; }
+.report-figrow { margin: 8px 0 14px; break-inside: avoid; }
+.report-figs { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
+.report-figs.single { grid-template-columns: minmax(0, 70%); justify-content: center; }
 .report-figs figure img { max-height: 95mm; }
+.report-figcap { font-weight: 700; font-size: .85rem; margin: 6px 0 0; }
 /* 存檔版的敏感照片：螢幕上先遮住，點一下才顯示；列印時照常印出 */
 .report-sens .sens-cover { min-height: 160px; border: 0; border-radius: 6px; cursor: pointer; font: inherit; font-size: .85rem; }
 .report-sens img { display: none; }
@@ -477,7 +481,7 @@ input[type="search"] { -webkit-appearance: none; appearance: none; }
   .report .muted { color: #555; }
   .report h1, .report h2, .report h3 { color: #000; }
   .report-notice { color: #c00; }
-  .report-header { display: block; color: #555; }
+  .report-header { display: block; color: #000; }
   .report .report-frame > thead { display: table-header-group; }
   .report .report-frame > tbody > tr { break-inside: auto; }
   .report-sens img { display: block !important; }

@@ -38,7 +38,7 @@ const ROW_KEYS = {
   itinerary: ['day', 'date', 'plan'],
   'area.markers': ['name', 'type', 'lat', 'lng', 'note'],
   'area.localContacts': ['name', 'phone', 'note'],
-  log: ['date', 'personnel', 'entries', 'meeting'],
+  log: ['date', 'personnel', 'names', 'entries', 'meeting'],
   teams: ['date', 'name', 'members', 'area', 'channel', 'note'],
   routes: ['id', 'name', 'team', 'color', 'points', 'note', 'updated'],
   checklist: ['group', 'items'],
@@ -204,7 +204,10 @@ export function buildArchive(c, photos, { exportedAt, exportedBy, version, photo
       '每日搜救紀錄',
       rowsOf('log', c.log).flatMap((l) => [
         heading(l.date || '（未填日期）'),
-        fields([['出勤人員', l.personnel]]),
+        fields([
+          ['出勤人員', l.personnel],
+          ['協勤人員名單', arr(l.names).filter(filled).join('、')],
+        ]),
         list(l.entries),
         l.meeting ? [heading('晚會'), text(l.meeting)] : null,
       ])
@@ -282,22 +285,13 @@ export function buildArchive(c, photos, { exportedAt, exportedBy, version, photo
 }
 
 // ---------------------------------------------------------------------------
-// 協勤紀錄（給總會申請民力協勤補助）：以任務經過、圖片、分工為主，不含個資。
+// 協勤紀錄（給總會申請民力協勤補助）：以任務經過、尋獲、圖片、協勤人員為主，不含個資。
+// 版面照總會範本：兩行大標題、日期地點人數、任務經過內文、編號圖片（圖說每列一行）、最後一行協勤人員名單。
 // 是草稿：管理員下載 Word 後再修改文字、刪換照片。
 
 const ASSIST_FOOTER = '協勤紀錄';
-// 時間（可含時段 10:30-11:00）或「上午／下午…」後面要接空白或標點，才算小標題（「下午茶敘」不拆）
-const ENTRY_HEAD = /^(\d{1,2}:\d{2}(?:\s*[-~～–]\s*\d{1,2}:\d{2})?|上午|中午|下午|晚間|傍晚|清晨)(?:[\s，,、：:]+|$)/;
-// 全形數字與冒號（中文輸入法常打出 08：30、０８:３０）先轉半形
-const halfWidth = (s) => s.replace(/[０-９]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0xfee0)).replace(/(\d)：(\d)/g, '$1:$2');
-
-// 「08:30 集結」→ { head: '08:30', body: '集結' }；沒有時間開頭的整則當內文
-export function splitEntry(t) {
-  const s = str(t).trim();
-  const mt = halfWidth(s).match(ENTRY_HEAD);
-  if (!mt || mt[0].length >= s.length) return { head: '', body: s };
-  return { head: mt[1].replace(/\s+/g, ''), body: s.slice(mt[0].length).trim() };
-}
+// 全形數字（中文輸入法常打出 ０８、１２人）先轉半形
+const halfWidth = (s) => s.replace(/[０-９]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0xfee0));
 
 // 「2026-10-13 11:36」或「2026-10-13」→「2026 年 10 月 13 日」
 function zhDate(s) {
@@ -305,54 +299,84 @@ function zhDate(s) {
   return mt ? `${mt[1]} 年 ${+mt[2]} 月 ${+mt[3]} 日` : '';
 }
 
+// 協勤人員名單：每天搜救紀錄的「協勤人員名單」有填就用它；沒填就從分組「成員」整理。
+// 括號裡的說明（領隊、玉里站）拿掉；「花消 3」「東搜 5 人（賢哥等）」這種只寫人數的跳過；重複的只留一次。
+export function memberNames(c) {
+  const logs = arr(c.log).filter(isObj);
+  const listed = logs.flatMap((l) => arr(l.names));
+  const raw = listed.some(filled) ? listed : arr(c.teams).filter(isObj).map((t) => t.members);
+  const out = [];
+  for (const chunk of raw) {
+    const parts = str(chunk)
+      .replace(/[（(][^）)]*[）)]/g, '')
+      .split(/[、,，;；\n／/]+/);
+    for (const p of parts) {
+      const n = p.trim();
+      if (!n || /[\d０-９]|等/.test(n) || out.includes(n)) continue;
+      out.push(n);
+    }
+  }
+  return out;
+}
+
+// 圖說：同一列說明一樣就合併成「圖 2、3　說明。」，不一樣就「圖 4　說明。圖 5　說明。」
+const period = (t) => (/[。．.！!？?]$/.test(t) ? t : `${t}。`);
+function rowCaption(items) {
+  const caps = items.map((i) => str(i.photo.caption).trim());
+  const same = caps.every((x) => x === caps[0]);
+  if (same) return [items.map((i) => i.label).join('、').replace(/、圖 /g, '、'), caps[0] && period(caps[0])].filter(Boolean).join('　');
+  return items.map((i, k) => [i.label, caps[k] && period(caps[k])].filter(Boolean).join('　')).join('');
+}
+const figureRows = (rows) => (rows.length ? { type: 'figures', rows: rows.map((items) => ({ items, caption: rowCaption(items) })) } : null);
+
 export function buildAssistReport(c, photos, { exportedAt, photosPartial = false }) {
   const m = isObj(c.meta) ? c.meta : {};
   const f = isObj(c.found) ? c.found : null;
   const logs = arr(c.log).filter(isObj);
+  const names = memberNames(c);
 
-  // 取出勤人數最多的那一天（全形數字先轉半形）；每天人數不同時，最後一天常常只剩少數人
+  // 人數：有名單就數名單；沒有就取「出勤人員」寫的人數最多的那一天
   const counts = logs.map((l) => +(halfWidth(str(l.personnel)).match(/(\d+)\s*人/)?.[1] || 0));
-  const people = counts.length ? Math.max(...counts) : 0;
+  const people = names.length || (counts.length ? Math.max(...counts) : 0);
   const subtitle = [zhDate(f?.time) || zhDate(m.reportDate), m.location, people ? `${people} 人協勤` : ''].filter(Boolean).join('　');
 
-  const entry = (t) => {
-    const { head, body } = splitEntry(t);
-    return head ? [heading(head), text(body)] : text(body);
-  };
+  // 照片編號：路線圖先（放在任務經過後面，一張一列），現場照片接著編（一列兩張）
+  const usable = photos == null ? [] : photos.filter((p) => isObj(p) && p.kind !== 'subject' && !p.sensitive);
+  let no = 0;
+  const label = (p) => ({ photo: p, label: `圖 ${++no}` });
+  const routes = usable.filter((p) => p.kind === 'route').map(label);
+  const scenes = usable.filter((p) => p.kind !== 'route').map(label);
+  const pairs = [];
+  for (let k = 0; k < scenes.length; k += 2) pairs.push(scenes.slice(k, k + 2));
+
+  const multiDay = logs.length > 1;
   const story = section('任務經過', [
     logs.map((l) => [
-      heading(l.date || '（未填日期）'),
-      arr(l.entries).filter(filled).map(entry),
-      l.meeting ? [heading('晚會'), text(l.meeting)] : null,
+      multiDay ? heading(l.date || '（未填日期）') : null,
+      arr(l.entries).filter(filled).map(text),
+      l.meeting ? text(`晚會：${str(l.meeting)}`) : null,
     ]),
-    f ? [heading(`${str(f.time) || '（時間未填）'} 尋獲`), text(f.narrative), text(f.condition)] : null,
+    figureRows(routes.map((r) => [r])),
+  ]);
+
+  const found = section('尋獲位置與現場', [
+    f
+      ? [
+          f.time ? text(`尋獲時間：${str(f.time)}`) : null,
+          text(f.narrative),
+          text(f.condition),
+          f.lat != null && f.lng != null && f.lat !== '' && f.lng !== '' ? text(`尋獲位置：北緯 ${f.lat}、東經 ${f.lng}。`) : null,
+        ]
+      : null,
   ]);
 
   let pics;
-  if (photos == null) pics = section('圖片', [{ type: 'note', text: PHOTOS_UNAVAILABLE }]);
-  else {
-    const usable = photos.filter((p) => isObj(p) && p.kind !== 'subject' && !p.sensitive);
-    const items = usable.map((p, idx) => ({
-      photo: p,
-      label: `圖 ${idx + 1}`,
-      caption: [str(p.caption).trim(), p.lat != null && p.lng != null ? `（${p.lat}, ${p.lng}）` : ''].filter(Boolean).join(' '),
-    }));
-    // 離線時就算一張都沒讀到也要留提醒，不能讓圖片章節整段消失、看起來像本來就沒照片
-    pics = section('圖片', [photosPartial ? { type: 'note', text: PHOTOS_PARTIAL } : null, items.length ? { type: 'figures', items } : null]);
-  }
+  if (photos == null) pics = section('現場照片', [{ type: 'note', text: PHOTOS_UNAVAILABLE }]);
+  // 離線時就算一張都沒讀到也要留提醒，不能讓圖片章節整段消失、看起來像本來就沒照片
+  else pics = section('現場照片', [photosPartial ? { type: 'note', text: PHOTOS_PARTIAL } : null, figureRows(pairs)]);
 
-  // 分組跨好幾天時，組名前面加日期才分得出來；只有一天就只寫組名
-  const teams = arr(c.teams).filter(isObj);
-  const multiDay = new Set(teams.map((t) => t.date || '')).size > 1;
-  const crew = section(
-    '協勤分工',
-    teams.map((t) => [
-      heading([multiDay ? t.date : '', t.name].filter(Boolean).join('　') || '（未命名分組）'),
-      text(t.members),
-      t.area ? text(`負責：${t.area}`) : null,
-      text(t.note),
-    ])
-  );
+  // 最後一行：協勤人員名單（沒有標題）
+  const crew = section('', [names.length ? text(`協勤人員：${names.join('、')}`) : null]);
 
   const name = m.name || c.id;
   return {
@@ -365,6 +389,6 @@ export function buildAssistReport(c, photos, { exportedAt, photosPartial = false
     fileBase: fileBase(name, exportedAt, '協勤紀錄'),
     notice: '',
     cover: [],
-    sections: [story, pics, crew].filter((s) => s.blocks.length),
+    sections: [story, found, pics, crew].filter((s) => s.blocks.length),
   };
 }

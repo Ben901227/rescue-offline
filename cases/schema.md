@@ -27,7 +27,7 @@
 | `routes` | 搜救路線 `[{id, name, team, color, note, points: [[緯度, 經度], ...], updated}]`；在 App 地圖上規劃，離線也可畫，儲存時上傳 |
 | `radio` | 無線電 `{public, team}` |
 | `checklist` | 檢查清單 `[{group, items: ["項目", ...]}]` |
-| `log` | 每日搜救紀錄 `[{date, personnel, entries: [...], meeting}]` |
+| `log` | 每日搜救紀錄 `[{date, personnel, names: [...], entries: [...], meeting}]`（`names` 協勤人員名單，一行一個名字，協勤紀錄最後列出） |
 | `found` | 發現失聯者 `{time, lat, lng, distanceFromIpp, condition, narrative, by}`；未尋獲填 `null` |
 | `debrief` | 行後會議（保留欄位） |
 
