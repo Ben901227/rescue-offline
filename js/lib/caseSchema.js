@@ -1,5 +1,7 @@
 // 案件 JSON 的最低限度驗證與正規化。欄位說明見 cases/schema.md。
 
+import { distance } from './twd97.js';
+
 export const SCHEMA_VERSION = 1;
 
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
@@ -61,4 +63,24 @@ export function normalizeCase(data) {
 export function caseStatus(c) {
   if (c.meta?.status) return c.meta.status;
   return c.found ? '已尋獲' : '搜索中';
+}
+
+// IPP 座標：先看 ipp 欄位，沒有就用地圖標記裡類型為 IPP 的那一個
+export function ippCoord(c) {
+  if (isCoord(c?.ipp)) return { lat: c.ipp.lat, lng: c.ipp.lng };
+  const m = Array.isArray(c?.area?.markers) ? c.area.markers.find((x) => isObj(x) && x.type === 'ipp' && isCoord(x)) : null;
+  return m ? { lat: m.lat, lng: m.lng } : null;
+}
+
+// 發現點距 IPP 的直線距離。手動填的優先；沒填而兩個座標都有時，用座標算。
+// 回傳 { text, auto }，算不出來回傳 null。
+export function foundDistance(c) {
+  const f = c?.found;
+  if (!isObj(f)) return null;
+  const manual = typeof f.distanceFromIpp === 'string' ? f.distanceFromIpp.trim() : f.distanceFromIpp;
+  if (manual != null && manual !== '') return { text: String(manual), auto: false };
+  const ipp = ippCoord(c);
+  if (!ipp || !isCoord(f)) return null;
+  const m = distance(ipp.lat, ipp.lng, f.lat, f.lng);
+  return { text: m >= 1000 ? `${(m / 1000).toFixed(2)} km` : `${Math.round(m)} m`, auto: true };
 }
