@@ -22,7 +22,7 @@ const KNOWN_SUB = {
   meta: ['name', 'title', 'status', 'team', 'reportDate', 'location', 'commandPost', 'dailyMeeting', 'assembly', 'updated', 'source', 'notice'],
   subject: ['name', 'nickname', 'gender', 'age', 'height', 'weight', 'hair', 'medical', 'phone', 'phoneOS', 'social', 'mapReading', 'styles', 'experience', 'notes'],
   reporter: ['name', 'relation', 'phone', 'line'],
-  ipp: ['lastSeen', 'likelyArea', 'lastContact', 'contacts', 'lat', 'lng'],
+  ipp: ['lastSeen', 'likelyArea', 'lastContact', 'contacts', 'lat', 'lng', 'rings'],
   area: ['signal', 'weather', 'localContacts', 'bbox', 'markers'],
   found: ['time', 'lat', 'lng', 'distanceFromIpp', 'condition', 'narrative', 'by'],
   radio: ['public', 'team'],

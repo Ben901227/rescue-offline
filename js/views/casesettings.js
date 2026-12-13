@@ -5,6 +5,7 @@ import { icon } from '../icons.js';
 import { db } from '../db.js';
 import { validateCase } from '../lib/caseSchema.js';
 import { saveAndUpload } from '../cloud.js';
+import { ringsOf, parseRings } from '../lib/mapLabels.js';
 
 const newId = () => `i${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
@@ -45,9 +46,36 @@ export async function render(el, app) {
           <a href="${editHref('')}">全部欄位<span aria-hidden="true">›</span></a>
         </div>
       </section>
+      <section class="card" id="ringCard">
+        <h2>IPP 距離圈</h2>
+        <p class="muted small">搜索中、暫停的案件，地圖上會以 IPP 為圓心畫這些圈。填半徑（公里），用逗號隔開；留空就不畫。</p>
+        <div class="cl-row" style="margin-top:10px">
+          <input type="text" id="ringIn" inputmode="decimal" value="${esc(ringsOf(c).join(', '))}" placeholder="例如：2, 5" aria-label="距離圈半徑（公里）">
+          <span class="muted">km</span>
+        </div>
+        <div class="btn-row" style="margin-top:10px"><button class="btn primary" id="saveRings">${icon('cloud')}儲存並上傳</button></div>
+      </section>
       <section class="card" id="clCard"></section>
       <div class="btn-row"><a class="btn" href="#/list">切換案件</a><a class="btn" href="#/settings">${icon('settings')}一般設定</a></div>
     </div>`;
+
+  const ringBtn = el.querySelector('#saveRings');
+  ringBtn.onclick = async () => {
+    const p = parseRings(el.querySelector('#ringIn').value);
+    if (p.error) return toast(p.error, 4000);
+    const b = ringBtn;
+    b.disabled = true;
+    const cur = await db.get('cases', c.id);
+    if (!cur) {
+      b.disabled = false;
+      return toast('找不到這個案件，請點頂部案件名稱重新選擇。');
+    }
+    const r = await saveAndUpload({ ...cur, ipp: { ...cur.ipp, rings: p.rings } });
+    await app.reload();
+    b.disabled = false;
+    el.querySelector('#ringIn').value = p.rings.join(', ');
+    toast(r.uploaded ? '已儲存並上傳，地圖已更新' : r.reason, r.uploaded ? 2400 : 6000);
+  };
 
   const card = el.querySelector('#clCard');
   if (!c) {

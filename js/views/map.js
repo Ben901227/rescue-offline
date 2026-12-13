@@ -4,12 +4,12 @@ import { db } from '../db.js';
 import { wgs84ToTwd97, parseCoordinate } from '../lib/twd97.js';
 import { parseTrackFile, toGpx, mergeTracks } from '../lib/gpx.js';
 import { routeLength, ROUTE_COLORS } from '../lib/route.js';
-import { validateCase } from '../lib/caseSchema.js';
+import { validateCase, caseStatus } from '../lib/caseSchema.js';
 import { saveAndUpload, shareTrack, deleteTrack, setTrackColor, email, isAdmin, state as cloud, onChange as onCloudChange } from '../cloud.js';
 import { listPhotos, photoImg, sensLabel, openLightbox, releaseUrls, pickAndUpload } from '../photos.js';
 import * as log from '../log.js';
 import { subscribe } from '../geo.js';
-import { pinnedLabel } from '../lib/mapLabels.js';
+import { pinnedLabel, ippFoundLink, ringsOf, showRings } from '../lib/mapLabels.js';
 import { caseMarkers, setMarkerCoords, clearMarkerCoords, addPoint, deletePoint, TYPE_LABEL, fmtDist } from '../markers.js';
 import { BASEMAPS, tileUrls, downloadTiles, cachedTileCount, clearTiles } from '../tiles.js';
 import { listenHandshakes, addHandshake, deleteHandshake, readTiff, computeFromDem } from '../handshakes.js';
@@ -34,6 +34,15 @@ const pref = {
 };
 
 const pinIcon = (type) => L.divIcon({ className: '', html: `<div class="pin ${type}"></div>`, iconSize: [22, 22], iconAnchor: [11, 11], popupAnchor: [0, -10] });
+// IPP 輔助標示的三個圖層開關，預設開，記在這支手機
+const AIDS = [
+  ['ippLabels', 'IPP、發現點座標'],
+  ['ippLink', 'IPP → 發現點連線與距離'],
+  ['ippRings', 'IPP 距離圈（搜索中、暫停才顯示）'],
+];
+const aidOn = (k) => pref.get(k) !== '0';
+const emptyIcon = () => L.divIcon({ className: '', html: '', iconSize: [0, 0] });
+
 const coordText = (lat, lng) => {
   const t = wgs84ToTwd97(lat, lng);
   return `TWD97 ${Math.round(t.x)}, ${Math.round(t.y)}<br>${lat.toFixed(6)}, ${lng.toFixed(6)}`;
@@ -99,6 +108,24 @@ export async function render(el, app) {
     markerLayer.clearLayers();
     if (!c) return;
     markers = await caseMarkers(c);
+    // 還沒尋獲時，以 IPP 為圓心畫距離圈，圈的正上方標半徑
+    const ipp = markers.find((m) => m.type === 'ipp' && m.lat != null);
+    if (ipp && aidOn('ippRings') && showRings(caseStatus(c))) {
+      for (const km of ringsOf(c)) {
+        L.circle([ipp.lat, ipp.lng], { radius: km * 1000, color: '#dc2626', weight: 3, opacity: 0.95, dashArray: '10 6', fill: false, interactive: false }).addTo(markerLayer);
+        L.marker([ipp.lat + km / 111.32, ipp.lng], { icon: emptyIcon(), interactive: false, keyboard: false })
+          .bindTooltip(`${km} km`, { permanent: true, direction: 'center', className: 'ring-label' })
+          .addTo(markerLayer);
+      }
+    }
+    // IPP 到發現點畫虛線，中間常駐顯示直線距離
+    const link = aidOn('ippLink') ? ippFoundLink(markers) : null;
+    if (link) {
+      L.polyline(link.points, { color: '#1c1917', weight: 3, opacity: 0.75, dashArray: '8 6', interactive: false }).addTo(markerLayer);
+      L.marker(link.mid, { icon: emptyIcon(), interactive: false, keyboard: false })
+        .bindTooltip(`IPP → 發現點 <b>${link.text}</b>`, { permanent: true, direction: 'center', className: 'dist-label' })
+        .addTo(markerLayer);
+    }
     for (const m of markers) {
       if (m.lat == null) continue;
       const mk = L.marker([m.lat, m.lng], { icon: pinIcon(m.type), title: m.name }).addTo(markerLayer);
@@ -110,7 +137,7 @@ export async function render(el, app) {
          ${m.patched ? `<br><button class="btn small" data-clear="${esc(m.key)}" style="margin-top:6px">清除補上的座標</button>` : ''}`
       );
       // IPP、發現點常駐顯示座標，不用點標記
-      const lb = pinnedLabel(m);
+      const lb = aidOn('ippLabels') ? pinnedLabel(m) : null;
       if (lb) mk.bindTooltip(`<b>${esc(lb.title)}</b><br><span class="mono">${lb.coord}</span>`, { permanent: true, direction: 'right', offset: [12, 0], className: `coord-label ${m.type}` });
       m._leaflet = mk;
     }
@@ -475,6 +502,9 @@ export async function render(el, app) {
       <div class="btn-row" style="margin-top:10px"><button class="btn primary" id="importTrack">匯入 GPX / KML</button>${tracks.length >= 2 ? '<button class="btn" id="mergeTrack">合併航跡</button>' : ''}</div>
       <p class="muted small" style="margin-top:6px">可以一次選多個檔案。${canShare ? '匯入的航跡會分享給全隊（點數太多時會精簡）。' : cloud.user ? '這個案件還沒上傳雲端，航跡只存在這支手機。' : '登入後匯入的航跡才會分享給全隊，目前只存在這支手機。'}</p>
       ${missing.length ? `<h3 style="margin-top:16px">座標待補</h3><ul style="margin:6px 0 0;padding-left:18px">${missing.map((m) => `<li>${esc(m.name)}${m.note ? ` <span class="muted small">${esc(m.note)}</span>` : ''}</li>`).join('')}</ul><p class="muted small" style="margin-top:6px">在地圖上長按該位置即可補上。</p>` : ''}
+      <h3 style="margin-top:16px">IPP 輔助標示</h3>
+      <div style="margin-top:6px">${AIDS.map(([k, label]) => `<label class="check"><input type="checkbox" data-aid="${k}" ${aidOn(k) ? 'checked' : ''}><span>${label}</span></label>`).join('')}</div>
+      <p class="muted small" style="margin-top:6px">距離圈的半徑在「案件設定」裡改，全隊一起更新。</p>
       <h3 style="margin-top:16px">握手範圍</h3>
       <div id="hsBox" style="margin-top:6px">${handshakeSection()}</div>
       <h3 style="margin-top:16px">圖例</h3>
@@ -567,6 +597,12 @@ export async function render(el, app) {
           toast(`合併失敗：${e.message}`, 4000);
           m.querySelector('#mergeOk').disabled = false;
         }
+      };
+    });
+    s.querySelectorAll('[data-aid]').forEach((cb) => {
+      cb.onchange = () => {
+        pref.set(cb.dataset.aid, cb.checked ? '1' : '0');
+        drawMarkers();
       };
     });
     s.querySelectorAll('[data-track]').forEach((cb) => {
