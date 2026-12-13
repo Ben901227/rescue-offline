@@ -37,6 +37,7 @@ const SHELL = [
   'js/views/admin.js',
   'vendor/firebase/firebase.js',
   'js/lib/twd97.js',
+  'js/lib/mapLabels.js',
   'js/lib/gpx.js',
   'js/lib/caseSchema.js',
   'js/views/summary.js',
