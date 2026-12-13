@@ -278,6 +278,15 @@ test('assist figures: route maps alone after the story, scene photos in pairs, o
   assert.ok(!JSON.stringify(m).includes('121.5）'), 'no coordinates in captions');
 });
 
+test('assist figures: one photo without a caption shares its neighbour\'s', () => {
+  const photos = [
+    { id: 'a', kind: 'scene', caption: '' },
+    { id: 'b', kind: 'scene', caption: '竹叢、看得到海和小島' },
+  ];
+  const rows = figRows(buildAssistReport(fullCase(), photos, opts), '現場照片');
+  assert.equal(rows[0].caption, '圖 1、2　竹叢、看得到海和小島。');
+});
+
 test('assist no photo section when only subject photos', () => {
   const m = buildAssistReport(fullCase(), [{ id: 's', kind: 'subject' }], opts);
   assert.ok(!m.sections.some((s) => s.title === '現場照片'));

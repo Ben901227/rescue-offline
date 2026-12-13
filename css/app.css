@@ -448,7 +448,8 @@ input[type="search"] { -webkit-appearance: none; appearance: none; }
 .report .kv-table th { width: 25%; font-weight: 600; }
 .report-photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
 .report figure { margin: 0; break-inside: avoid; }
-.report figure img { display: block; width: 100%; max-height: 120mm; object-fit: contain; border-radius: 6px; }
+/* 照片框照原比例縮放（不用 object-fit：iPhone 產生 PDF 用的 html2canvas 不支援，會把照片壓扁） */
+.report figure img { display: block; width: auto; height: auto; max-width: 100%; max-height: 120mm; margin: 0 auto; border-radius: 6px; }
 .report figcaption { margin-top: 4px; font-size: 0.9rem; }
 /* 協勤紀錄：單位、副標、一列兩張的圖；頁首只在列印時出現（放在外框表格的 thead，每頁重複） */
 .report .report-frame { width: 100%; margin: 0; font-size: inherit; border-collapse: collapse; }
@@ -465,8 +466,9 @@ input[type="search"] { -webkit-appearance: none; appearance: none; }
 .report-figcap { font-weight: 700; font-size: .85rem; margin: 6px 0 0; }
 /* 存檔版的敏感照片：螢幕上先遮住，點一下才顯示；列印時照常印出 */
 .report-sens .sens-cover { min-height: 160px; border: 0; border-radius: 6px; cursor: pointer; font: inherit; font-size: .85rem; }
-.report-sens img { display: none; }
-.report-sens.revealed img { display: block; }
+/* 要比 .report figure img 更具體才蓋得過它的 display: block */
+.report .report-sens img { display: none; }
+.report .report-sens.revealed img { display: block; }
 .report-sens.revealed .sens-cover { display: none; }
 
 @media print {
@@ -484,7 +486,7 @@ input[type="search"] { -webkit-appearance: none; appearance: none; }
   .report-header { display: block; color: #000; }
   .report .report-frame > thead { display: table-header-group; }
   .report .report-frame > tbody > tr { break-inside: auto; }
-  .report-sens img { display: block !important; }
+  .report .report-sens img { display: block !important; }
   .report-sens .sens-cover { display: none !important; }
 }
 
