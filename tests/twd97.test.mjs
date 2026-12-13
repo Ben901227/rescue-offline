@@ -42,3 +42,30 @@ test('toDMS 與距離', () => {
   const d = distance(23.940475, 121.313395, 23.942948, 121.307948);
   assert.ok(d > 600 && d < 640, String(d));
 });
+
+test('parseCoordinate 辨識度分秒', () => {
+  const near = (r, lat, lng) => assert.ok(r && Math.abs(r.lat - lat) < 1e-6 && Math.abs(r.lng - lng) < 1e-6, JSON.stringify(r));
+  const lat = 23 + 29 / 60 + 25.08 / 3600, lng = 121 + 3 / 60 + 18.48 / 3600;
+  near(parseCoordinate(`23°29'25.08"N 121°03'18.48"E`), lat, lng);
+  near(parseCoordinate(`23°29'25.08"N, 121°03'18.48"E`), lat, lng);
+  near(parseCoordinate(`N23°29'25.08" E121°03'18.48"`), lat, lng);
+  near(parseCoordinate(`121°03'18.48"E 23°29'25.08"N`), lat, lng); // 經度寫前面
+  near(parseCoordinate(`23°29′25.08″N 121°03′18.48″E`), lat, lng); // 全形撇號
+  near(parseCoordinate(`23° 29' 25.08" N  121° 3' 18.48" E`), lat, lng); // 有空格
+  near(parseCoordinate(`23度29分25.08秒 121度03分18.48秒`), lat, lng);
+  near(parseCoordinate(`23°29.418'N 121°03.308'E`), 23 + 29.418 / 60, 121 + 3.308 / 60); // 度分
+  near(parseCoordinate(`23.4903°N 121.055133°E`), 23.4903, 121.055133);
+  near(parseCoordinate(`33°51'31"S 151°12'51"E`), -(33 + 51 / 60 + 31 / 3600), 151 + 12 / 60 + 51 / 3600); // 南半球
+  assert.equal(parseCoordinate(`23°29'25.08"N 121°03'18.48"E`).source, 'dms');
+});
+
+test('App 自己輸出的度分秒可以再讀回來', () => {
+  const r = parseCoordinate(`${toDMS(23.940475, true)} ${toDMS(121.313395, false)}`);
+  assert.ok(Math.abs(r.lat - 23.940475) < 2e-5 && Math.abs(r.lng - 121.313395) < 2e-5);
+});
+
+test('度分秒格式錯誤時不亂猜', () => {
+  assert.equal(parseCoordinate(`23°29'25.08"N`), null); // 只有一個
+  assert.equal(parseCoordinate(`23°75'10"N 121°03'18"E`), null); // 分超過 60
+  assert.equal(parseCoordinate(`23°29'25"N 24°03'18"N`), null); // 兩個都是緯度
+});
