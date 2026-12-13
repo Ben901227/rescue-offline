@@ -11,7 +11,7 @@ const photoBlock = (m) => section(m, '照片').blocks[0];
 test('full case covers every field', () => {
   const m = buildArchive(fullCase(), [], opts);
   const titles = m.sections.map((s) => s.title);
-  const want = ['案件基本資料', '通報事由', '失聯者', '最後已知點（IPP）', '原定行程', '案件所在地', '每日搜救紀錄', '任務分組', '無線電與搜救路線', '檢查清單', '發現失聯者', '照片'];
+  const want = ['案件基本資料', '通報事由', '失聯者', 'IPP、PLS、LKP 與最後目擊', '原定行程', '案件所在地', '每日搜救紀錄', '任務分組', '無線電與搜救路線', '檢查清單', '發現失聯者', '照片'];
   let last = -1;
   for (const t of want) {
     const i = titles.indexOf(t);
@@ -314,4 +314,14 @@ test('archive model kind and footer', () => {
   const m = buildArchive(fullCase(), [], opts);
   assert.equal(m.kind, 'archive');
   assert.equal(m.footer, '含個資，僅限隊內存檔');
+});
+
+test('IPP 區塊列出 PLS、LKP 的座標與依據，不放進附錄', () => {
+  const c = fullCase();
+  c.ipp.pls = { lat: 23.49, lng: 121.05, note: '秀姑坪與鄧男分開' };
+  c.ipp.lkp = { lat: 23.5, lng: 121.06, note: '發現保溫瓶' };
+  const m = buildArchive(c, [], opts);
+  const s = JSON.stringify(section(m, 'IPP、PLS、LKP 與最後目擊'));
+  for (const v of ['PLS 最後目擊位置', 'LKP 最後已知位置', '秀姑坪與鄧男分開', '發現保溫瓶', 'TWD97']) assert.ok(s.includes(v), v);
+  assert.ok(!JSON.stringify(section(m, '附錄') || {}).includes('ipp.pls'), '不該出現在附錄');
 });

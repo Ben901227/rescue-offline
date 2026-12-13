@@ -9,7 +9,7 @@ import { saveAndUpload, shareTrack, deleteTrack, setTrackColor, email, isAdmin, 
 import { listPhotos, photoImg, sensLabel, openLightbox, releaseUrls, pickAndUpload } from '../photos.js';
 import * as log from '../log.js';
 import { subscribe } from '../geo.js';
-import { pinnedLabel, ippFoundLink, ringsOf, showRings } from '../lib/mapLabels.js';
+import { pinnedLabel, ippFoundLink, ringsOf, showRings, RING_PALETTE, ringColor, KEY_POINTS } from '../lib/mapLabels.js';
 import { caseMarkers, setMarkerCoords, clearMarkerCoords, addPoint, deletePoint, TYPE_LABEL, fmtDist } from '../markers.js';
 import { BASEMAPS, tileUrls, downloadTiles, cachedTileCount, clearTiles } from '../tiles.js';
 import { listenHandshakes, addHandshake, deleteHandshake, readTiff, computeFromDem } from '../handshakes.js';
@@ -36,7 +36,7 @@ const pref = {
 const pinIcon = (type) => L.divIcon({ className: '', html: `<div class="pin ${type}"></div>`, iconSize: [22, 22], iconAnchor: [11, 11], popupAnchor: [0, -10] });
 // IPP 輔助標示的三個圖層開關，預設開，記在這支手機
 const AIDS = [
-  ['ippLabels', 'IPP、發現點座標'],
+  ['ippLabels', '重要點座標（IPP、PLS、LKP、發現點）'],
   ['ippLink', 'IPP → 發現點連線與距離'],
   ['ippRings', 'IPP 距離圈（搜索中、暫停才顯示）'],
 ];
@@ -112,9 +112,10 @@ export async function render(el, app) {
     const ipp = markers.find((m) => m.type === 'ipp' && m.lat != null);
     if (ipp && aidOn('ippRings') && showRings(caseStatus(c))) {
       for (const km of ringsOf(c)) {
-        L.circle([ipp.lat, ipp.lng], { radius: km * 1000, color: '#dc2626', weight: 3, opacity: 0.95, dashArray: '10 6', fill: false, interactive: false }).addTo(markerLayer);
+        const col = ringColor(pref.get('ippRingColor'));
+        L.circle([ipp.lat, ipp.lng], { radius: km * 1000, color: col, weight: 3, opacity: 0.95, dashArray: '10 6', fill: false, interactive: false }).addTo(markerLayer);
         L.marker([ipp.lat + km / 111.32, ipp.lng], { icon: emptyIcon(), interactive: false, keyboard: false })
-          .bindTooltip(`${km} km`, { permanent: true, direction: 'center', className: 'ring-label' })
+          .bindTooltip(`<span style="color:${col};border-color:${col}">${km} km</span>`, { permanent: true, direction: 'center', className: 'ring-label' })
           .addTo(markerLayer);
       }
     }
@@ -130,8 +131,9 @@ export async function render(el, app) {
       if (m.lat == null) continue;
       const mk = L.marker([m.lat, m.lng], { icon: pinIcon(m.type), title: m.name }).addTo(markerLayer);
       mk.bindPopup(
-        `<b>${esc(m.name)}</b> <span class="muted">${esc(TYPE_LABEL[m.type] || '')}</span><br>
+        `<b>${esc(m.name)}</b>${TYPE_LABEL[m.type] && TYPE_LABEL[m.type] !== m.name ? ` <span class="muted">${esc(TYPE_LABEL[m.type])}</span>` : ''}<br>
          <span class="mono">${coordText(m.lat, m.lng)}</span>
+         ${KEY_POINTS[m.type] ? `<br><span class="small">${esc(KEY_POINTS[m.type].desc)}</span>` : ''}
          ${m.patched ? '<br><span class="small">座標由本機補上</span>' : m.note ? `<br><span class="small">${linkify(m.note)}</span>` : ''}
          ${m.source === 'user' ? `<br><button class="btn small danger" data-del-point="${m.id}" style="margin-top:6px">刪除</button>` : ''}
          ${m.patched ? `<br><button class="btn small" data-clear="${esc(m.key)}" style="margin-top:6px">清除補上的座標</button>` : ''}`
@@ -241,7 +243,7 @@ export async function render(el, app) {
 
   // 初始視角：網址指定 > 案件範圍 > 標記與航跡 > 台灣
   const q = hashParams();
-  const focus = q.focus && markers.find((m) => m.name === q.focus && m.lat != null);
+  const focus = q.focus && markers.find((m) => (m.name === q.focus || m.key === q.focus) && m.lat != null);
   if (q.lat && q.lng) {
     map.setView([+q.lat, +q.lng], 16);
     L.marker([+q.lat, +q.lng], { icon: pinIcon('poi') }).addTo(markerLayer).bindPopup(`<span class="mono">${coordText(+q.lat, +q.lng)}</span>`).openPopup();
@@ -503,12 +505,13 @@ export async function render(el, app) {
       <p class="muted small" style="margin-top:6px">可以一次選多個檔案。${canShare ? '匯入的航跡會分享給全隊（點數太多時會精簡）。' : cloud.user ? '這個案件還沒上傳雲端，航跡只存在這支手機。' : '登入後匯入的航跡才會分享給全隊，目前只存在這支手機。'}</p>
       ${missing.length ? `<h3 style="margin-top:16px">座標待補</h3><ul style="margin:6px 0 0;padding-left:18px">${missing.map((m) => `<li>${esc(m.name)}${m.note ? ` <span class="muted small">${esc(m.note)}</span>` : ''}</li>`).join('')}</ul><p class="muted small" style="margin-top:6px">在地圖上長按該位置即可補上。</p>` : ''}
       <h3 style="margin-top:16px">IPP 輔助標示</h3>
-      <div style="margin-top:6px">${AIDS.map(([k, label]) => `<label class="check"><input type="checkbox" data-aid="${k}" ${aidOn(k) ? 'checked' : ''}><span>${label}</span></label>`).join('')}</div>
+      <div style="margin-top:6px">${AIDS.map(([k, label]) => `<label class="check"><input type="checkbox" data-aid="${k}" ${aidOn(k) ? 'checked' : ''}>${k === 'ippRings' ? `<button type="button" class="track-swatch" data-ringcolor style="background:${ringColor(pref.get('ippRingColor'))}" aria-label="更換距離圈的顏色" title="更換顏色"></button>` : ''}<span>${label}</span></label>`).join('')}</div>
       <p class="muted small" style="margin-top:6px">距離圈的半徑在「案件設定」裡改，全隊一起更新。</p>
       <h3 style="margin-top:16px">握手範圍</h3>
       <div id="hsBox" style="margin-top:6px">${handshakeSection()}</div>
       <h3 style="margin-top:16px">圖例</h3>
-      <div class="looks" style="margin-top:6px">${['ipp', 'found', 'camp', 'cp', 'poi', 'mark', 'gps', 'wpt'].map((t) => `<span style="display:inline-flex;gap:6px;align-items:center"><span class="pin ${t}" style="display:inline-block;width:14px;height:14px;border-width:2px"></span>${TYPE_LABEL[t]}</span>`).join('')}
+      <dl class="kp-legend" style="margin-top:6px">${Object.entries(KEY_POINTS).map(([t, p]) => `<dt><span class="pin ${t}" style="display:inline-block;width:14px;height:14px;border-width:2px;vertical-align:-2px"></span> <b>${p.short}</b> ${p.name}（${p.q}）</dt><dd class="muted small">${p.desc}</dd>`).join('')}</dl>
+      <div class="looks" style="margin-top:6px">${['ipp', 'pls', 'lkp', 'found', 'camp', 'cp', 'poi', 'mark', 'gps', 'wpt'].map((t) => `<span style="display:inline-flex;gap:6px;align-items:center"><span class="pin ${t}" style="display:inline-block;width:14px;height:14px;border-width:2px"></span>${TYPE_LABEL[t]}</span>`).join('')}
         <span style="display:inline-flex;gap:6px;align-items:center"><span class="pin station" style="display:inline-block;width:12px;height:12px;padding:0;margin:0 2px;border-width:2px"></span>基地台</span>
         <span style="display:inline-flex;gap:6px;align-items:center"><span style="display:inline-block;width:14px;height:14px;padding:0;background:rgba(255,0,0,.61);border-radius:2px"></span>握手範圍（基地台看得到的地方）</span></div>
     `);
@@ -599,6 +602,22 @@ export async function render(el, app) {
         }
       };
     });
+    // 距離圈顏色：只改這支手機
+    s.querySelector('[data-ringcolor]').onclick = (e) => {
+      e.preventDefault();
+      const now = ringColor(pref.get('ippRingColor'));
+      const cs = sheet(`
+        <h2>距離圈顏色</h2>
+        <p class="muted small">只改這支手機的地圖</p>
+        <fieldset class="fld swatches"><legend class="sr-only">顏色</legend>${RING_PALETTE.map((col, i) => `<label><input type="radio" name="rgColor" value="${col}" ${col === now ? 'checked' : ''}><span style="background:${col}"></span><span class="sr-only">顏色 ${i + 1}</span></label>`).join('')}</fieldset>`);
+      cs.querySelectorAll('[name="rgColor"]').forEach((r) => {
+        r.onchange = () => {
+          pref.set('ippRingColor', r.value);
+          closeSheet();
+          drawMarkers();
+        };
+      });
+    };
     s.querySelectorAll('[data-aid]').forEach((cb) => {
       cb.onchange = () => {
         pref.set(cb.dataset.aid, cb.checked ? '1' : '0');

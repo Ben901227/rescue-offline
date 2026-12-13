@@ -14,7 +14,7 @@ const PHOTO_KINDS = [
   ['scene', '現場'],
   ['route', '路線圖'],
 ];
-const MARKER_LABEL = { ipp: 'IPP 最後已知點', found: '發現點', camp: '營地', cp: '指揮所', poi: '地點' };
+const MARKER_LABEL = { ipp: 'IPP 初始搜索計畫點', pls: 'PLS 最後目擊位置', lkp: 'LKP 最後已知位置', found: '發現點', camp: '營地', cp: '指揮所', poi: '地點' };
 
 // 模型有用到的欄位；其餘的一律放進附錄，避免漏資料
 const KNOWN_TOP = ['id', 'schemaVersion', '_sync', 'updatedAt', 'updatedBy', 'meta', 'report', 'subject', 'reporter', 'clothing', 'gear', 'ipp', 'itinerary', 'retreatPlan', 'area', 'teams', 'routes', 'radio', 'checklist', 'log', 'found', 'debrief'];
@@ -22,7 +22,7 @@ const KNOWN_SUB = {
   meta: ['name', 'title', 'status', 'team', 'reportDate', 'location', 'commandPost', 'dailyMeeting', 'assembly', 'updated', 'source', 'notice'],
   subject: ['name', 'nickname', 'gender', 'age', 'height', 'weight', 'hair', 'medical', 'phone', 'phoneOS', 'social', 'mapReading', 'styles', 'experience', 'notes'],
   reporter: ['name', 'relation', 'phone', 'line'],
-  ipp: ['lastSeen', 'likelyArea', 'lastContact', 'contacts', 'lat', 'lng', 'rings'],
+  ipp: ['lastSeen', 'likelyArea', 'lastContact', 'contacts', 'lat', 'lng', 'rings', 'pls', 'lkp'],
   area: ['signal', 'weather', 'localContacts', 'bbox', 'markers'],
   found: ['time', 'lat', 'lng', 'distanceFromIpp', 'condition', 'narrative', 'by'],
   radio: ['public', 'team'],
@@ -112,6 +112,9 @@ function appendix(c, extra) {
   return rows.length ? section('附錄', [{ type: 'heading', text: '其他欄位（原始資料）' }, { type: 'fields', rows }]) : null;
 }
 
+// PLS、LKP：座標加上依據
+const pointText = (p) => (isObj(p) && p.lat != null && p.lng != null ? [coordText(p.lat, p.lng), p.note].filter(Boolean).join('\n') : isObj(p) && p.note ? p.note : '');
+
 // 距 IPP：手動填的照原樣，否則依座標自動算並註明
 const distText = (c) => {
   const d = foundDistance(c);
@@ -184,12 +187,14 @@ export function buildArchive(c, photos, { exportedAt, exportedBy, version, photo
       titled('登山裝備', table(['物品', '顏色與品牌'], rowsOf('gear', c.gear).map((x) => [x.item, x.desc]))),
       titled('質性分析', table(['來源', '內容'], rowsOf('subject.notes', s.notes).map((x) => [x.source, x.text]))),
     ]),
-    section('最後已知點（IPP）', [
+    section('IPP、PLS、LKP 與最後目擊', [
       fields([
         ['最後目擊', i.lastSeen],
         ['最可能地點', i.likelyArea],
         ['最後交談', i.lastContact],
-        ['座標', i.lat != null && i.lng != null ? coordText(i.lat, i.lng) : ''],
+        ['IPP 初始搜索計畫點', i.lat != null && i.lng != null ? coordText(i.lat, i.lng) : ''],
+        ['PLS 最後目擊位置', pointText(i.pls)],
+        ['LKP 最後已知位置', pointText(i.lkp)],
       ]),
       titled('可提供訊息的人', table(['姓名', '電話', '備註'], rowsOf('ipp.contacts', i.contacts).map((x) => [x.name, x.phone, x.note]))),
     ]),

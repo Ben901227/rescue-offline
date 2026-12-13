@@ -1,6 +1,6 @@
 import { db, kv } from './db.js';
 
-export const TYPE_LABEL = { ipp: 'IPP 最後已知點', found: '發現點', camp: '營地', cp: '指揮所', poi: '地點', mark: '自訂標記', gps: 'GPS 打點', wpt: '航點' };
+export const TYPE_LABEL = { ipp: 'IPP 初始搜索計畫點', pls: 'PLS 最後目擊位置', lkp: 'LKP 最後已知位置', found: '發現點', camp: '營地', cp: '指揮所', poi: '地點', mark: '自訂標記', gps: 'GPS 打點', wpt: '航點' };
 
 const overrideKey = (caseId) => `coords:${caseId}`;
 
@@ -12,7 +12,7 @@ export async function caseMarkers(c) {
   const ippMarker = c.area.markers.find((m) => m.type === 'ipp');
   if (!ippMarker && (c.ipp.lat != null || overrides['IPP'])) {
     const o = overrides['IPP'] || c.ipp;
-    list.push({ key: 'IPP', name: 'IPP 最後已知點', type: 'ipp', lat: o.lat, lng: o.lng, note: c.ipp.lastSeen, source: 'case' });
+    list.push({ key: 'IPP', name: TYPE_LABEL.ipp, type: 'ipp', lat: o.lat, lng: o.lng, note: c.ipp.lastSeen, source: 'case' });
   }
   for (const m of c.area.markers) {
     const o = overrides[m.name];
@@ -22,6 +22,11 @@ export async function caseMarkers(c) {
       continue;
     }
     list.push({ key: m.name, ...m, lat: o?.lat ?? m.lat, lng: o?.lng ?? m.lng, patched: !!o, source: 'case' });
+  }
+  // PLS、LKP 各一個，存在 ipp.pls、ipp.lkp
+  for (const t of ['pls', 'lkp']) {
+    const p = c.ipp?.[t];
+    if (p?.lat != null && p?.lng != null) list.push({ key: t.toUpperCase(), name: TYPE_LABEL[t], type: t, lat: p.lat, lng: p.lng, note: p.note, source: 'case' });
   }
   if (c.found?.lat != null) {
     list.push({ key: '發現點', name: '發現點', type: 'found', lat: c.found.lat, lng: c.found.lng, note: c.found.time, source: 'case' });

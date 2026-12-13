@@ -401,11 +401,20 @@ footer { margin-top: 40px; color: var(--muted); font-size: .9rem; text-align: ce
         <li><b>目前狀態</b>：搜索中、已尋獲、暫停或結案。填了發現座標就會顯示已尋獲。</li>
         <li><b>當前任務</b>：最新一天的分組（組名、頻道、成員、負責區域）和路線數量。點一下會跳到 <b class="key">任務</b> 頁。</li>
         <li><b>失蹤者</b>：姓名、年齡、<b>穿著顏色</b>、背包等特徵。</li>
-        <li><b>最後看到他的地方</b>（IPP）：有座標時會顯示 TWD97，按 <span class="btnlike plain">在地圖上看</span> 會直接跳到它。直接打開 <b class="key">地圖</b> 也看得到 IPP 的圖釘。</li>
+        <li><b>IPP、PLS、LKP 與最後目擊</b>：最後目擊的時間地點，以及 IPP、PLS、LKP 三個重要點（意思見下方）。有座標時會顯示 TWD97，按 <span class="btnlike plain">在地圖上看</span> 會直接跳到那個點。</li>
         <li><b>聯絡窗口</b>：旁邊有 <span class="btnlike">撥打</span>，按下去就能直接打電話。</li>
         <li><b>失蹤者行程</b>、<b>搜救紀錄</b>：分開看原本的行程和每天的搜救經過。</li>
         <li><b>時間軸</b>：行程和搜救紀錄依時間排在一起。</li>
       </ul>
+      <div class="callout tip" role="note"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/></svg><div>
+        <p><b>IPP、PLS、LKP 有什麼不同？</b>（採加拿大陸域搜救訓練標準及北美搜索管理教材的定義）</p>
+        <ul>
+          <li><b>PLS 最後目擊位置</b>（Point Last Seen，地圖上<b>藍紫色</b>）：<b>最後在哪裡看見人？</b>目擊者最後親眼看見失聯者的位置，依據是目擊證詞、監視器影像等。</li>
+          <li><b>LKP 最後已知位置</b>（Last Known Point，地圖上<b>青綠色</b>）：<b>最後有證據證明人在哪裡？</b>有可靠情資或物證（足跡、遺留物品、定位紀錄）支持失聯者曾經在的位置，有新情資就更新。</li>
+          <li><b>IPP 初始搜索計畫點</b>（Initial Planning Point，地圖上<b>紅色</b>）：<b>最初從哪裡開始規劃搜索？</b>搜索管理人員綜合情資選定的地理基準，用來建立初始搜索範圍；原始紀錄保留，不跟著改。</li>
+        </ul>
+        <p>例如：秀姑坪鄧男與黃女分開是 PLS，也建議當原始 IPP；之後在腰繞路下方邊坡發現保溫瓶，那裡就是候選 LKP。</p>
+      </div></div>
       <p>每一區點標題就可以<b>收起來或打開</b>；最上面有「全部展開」「全部收合」。</p>
       <p>每一區右上角有 <span class="btnlike plain">編輯</span>，按下去會直接打開那一區的編輯畫面，按「儲存並上傳」後會回到摘要頁的同一區。「失聯者」區塊最上面是<b>失蹤者照片</b>，點一下可以放大，放大後<b>左右滑動看下一張</b>（電腦按左右方向鍵），上面會顯示第幾張，現場照片也一樣；還沒有照片時可以直接按「上傳失蹤者照片」；要換照片或刪除，按「失聯者」區塊的 <b>編輯</b>。</p>
     </article>
@@ -442,9 +451,9 @@ footer { margin-top: 40px; color: var(--muted); font-size: .9rem; text-align: ce
         <li><b>找自己在哪裡</b>：按右下角 <b class="key">準心</b> 圓形按鈕，藍色圓點就是你。按一次後地圖會跟著你移動。</li>
         <li><b>做記號</b>：用手指在地圖上<b>按住不放約 1 秒</b>，選 <span class="btnlike">加標記</span>，取個名字。</li>
         <li><b>看某個點的座標</b>：一樣按住不放，會顯示座標，可以按 <span class="btnlike plain">複製座標</span>。</li>
-        <li><b>IPP 和發現點</b>：地圖上的紅點（IPP）和綠點（發現點）旁邊會一直顯示 TWD97 座標，不用點就看得到。兩個點都有座標時，中間會畫一條<b>黑色虛線</b>，線上標出兩點的直線距離。</li>
+        <li><b>重要點座標</b>：地圖上的紅點（IPP）、藍紫點（PLS）、青綠點（LKP）和綠點（發現點）旁邊會一直顯示 TWD97 座標，不用點就看得到；點一下圖釘會看到這個點的意思。兩個點都有座標時，中間會畫一條<b>黑色虛線</b>，線上標出兩點的直線距離。</li>
         <li><b>IPP 距離圈</b>：還沒找到人（狀態是搜索中或暫停）時，地圖會以 IPP 為中心畫<b>紅色虛線圈</b>，預設 2 公里和 5 公里，圈的上方標出公里數。找到人後圈會自動消失。要改半徑，到摘要頁最下面按 <b>案件設定</b>，在「IPP 距離圈」填公里數（例如 <b>1, 3, 10</b>），按 <span class="btnlike">儲存並上傳</span>，全隊一起更新。</li>
-        <li><b>不想看這些標示</b>：按右側 <b>圖層</b>，在「IPP 輔助標示」可以分別關掉座標、連線距離、距離圈。只影響你這支手機，下次打開還是一樣。</li>
+        <li><b>不想看這些標示</b>：按右側 <b>圖層</b>，在「IPP 輔助標示」可以分別關掉重要點座標、連線距離、距離圈；下面的「圖例」也有 IPP、PLS、LKP 的說明。距離圈開關旁邊的<b>小色塊</b>按一下可以換圈的顏色（例如地圖上紅色步道太多時改成藍色）。這些都只影響你這支手機，下次打開還是一樣。</li>
         <li><b>拍照標在地圖上</b>：按住地圖上的位置，選 <span class="btnlike plain">拍照／加照片</span>，照片會標在那裡，全隊都看得到。點地圖上的橘色相機圖示可以看照片，放大後左右滑動可以看下一張。</li>
       </ul>
       <div class="shots">
@@ -522,6 +531,7 @@ footer { margin-top: 40px; color: var(--muted); font-size: .9rem; text-align: ce
         <li><b>新增</b>：按最下面的 <b class="key">案件</b>，在案件目錄下方按 <span class="btnlike plain">＋ 新增案件</span>。</li>
         <li><b>修改</b>：在 <b class="key">摘要</b> 頁最下面按 <span class="btnlike plain">編輯案件資料</span>。</li>
         <li>每一區（基本資料、失聯者、穿著…）點標題可以打開或收起來。<b>只有「案件短名」一定要填</b>，其他知道多少填多少。</li>
+        <li><b>IPP、PLS、LKP</b>：在「IPP、PLS、LKP 與最後目擊」區各填一個座標，每個欄位下面有一行說明，照說明選就不會填錯。PLS、LKP 另外有「依據」可以寫是怎麼知道的（例如目擊證詞、發現保溫瓶）。LKP 有新情資時直接改座標即可；IPP 建議保留原始的點。</li>
         <li>座標可以直接輸入（十進位「23.4903, 121.0551」、TWD97「255631 2598578」或度分秒「23°29'25.08"N 121°03'18.48"E」都可以，從別的 App 複製貼上即可），也可以按 <span class="btnlike plain"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" style="vertical-align:-3px"><path d="M20 10c0 5-8 12-8 12s-8-7-8-12a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/></svg></span> 在地圖上點選位置。</li>
         <li><b>找到人之後</b>：在「發現失聯者」區勾選「已尋獲失聯者」，填<b>發現座標</b>。填了發現座標，案件狀態會<b>自動變成「已尋獲」</b>，不用再去基本資料改（狀態是「暫停」或「結案」時不會動）。<b>距 IPP 直線距離</b>可以不用填：IPP 和發現點都有座標時，App 會自動算出來（摘要和匯出會註明「依座標自動計算」）；想寫別的（例如沿路走的距離）就自己填，會用你填的。</li>
         <li>填好按最下面的 <span class="btnlike">儲存並上傳</span>，全隊會自動收到。</li>
