@@ -9,7 +9,7 @@ import { saveAndUpload, shareTrack, deleteTrack, setTrackColor, email, isAdmin, 
 import { listPhotos, photoImg, sensLabel, openLightbox, releaseUrls, pickAndUpload } from '../photos.js';
 import * as log from '../log.js';
 import { subscribe } from '../geo.js';
-import { pinnedLabel, ippFoundLink, ringsOf, showRings, RING_PALETTE, ringColor, KEY_POINTS } from '../lib/mapLabels.js';
+import { pinnedLabel, foundLinks, ringsOf, showRings, RING_PALETTE, ringColor, KEY_POINTS } from '../lib/mapLabels.js';
 import { caseMarkers, setMarkerCoords, clearMarkerCoords, addPoint, deletePoint, TYPE_LABEL, fmtDist } from '../markers.js';
 import { BASEMAPS, tileUrls, downloadTiles, cachedTileCount, clearTiles } from '../tiles.js';
 import { listenHandshakes, addHandshake, deleteHandshake, readTiff, computeFromDem } from '../handshakes.js';
@@ -37,7 +37,7 @@ const pinIcon = (type) => L.divIcon({ className: '', html: `<div class="pin ${ty
 // IPP 輔助標示的三個圖層開關，預設開，記在這支手機
 const AIDS = [
   ['ippLabels', '重要點座標（IPP、PLS、LKP、發現點）'],
-  ['ippLink', 'IPP → 發現點連線與距離'],
+  ['ippLink', '連線與距離（IPP、PLS、LKP → 發現點）'],
   ['ippRings', 'IPP 距離圈（搜索中、暫停才顯示）'],
 ];
 const aidOn = (k) => pref.get(k) !== '0';
@@ -119,12 +119,11 @@ export async function render(el, app) {
           .addTo(markerLayer);
       }
     }
-    // IPP 到發現點畫虛線，中間常駐顯示直線距離
-    const link = aidOn('ippLink') ? ippFoundLink(markers) : null;
-    if (link) {
-      L.polyline(link.points, { color: '#1c1917', weight: 3, opacity: 0.75, dashArray: '8 6', interactive: false }).addTo(markerLayer);
+    // IPP、PLS、LKP 各自到發現點畫虛線（顏色跟圖釘一樣），中間常駐顯示直線距離
+    for (const link of aidOn('ippLink') ? foundLinks(markers) : []) {
+      L.polyline(link.points, { color: link.color, weight: 3, opacity: 0.8, dashArray: '8 6', interactive: false }).addTo(markerLayer);
       L.marker(link.mid, { icon: emptyIcon(), interactive: false, keyboard: false })
-        .bindTooltip(`IPP → 發現點 <b>${link.text}</b>`, { permanent: true, direction: 'center', className: 'dist-label' })
+        .bindTooltip(`<span style="background:${link.color}">${link.label} <b>${link.text}</b></span>`, { permanent: true, direction: 'center', className: 'dist-label' })
         .addTo(markerLayer);
     }
     for (const m of markers) {
