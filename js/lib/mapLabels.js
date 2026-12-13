@@ -23,16 +23,29 @@ const ok = (m) => m && Number.isFinite(m.lat) && Number.isFinite(m.lng);
 
 // IPP 到發現點的連線與直線距離；兩點都有座標才回傳，否則 null
 export function ippFoundLink(markers) {
-  const ipp = (markers || []).find((m) => m?.type === 'ipp' && ok(m));
-  const found = (markers || []).find((m) => m?.type === 'found' && ok(m));
-  if (!ipp || !found) return null;
-  const meters = distance(ipp.lat, ipp.lng, found.lat, found.lng);
-  return {
-    points: [[ipp.lat, ipp.lng], [found.lat, found.lng]],
-    mid: [(ipp.lat + found.lat) / 2, (ipp.lng + found.lng) / 2],
-    meters,
-    text: meters >= 1000 ? `${(meters / 1000).toFixed(2)} km` : `${Math.round(meters)} m`,
-  };
+  return foundLinks(markers).find((l) => l.type === 'ipp') || null;
+}
+
+// IPP、PLS、LKP 各自到發現點的連線與直線距離；有座標的才畫，沒有發現點就是空陣列
+export const LINK_COLORS = { ipp: '#1c1917', pls: '#4f46e5', lkp: '#0d9488' };
+export function foundLinks(markers) {
+  const list = markers || [];
+  const found = list.find((m) => m?.type === 'found' && ok(m));
+  if (!found) return [];
+  return Object.keys(LINK_COLORS).flatMap((type) => {
+    const p = list.find((m) => m?.type === type && ok(m));
+    if (!p) return [];
+    const meters = distance(p.lat, p.lng, found.lat, found.lng);
+    return [{
+      type,
+      label: `${PINNED[type]} → 發現點`,
+      color: LINK_COLORS[type],
+      points: [[p.lat, p.lng], [found.lat, found.lng]],
+      mid: [(p.lat + found.lat) / 2, (p.lng + found.lng) / 2],
+      meters,
+      text: meters >= 1000 ? `${(meters / 1000).toFixed(2)} km` : `${Math.round(meters)} m`,
+    }];
+  });
 }
 
 // IPP 距離圈：沒設定時用 2 km、5 km；只有搜索中、暫停的案件畫

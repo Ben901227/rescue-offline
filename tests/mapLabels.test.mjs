@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pinnedLabel, ippFoundLink, ringsOf, showRings, parseRings, DEFAULT_RINGS, RING_PALETTE, ringColor, KEY_POINTS, pointLabel } from '../js/lib/mapLabels.js';
+import { pinnedLabel, ippFoundLink, foundLinks, ringsOf, showRings, parseRings, DEFAULT_RINGS, RING_PALETTE, ringColor, KEY_POINTS, pointLabel } from '../js/lib/mapLabels.js';
 import { distance } from '../js/lib/twd97.js';
 
 test('IPP 與發現點顯示 TWD97 座標', () => {
@@ -70,4 +70,21 @@ test('PLS、LKP 也常駐顯示座標，定義齊全', () => {
   for (const t of ['ipp', 'pls', 'lkp']) for (const k of ['short', 'name', 'en', 'q', 'desc']) assert.ok(KEY_POINTS[t][k], `${t}.${k}`);
   assert.equal(pointLabel('ipp'), 'IPP 初始搜索計畫點');
   assert.equal(pointLabel('camp'), null);
+});
+
+test('PLS、LKP 也各自連到發現點', () => {
+  const found = { type: 'found', lat: 23.492411, lng: 121.053519 };
+  const ipp = { type: 'ipp', lat: 23.4903, lng: 121.055133 };
+  const pls = { type: 'pls', lat: 23.4885, lng: 121.0565 };
+  const lkp = { type: 'lkp', lat: 23.4925, lng: 121.0515 };
+  const links = foundLinks([lkp, found, pls, ipp]);
+  assert.deepEqual(links.map((l) => l.label), ['IPP → 發現點', 'PLS → 發現點', 'LKP → 發現點']);
+  const p = links.find((l) => l.type === 'pls');
+  assert.equal(p.meters, distance(pls.lat, pls.lng, found.lat, found.lng));
+  assert.deepEqual(p.points, [[pls.lat, pls.lng], [found.lat, found.lng]]);
+  assert.notEqual(p.color, links[0].color);
+  // 缺的點跳過；沒有發現點就不畫
+  assert.deepEqual(foundLinks([found, lkp]).map((l) => l.type), ['lkp']);
+  assert.deepEqual(foundLinks([ipp, pls, lkp]), []);
+  assert.deepEqual(foundLinks([found, { type: 'pls', lat: null, lng: null }]), []);
 });
