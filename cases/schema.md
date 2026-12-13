@@ -16,7 +16,7 @@
 | `reporter` | 通報人：`name` `relation` `phone` `line` |
 | `clothing` | 當天穿著 `[{part, item, desc}]` |
 | `gear` | 登山裝備 `[{item, desc}]` |
-| `ipp` | 最後已知點：`lastSeen` `likelyArea` `lastContact`；`contacts` `[{name, phone, note}]`；`lat` `lng` |
+| `ipp` | 最後已知點：`lastSeen` `likelyArea` `lastContact`；`contacts` `[{name, phone, note}]`；`lat` `lng`；`rings` 地圖距離圈半徑（公里）陣列，未填用 `[2, 5]`，空陣列表示不畫 |
 | `itinerary` | 原定行程 `[{day, date, plan}]` |
 | `retreatPlan` | 撤退計畫及隊伍其他資訊 |
 | `area.signal` / `area.weather` | 訊號握手、天氣 |
