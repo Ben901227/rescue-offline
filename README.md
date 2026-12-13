@@ -7,7 +7,7 @@
 
 ## 個資原則
 
-- 網站本身**不含任何案件資料**。案件、路線、照片存在 Firebase（Firestore，台灣機房 asia-east1），只有成員名單上的 Google 帳號讀得到；同步到手機後離線也能看。
+- 網站本身**不含任何案件資料**。案件、路線、照片存在 Firebase（Firestore，台灣機房），只有成員名單上的 Google 帳號讀得到；同步到手機後離線也能看。
 - 登入只要求 **email 與基本資料**，App 不會存取任何人的 Google 雲端硬碟。
 - `private/` 放含個資的案件檔，已列入 `.gitignore`，**不要提交、不要部署**。
 
@@ -16,7 +16,7 @@
 - **登入**：底部「案件」→ 頁面下方「同步與登入」→「以 Google 登入」。
 - **切換案件**：底部「案件」（或點頂部案件名稱）打開「案件目錄」（`#/list`），可搜尋、依狀態篩選，一次顯示 20 個、其餘按「顯示更多」；每個案件的「⋯」有編輯、案件設定、上傳雲端、刪除。登入狀態存在手機，之後離線也維持。
 - **權限**：由 [firestore.rules](firestore.rules) 在伺服器端強制執行：
-  - 只有 `members` 名單上的帳號（加上寫死在規則裡的第一位管理員 `ben901227@gmail.com`）能讀寫案件、路線、照片。
+  - 只有 `members` 名單上的帳號（加上寫在規則裡的第一位管理員）能讀寫案件、路線、照片。
   - 只有管理員能管理名單、刪除案件、看所有人的使用記錄；隊員只能寫自己的使用記錄、只能刪自己上傳的照片；握手範圍成員都能新增，只有管理員能刪除。
 - **管理員**：⚙︎ 設定 →「管理成員與記錄」可加入／移除成員、改角色、看各手機的使用記錄、匯入舊的案件 JSON。
 - **被移出名單**：對方的手機下次連線時就讀不到，並自動清除手機上的雲端案件與離線快取。若手機一直不連線，已下載的資料仍會留著。
@@ -24,13 +24,11 @@
 - **照片**：在手機上壓縮成長邊 1280px、約 300 KB 內（另存約 30 KB 縮圖），直接存在 Firestore（每張上限 700 KB）。免費額度 1 GiB 約可放 3,000 張。手機離線快取不設上限，看過的照片沒網路也能看。
 - **資料結構**：`cases/{id}`（案件）、`cases/{id}/routes/{id}`、`cases/{id}/photos/{id}`、`cases/{id}/handshakes/{id}`（握手範圍）、`logs/{帳號_手機代號}`、`members/{email}`。Firestore 不支援「陣列中的陣列」，寫入時由 [js/lib/fsCodec.js](js/lib/fsCodec.js) 自動轉換。
 
-### 一次性設定（已完成，供日後重建參考）
+### 設定
 
-1. Google Cloud 專案建立 OAuth 用戶端 ID（網頁應用程式），已授權來源加入部署網址與 `http://localhost:5173`。同意畫面只需要 `openid`、`email`、`profile`。
-2. 在同一個專案啟用 Firebase：Authentication 開啟 Google 登入；Firestore 建立在 `asia-east1`（正式版模式）。
-3. 把 Firebase 網頁設定與用戶端 ID 填進 [js/config.js](js/config.js)；第一位管理員的 email 同時寫在 `js/config.js` 和 `firestore.rules`。
-4. Firebase 網頁金鑰（`js/config.js` 的 `apiKey`）是公開識別碼，不是密碼，網頁一定看得到；已在 Google Cloud →「API 和服務」→「憑證」→「Browser key (auto created by Firebase)」限制只接受這些網站：`https://ben901227.github.io/*`、`http://localhost:5173/*`、`https://escue-offline-test.firebaseapp.com/*`。**換網址時要一起加進去**，否則 App 會連不上。
-5. 部署權限規則：
+Firebase 與 Google 登入的設定值在 [js/config.js](js/config.js)，第一位管理員同時寫在 `js/config.js` 和 `firestore.rules`。換部署網址時，要一併更新 Google Cloud 的 OAuth 已授權來源與網頁金鑰的網站限制，否則 App 會連不上。
+
+部署權限規則：
 
 ```bash
 npx firebase deploy --only firestore:rules
