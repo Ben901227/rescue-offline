@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pinnedLabel, ippFoundLink, ringsOf, showRings, parseRings, DEFAULT_RINGS } from '../js/lib/mapLabels.js';
+import { pinnedLabel, ippFoundLink, ringsOf, showRings, parseRings, DEFAULT_RINGS, RING_PALETTE, ringColor, KEY_POINTS, pointLabel } from '../js/lib/mapLabels.js';
 import { distance } from '../js/lib/twd97.js';
 
 test('IPP 與發現點顯示 TWD97 座標', () => {
@@ -55,4 +55,19 @@ test('解析半徑輸入', () => {
   assert.ok(parseRings('-1').error);
   assert.ok(parseRings('200').error);
   assert.ok(parseRings('1 2 3 4 5 6 7').error);
+});
+
+test('距離圈顏色：預設紅色，只接受調色盤裡的顏色', () => {
+  assert.equal(ringColor(null), '#dc2626');
+  assert.equal(ringColor('#2563eb'), '#2563eb');
+  assert.equal(ringColor('red; background:url(x)'), '#dc2626');
+  assert.equal(RING_PALETTE[0], '#dc2626');
+});
+
+test('PLS、LKP 也常駐顯示座標，定義齊全', () => {
+  assert.equal(pinnedLabel({ type: 'pls', lat: 23.49, lng: 121.05 }).title, 'PLS');
+  assert.equal(pinnedLabel({ type: 'lkp', lat: 23.49, lng: 121.05 }).title, 'LKP');
+  for (const t of ['ipp', 'pls', 'lkp']) for (const k of ['short', 'name', 'en', 'q', 'desc']) assert.ok(KEY_POINTS[t][k], `${t}.${k}`);
+  assert.equal(pointLabel('ipp'), 'IPP 初始搜索計畫點');
+  assert.equal(pointLabel('camp'), null);
 });

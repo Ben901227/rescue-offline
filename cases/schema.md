@@ -16,13 +16,13 @@
 | `reporter` | 通報人：`name` `relation` `phone` `line` |
 | `clothing` | 當天穿著 `[{part, item, desc}]` |
 | `gear` | 登山裝備 `[{item, desc}]` |
-| `ipp` | 最後已知點：`lastSeen` `likelyArea` `lastContact`；`contacts` `[{name, phone, note}]`；`lat` `lng`；`rings` 地圖距離圈半徑（公里）陣列，未填用 `[2, 5]`，空陣列表示不畫 |
+| `ipp` | IPP 初始搜索計畫點與最後目擊：`lastSeen` `likelyArea` `lastContact`；`contacts` `[{name, phone, note}]`；`lat` `lng`（IPP 座標）；`pls` `{lat, lng, note}` PLS 最後目擊位置；`lkp` `{lat, lng, note}` LKP 最後已知位置；`rings` 地圖距離圈半徑（公里）陣列，未填用 `[2, 5]`，空陣列表示不畫 |
 | `itinerary` | 原定行程 `[{day, date, plan}]` |
 | `retreatPlan` | 撤退計畫及隊伍其他資訊 |
 | `area.signal` / `area.weather` | 訊號握手、天氣 |
 | `area.localContacts` | 當地聯絡人 `[{name, phone, note}]` |
 | `area.bbox` | 搜索範圍 `[[南緯度, 西經度], [北緯度, 東經度]]`，用於地圖初始畫面與離線下載 |
-| `area.markers` | 地圖標記 `[{name, type, lat, lng, note}]`；`type` 可為 `ipp` `camp` `cp`(指揮所) `poi`；座標未知填 `null`，隊員可在地圖長按補上（只存本機） |
+| `area.markers` | 地圖標記 `[{name, type, lat, lng, note}]`；`type` 可為 `ipp`(初始搜索計畫點) `camp` `cp`(指揮所) `poi`；座標未知填 `null`，隊員可在地圖長按補上（只存本機） |
 | `teams` | 任務分組 `[{date, name, members, area, channel, note}]` |
 | `routes` | 搜救路線 `[{id, name, team, color, note, points: [[緯度, 經度], ...], updated}]`；在 App 地圖上規劃，離線也可畫，儲存時上傳 |
 | `radio` | 無線電 `{public, team}` |

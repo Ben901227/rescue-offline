@@ -257,6 +257,11 @@ textarea { min-height: 120px; font-family: ui-monospace, Menlo, monospace; font-
 .pin { width: 22px; height: 22px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.5); }
 .pin.ipp { background: #dc2626; }
 .pin.found { background: #16a34a; }
+.pin.pls { background: #4f46e5; }
+.pin.lkp { background: #0d9488; }
+.kp-legend dt { margin-top: 6px; }
+.kp-legend dd { margin: 2px 0 0 22px; }
+.fld-desc { display: block; margin: -2px 0 6px; color: var(--muted, #78716c); }
 .pin.camp { background: #2563eb; }
 .pin.cp { background: #7c3aed; }
 .pin.poi { background: #ea580c; }
@@ -384,10 +389,13 @@ details.fold[open] > .fold-body { margin-top: 10px; }
 .btn[data-photo-sens][aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
 .leaflet-tooltip.coord-label { padding: 2px 6px; font-size: 12px; line-height: 1.3; color: #1c1917; background: rgba(255,255,255,.92); border: 2px solid #dc2626; border-radius: 6px; box-shadow: 0 1px 3px rgba(0,0,0,.35); }
 .leaflet-tooltip.coord-label.found { border-color: #16a34a; }
+.leaflet-tooltip.coord-label.pls { border-color: #4f46e5; }
+.leaflet-tooltip.coord-label.lkp { border-color: #0d9488; }
 .leaflet-tooltip.coord-label::before { display: none; }
 .leaflet-tooltip.dist-label { padding: 2px 6px; font-size: 12px; color: #fff; background: rgba(28,25,23,.85); border: 0; border-radius: 6px; box-shadow: 0 1px 3px rgba(0,0,0,.35); white-space: nowrap; }
 .leaflet-tooltip.dist-label::before { display: none; }
-.leaflet-tooltip.ring-label { padding: 0 5px; font-size: 12px; font-weight: 700; color: #dc2626; background: rgba(255,255,255,.88); border: 1px solid #dc2626; border-radius: 6px; box-shadow: none; }
+.leaflet-tooltip.ring-label { padding: 0; background: none; border: 0; box-shadow: none; }
+.leaflet-tooltip.ring-label span { display: block; padding: 0 5px; font-size: 12px; font-weight: 700; color: #dc2626; background: rgba(255,255,255,.88); border: 1px solid #dc2626; border-radius: 6px; }
 .leaflet-tooltip.ring-label::before { display: none; }
 .pin.station { background: #b91c1c; border-radius: 4px; transform: rotate(45deg); }
 .pin.photo { width: 26px; height: 26px; background: #f59e0b; display: grid; place-items: center; color: #1c1917; border-width: 2px; }

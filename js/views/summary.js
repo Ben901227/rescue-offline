@@ -2,6 +2,7 @@ import { esc, has, nl2br, linkify } from '../ui.js';
 import { icon } from '../icons.js';
 import { caseStatus, foundDistance } from '../lib/caseSchema.js';
 import { wgs84ToTwd97 } from '../lib/twd97.js';
+import { KEY_POINTS } from '../lib/mapLabels.js';
 import { listPhotos, thumbsHtml, bindThumbs, releaseUrls, photoImg, sensLabel, pickAndUpload } from '../photos.js';
 import { state as cloud } from '../cloud.js';
 
@@ -134,19 +135,31 @@ function ippCard(c) {
   const lat = i.lat ?? marker?.lat;
   const lng = i.lng ?? marker?.lng;
   const hasCoord = lat != null && lng != null;
-  if (!has(i.lastSeen) && !has(i.likelyArea) && !hasCoord) return '';
+  // PLS、LKP：座標、依據、定義，各自可以在地圖上看
+  const pt = (k) => {
+    const p = i[k];
+    const ok = p?.lat != null && p?.lng != null;
+    if (!ok && !has(p?.note)) return '';
+    const tt = ok ? wgs84ToTwd97(p.lat, p.lng) : null;
+    const d = KEY_POINTS[k];
+    return `<dt>${d.short} ${d.name}</dt><dd>${ok ? `<span class="mono">${p.lat}, ${p.lng}<br>TWD97 ${Math.round(tt.x)}, ${Math.round(tt.y)}</span>` : ''}${has(p?.note) ? `${ok ? '<br>' : ''}${nl2br(p.note)}` : ''}
+      <br><span class="muted small">${esc(d.desc)}</span>${ok ? `<br><a class="btn small" style="margin-top:4px" href="#/map?focus=${k.toUpperCase()}">${icon('map', { size: 18 })}在地圖上看</a>` : ''}</dd>`;
+  };
+  const extra = pt('pls') + pt('lkp');
+  if (!has(i.lastSeen) && !has(i.likelyArea) && !hasCoord && !extra) return '';
   const t = hasCoord ? wgs84ToTwd97(lat, lng) : null;
   // 有對應的地圖標記就直接聚焦它，否則用座標標一個點
   const mapHref = marker ? `#/map?focus=${encodeURIComponent(marker.name)}` : `#/map?lat=${lat}&lng=${lng}`;
   return fold(
     'ipp',
-    '最後已知點（IPP）',
+    'IPP、PLS、LKP 與最後目擊',
     `
       <dl class="kv">
         ${row('最後目擊', i.lastSeen)}
         ${row('最可能地點', i.likelyArea)}
         ${row('最後交談', i.lastContact)}
-        ${hasCoord ? `<dt>座標</dt><dd class="mono">${lat}, ${lng}<br>TWD97 ${Math.round(t.x)}, ${Math.round(t.y)}</dd>` : ''}
+        ${hasCoord ? `<dt>IPP 初始搜索計畫點</dt><dd><span class="mono">${lat}, ${lng}<br>TWD97 ${Math.round(t.x)}, ${Math.round(t.y)}</span><br><span class="muted small">${esc(KEY_POINTS.ipp.desc)}</span></dd>` : ''}
+        ${extra}
       </dl>
       ${hasCoord ? `<div class="btn-row" style="margin-top:10px"><a class="btn small" href="${mapHref}">${icon('map', { size: 18 })}在地圖上看</a></div>` : '<p class="muted small" style="margin-top:8px">還沒有 IPP 座標，按右上角「編輯」可以在地圖上選。</p>'}`
   );

@@ -9,6 +9,7 @@ import { getPath, setPath, tidy } from '../lib/path.js';
 import { parseCoordinate, wgs84ToTwd97 } from '../lib/twd97.js';
 import { pickPoint, pickBounds } from '../mapPicker.js';
 import { TYPE_LABEL } from '../markers.js';
+import { KEY_POINTS } from '../lib/mapLabels.js';
 import { saveAndUpload, state as cloud } from '../cloud.js';
 import { listPhotos, deletePhoto, setSensitive, photoImg, sensLabel, openLightbox, releaseUrls, pickAndUpload } from '../photos.js';
 
@@ -75,12 +76,16 @@ const SECTIONS = [
   },
   {
     key: 'ipp',
-    title: '最後已知點（IPP）',
+    title: 'IPP、PLS、LKP 與最後目擊',
     fields: [
       { path: 'ipp.lastSeen', label: '最後目擊時間／地點', type: 'textarea' },
       { path: 'ipp.likelyArea', label: '最有可能出現的地點' },
       { path: 'ipp.lastContact', label: '最後可能交談的人' },
-      { path: 'ipp', label: 'IPP 座標', type: 'coord' },
+      { path: 'ipp', label: 'IPP 初始搜索計畫點', type: 'coord', desc: `${KEY_POINTS.ipp.q}${KEY_POINTS.ipp.desc}` },
+      { path: 'ipp.pls', label: 'PLS 最後目擊位置', type: 'coord', desc: `${KEY_POINTS.pls.q}${KEY_POINTS.pls.desc}` },
+      { path: 'ipp.pls.note', label: 'PLS 依據', hint: '例如：鄧男在秀姑坪與黃女分開' },
+      { path: 'ipp.lkp', label: 'LKP 最後已知位置', type: 'coord', desc: `${KEY_POINTS.lkp.q}${KEY_POINTS.lkp.desc}` },
+      { path: 'ipp.lkp.note', label: 'LKP 依據', hint: '例如：腰繞路下方邊坡發現保溫瓶' },
       { path: 'ipp.contacts', label: '可提供訊息的人', type: 'repeat', add: '新增聯絡人', fields: [{ path: 'name', label: '姓名' }, { path: 'phone', label: '電話', inputmode: 'tel' }, { path: 'note', label: '備註' }] },
     ],
   },
@@ -172,7 +177,7 @@ function fieldHtml(f, draft, base = '') {
       const o = getPath(draft, path) || {};
       const has = o.lat != null && o.lng != null;
       const t = has ? wgs84ToTwd97(o.lat, o.lng) : null;
-      return `<div class="fld">${label}
+      return `<div class="fld">${label}${f.desc ? `<small class="fld-desc">${esc(f.desc)}</small>` : ''}
         <div class="cl-row"><input type="text" ${common} inputmode="decimal" value="${has ? `${o.lat}, ${o.lng}` : ''}" placeholder="緯度, 經度 或 TWD97 X Y">
         <button class="btn small" type="button" data-pick="${esc(path)}" aria-label="在地圖上選點">${icon('pin')}</button></div>
         <small>${has ? `TWD97 ${Math.round(t.x)}, ${Math.round(t.y)}` : '未知可留空（之後可在地圖長按補上）'}</small></div>`;

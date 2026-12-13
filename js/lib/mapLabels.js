@@ -1,7 +1,15 @@
 // 地圖上常駐顯示座標的重要點（IPP、發現點），不用點標記就看得到。純函式，可在 node 下測試。
 import { wgs84ToTwd97, distance } from './twd97.js';
 
-const PINNED = { ipp: 'IPP', found: '發現點' };
+// IPP、PLS、LKP 的定義（加拿大陸域搜救訓練標準及北美搜索管理教材）。地圖、編輯頁、摘要、圖例共用
+export const KEY_POINTS = {
+  ipp: { short: 'IPP', name: '初始搜索計畫點', en: 'Initial Planning Point', q: '最初從哪裡開始規劃搜索？', desc: '搜索管理人員綜合情資選定的地理基準，用來建立初始搜索範圍；原始紀錄保留。' },
+  pls: { short: 'PLS', name: '最後目擊位置', en: 'Point Last Seen', q: '最後在哪裡看見人？', desc: '目擊者最後親眼看見失聯者的位置，依據是目擊證詞、監視器影像等。' },
+  lkp: { short: 'LKP', name: '最後已知位置', en: 'Last Known Point', q: '最後有證據證明人在哪裡？', desc: '有可靠情資或物證（足跡、遺留物品、定位紀錄）支持失聯者曾經在的位置，可隨新情資更新。' },
+};
+export const pointLabel = (type) => (KEY_POINTS[type] ? `${KEY_POINTS[type].short} ${KEY_POINTS[type].name}` : null);
+
+const PINNED = { ipp: 'IPP', pls: 'PLS', lkp: 'LKP', found: '發現點' };
 
 // 回傳要常駐顯示的兩行文字，其他類型或沒座標回傳 null
 export function pinnedLabel(m) {
@@ -49,3 +57,7 @@ export function parseRings(text) {
   if (rings.length > RING_COUNT) return { error: `最多 ${RING_COUNT} 個圈` };
   return { rings };
 }
+
+// 距離圈可以挑的顏色（記在這支手機）；不認得的值一律用預設紅色
+export const RING_PALETTE = ['#dc2626', '#2563eb', '#16a34a', '#9333ea', '#ea580c', '#0891b2', '#db2777', '#ca8a04', '#1c1917'];
+export const ringColor = (saved) => (RING_PALETTE.includes(saved) ? saved : RING_PALETTE[0]);
