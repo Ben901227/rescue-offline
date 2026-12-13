@@ -52,9 +52,11 @@ export async function renderPdf(article, model, html2canvas, { scale = 2, onProg
         scale,
         backgroundColor: '#ffffff',
         logging: false,
-        y: start,
+        // 分頁點常落在小數像素上，下一列照片的上緣會淡淡染到前一排像素；
+        // 分頁點都在區塊間的空白，所以每頁（最後一頁除外）往前少截 1 px，才不會在頁尾多一條細線
+        y: Math.floor(start),
         width: contentW,
-        height: Math.max(1, Math.ceil(end - start)),
+        height: Math.max(1, Math.floor(end) - Math.floor(start) - (i < ranges.length - 1 ? 1 : 0)),
         // 只畫這份複本，App 其他畫面略過（快很多）
         ignoreElements: (node) => node.parentElement === document.body && node !== host,
       });

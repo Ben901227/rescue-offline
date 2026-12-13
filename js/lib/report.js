@@ -325,12 +325,12 @@ export function memberNames(c) {
   return out;
 }
 
-// 圖說：同一列說明一樣就合併成「圖 2、3　說明。」，不一樣就「圖 4　說明。圖 5　說明。」
+// 圖說：同一列說明一樣（或只有一張有寫）就合併成「圖 2、3　說明。」，不一樣就「圖 4　說明。圖 5　說明。」
 const period = (t) => (/[。．.！!？?]$/.test(t) ? t : `${t}。`);
 function rowCaption(items) {
   const caps = items.map((i) => str(i.photo.caption).trim());
-  const same = caps.every((x) => x === caps[0]);
-  if (same) return [items.map((i) => i.label).join('、').replace(/、圖 /g, '、'), caps[0] && period(caps[0])].filter(Boolean).join('　');
+  const written = [...new Set(caps.filter(Boolean))];
+  if (written.length <= 1) return [items.map((i) => i.label).join('、').replace(/、圖 /g, '、'), written[0] && period(written[0])].filter(Boolean).join('　');
   return items.map((i, k) => [i.label, caps[k] && period(caps[k])].filter(Boolean).join('　')).join('');
 }
 const figureRows = (rows) => (rows.length ? { type: 'figures', rows: rows.map((items) => ({ items, caption: rowCaption(items) })) } : null);
