@@ -146,11 +146,11 @@ export async function render(el, app) {
   $('convIn').oninput = (e) => {
     const r = parseCoordinate(e.target.value);
     if (!r) {
-      $('convOut').textContent = e.target.value ? '無法辨識，請輸入「緯度, 經度」或「TWD97 X Y」' : '';
+      $('convOut').textContent = e.target.value ? '無法辨識，請輸入「緯度, 經度」、「TWD97 X Y」或度分秒（23°29\'25"N 121°03\'18"E）' : '';
       return;
     }
     const t = wgs84ToTwd97(r.lat, r.lng);
-    $('convOut').innerHTML = `判讀為 ${r.source === 'twd97' ? 'TWD97' : 'WGS84'}<br>
+    $('convOut').innerHTML = `判讀為 ${r.source === 'twd97' ? 'TWD97' : r.source === 'dms' ? 'WGS84 度分秒' : 'WGS84'}<br>
       WGS84：${r.lat.toFixed(6)}, ${r.lng.toFixed(6)}<br>
       度分秒：${toDMS(r.lat, true)} ${toDMS(r.lng, false)}<br>
       TWD97：${Math.round(t.x)}, ${Math.round(t.y)}

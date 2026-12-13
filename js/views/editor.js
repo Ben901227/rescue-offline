@@ -393,7 +393,7 @@ export async function render(el, app) {
         setPath(draft, `${path}.lng`, null);
       } else {
         const r = parseCoordinate(t.value);
-        if (!r) return toast('無法辨識座標，請輸入「緯度, 經度」或「TWD97 X Y」', 4000);
+        if (!r) return toast('無法辨識座標，請輸入「緯度, 經度」、「TWD97 X Y」或度分秒（23°29\'25"N 121°03\'18"E）', 5000);
         setPath(draft, `${path}.lat`, +r.lat.toFixed(6));
         setPath(draft, `${path}.lng`, +r.lng.toFixed(6));
       }

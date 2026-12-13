@@ -93,8 +93,30 @@ export function toDMS(value, isLat) {
   return `${d}°${String(m).padStart(2, '0')}'${s.toFixed(1).padStart(4, '0')}"${hemi}`;
 }
 
-// 解析使用者輸入的座標：「23.94, 121.31」或「281345 2648739」（TWD97）
+// 度分秒或度分：23°29'25.08"N 121°03'18.48"E、N23°29.418' E121°3.308'、23度29分25秒…
+// 有 N／S／E／W 就照字母判斷緯經度，沒有就前緯後經。不是度分秒格式回傳 undefined。
+const DMS_RE = /([NSEW])?\s*(\d+(?:\.\d+)?)\s*[°º度]\s*(?:(\d+(?:\.\d+)?)\s*['′’分]\s*)?(?:(\d+(?:\.\d+)?)\s*(?:["″”]|''|′′|秒)\s*)?([NSEW])?/gi;
+function parseDMS(text) {
+  if (!/[°º度]/.test(text)) return undefined;
+  const parts = [...text.matchAll(DMS_RE)].map((m) => {
+    const [d, mi = 0, se = 0] = [m[2], m[3], m[4]].map((x) => (x == null ? undefined : Number(x)));
+    if (mi >= 60 || se >= 60) return null;
+    const hemi = (m[1] || m[5] || '').toUpperCase();
+    const v = d + (mi || 0) / 60 + (se || 0) / 3600;
+    return { v: hemi === 'S' || hemi === 'W' ? -v : v, hemi };
+  });
+  if (parts.length !== 2 || parts.includes(null)) return null;
+  let [a, b] = parts;
+  if ('EW'.includes(a.hemi) && a.hemi && (!b.hemi || 'NS'.includes(b.hemi))) [a, b] = [b, a];
+  if ((a.hemi && !'NS'.includes(a.hemi)) || (b.hemi && !'EW'.includes(b.hemi))) return null;
+  if (Math.abs(a.v) > 90 || Math.abs(b.v) > 180) return null;
+  return { lat: +a.v.toFixed(7), lng: +b.v.toFixed(7), source: 'dms' };
+}
+
+// 解析使用者輸入的座標：「23.94, 121.31」、「281345 2648739」（TWD97）或度分秒
 export function parseCoordinate(text) {
+  const dms = parseDMS(String(text));
+  if (dms !== undefined) return dms;
   const nums = String(text).match(/-?\d+(?:\.\d+)?/g);
   if (!nums || nums.length < 2) return null;
   const [p, q] = nums.map(Number);
