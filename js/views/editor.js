@@ -126,7 +126,7 @@ const SECTIONS = [
     fields: [
       { path: 'found.time', label: '發現時間', hint: '2026-10-12 11:36' },
       { path: 'found', label: '發現座標', type: 'coord' },
-      { path: 'found.distanceFromIpp', label: '距 IPP 直線距離' },
+      { path: 'found.distanceFromIpp', label: '距 IPP 直線距離', hint: '留空會依 IPP 與發現座標自動計算' },
       { path: 'found.condition', label: '狀況（意識、傷勢）', type: 'textarea' },
       { path: 'found.narrative', label: '經過', type: 'textarea' },
       { path: 'found.by', label: '紀錄者' },

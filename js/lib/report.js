@@ -1,7 +1,7 @@
 // 案件匯出（存檔版）的內容模型：把案件與照片整理成與格式無關的章節，
 // PDF（列印頁）與 Word（docx）都從同一份模型輸出，內容才會一致。
 // 純函式，不碰 DOM／Firebase，可在 node 下測試。
-import { caseStatus } from './caseSchema.js';
+import { caseStatus, foundDistance } from './caseSchema.js';
 import { wgs84ToTwd97 } from './twd97.js';
 import { routeLength } from './route.js';
 
@@ -111,6 +111,12 @@ function appendix(c, extra) {
   }
   return rows.length ? section('附錄', [{ type: 'heading', text: '其他欄位（原始資料）' }, { type: 'fields', rows }]) : null;
 }
+
+// 距 IPP：手動填的照原樣，否則依座標自動算並註明
+const distText = (c) => {
+  const d = foundDistance(c);
+  return d ? (d.auto ? `${d.text}（依座標自動計算）` : d.text) : '';
+};
 
 export function buildArchive(c, photos, { exportedAt, exportedBy, version, photosPartial = false }) {
   const m = isObj(c.meta) ? c.meta : {};
@@ -237,7 +243,7 @@ export function buildArchive(c, photos, { exportedAt, exportedBy, version, photo
         : fields([
             ['發現時間', f.time],
             ['座標', f.lat != null && f.lng != null ? coordText(f.lat, f.lng) : ''],
-            ['距 IPP', f.distanceFromIpp],
+            ['距 IPP', distText(c)],
             ['狀況', f.condition],
             ['經過', f.narrative],
             ['紀錄者', f.by],

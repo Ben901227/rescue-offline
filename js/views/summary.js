@@ -1,6 +1,6 @@
 import { esc, has, nl2br, linkify } from '../ui.js';
 import { icon } from '../icons.js';
-import { caseStatus } from '../lib/caseSchema.js';
+import { caseStatus, foundDistance } from '../lib/caseSchema.js';
 import { wgs84ToTwd97 } from '../lib/twd97.js';
 import { listPhotos, thumbsHtml, bindThumbs, releaseUrls, photoImg, sensLabel, pickAndUpload } from '../photos.js';
 import { state as cloud } from '../cloud.js';
@@ -83,13 +83,14 @@ function foundCard(c) {
   const f = c.found;
   if (!f) return '';
   const t = f.lat != null ? wgs84ToTwd97(f.lat, f.lng) : null;
+  const dist = foundDistance(c);
   return fold(
     'found',
     '發現失聯者',
     `
       <dl class="kv">
         ${f.lat != null ? `<dt>座標</dt><dd class="mono">${f.lat}, ${f.lng}<br>TWD97 ${Math.round(t.x)}, ${Math.round(t.y)}</dd>` : ''}
-        ${row('距 IPP', f.distanceFromIpp)}
+        ${dist ? `<dt>距 IPP</dt><dd>${nl2br(dist.text)}${dist.auto ? ' <span class="muted small">（依座標自動計算）</span>' : ''}</dd>` : ''}
         ${row('狀況', f.condition)}
         ${row('經過', f.narrative)}
         ${row('紀錄', f.by)}
