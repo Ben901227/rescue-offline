@@ -9,6 +9,7 @@ import { saveAndUpload, shareTrack, deleteTrack, setTrackColor, email, isAdmin, 
 import { listPhotos, photoImg, sensLabel, openLightbox, releaseUrls, pickAndUpload } from '../photos.js';
 import * as log from '../log.js';
 import { subscribe } from '../geo.js';
+import { pinnedLabel } from '../lib/mapLabels.js';
 import { caseMarkers, setMarkerCoords, clearMarkerCoords, addPoint, deletePoint, TYPE_LABEL, fmtDist } from '../markers.js';
 import { BASEMAPS, tileUrls, downloadTiles, cachedTileCount, clearTiles } from '../tiles.js';
 import { listenHandshakes, addHandshake, deleteHandshake, readTiff, computeFromDem } from '../handshakes.js';
@@ -108,6 +109,9 @@ export async function render(el, app) {
          ${m.source === 'user' ? `<br><button class="btn small danger" data-del-point="${m.id}" style="margin-top:6px">刪除</button>` : ''}
          ${m.patched ? `<br><button class="btn small" data-clear="${esc(m.key)}" style="margin-top:6px">清除補上的座標</button>` : ''}`
       );
+      // IPP、發現點常駐顯示座標，不用點標記
+      const lb = pinnedLabel(m);
+      if (lb) mk.bindTooltip(`<b>${esc(lb.title)}</b><br><span class="mono">${lb.coord}</span>`, { permanent: true, direction: 'right', offset: [12, 0], className: `coord-label ${m.type}` });
       m._leaflet = mk;
     }
   }
