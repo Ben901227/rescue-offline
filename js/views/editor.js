@@ -4,7 +4,7 @@
 import { esc, toast, confirmBox } from '../ui.js';
 import { icon } from '../icons.js';
 import { db, kv } from '../db.js';
-import { validateCase } from '../lib/caseSchema.js';
+import { validateCase, caseStatus } from '../lib/caseSchema.js';
 import { getPath, setPath, tidy } from '../lib/path.js';
 import { parseCoordinate, wgs84ToTwd97 } from '../lib/twd97.js';
 import { pickPoint, pickBounds } from '../mapPicker.js';
@@ -23,7 +23,7 @@ const SECTIONS = [
     fields: [
       { path: 'meta.name', label: '案件短名', hint: '顯示在頂部，例如：牡丹岩', required: true },
       { path: 'meta.title', label: '完整名稱', hint: '例如：2026.10 牡丹岩失蹤案' },
-      { path: 'meta.status', label: '狀態', type: 'select', options: [['', '自動（有發現點＝已尋獲）'], ['搜索中', '搜索中'], ['已尋獲', '已尋獲'], ['暫停', '暫停'], ['結案', '結案']] },
+      { path: 'meta.status', label: '狀態', type: 'select', hint: '填了發現座標會自動變成「已尋獲」', options: [['搜索中', '搜索中'], ['已尋獲', '已尋獲'], ['暫停', '暫停'], ['結案', '結案']] },
       { path: 'meta.reportDate', label: '通報日期', type: 'date' },
       { path: 'meta.location', label: '案件所在地' },
       { path: 'meta.commandPost', label: '前進指揮所' },
@@ -246,6 +246,8 @@ export async function render(el, app) {
   el.append(root);
 
   const draw = () => {
+    // 狀態選單沒有「自動」：每次重畫都把算出來的狀態寫回去（填了發現座標就變已尋獲）
+    draft.meta.status = caseStatus(draft);
     const scrollY = window.scrollY;
     root.innerHTML = `
       <div class="stack editor">
@@ -380,6 +382,7 @@ export async function render(el, app) {
         return;
       }
       draft.found = t.checked ? { time: '', lat: null, lng: null, distanceFromIpp: '', condition: '', narrative: '', by: '' } : null;
+      if (!t.checked && draft.meta.status === '已尋獲') draft.meta.status = '搜索中';
       saveDraft();
       return draw();
     }

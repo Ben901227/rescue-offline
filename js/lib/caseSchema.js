@@ -59,9 +59,12 @@ export function normalizeCase(data) {
   };
 }
 
-// 案件狀態：有 found 視為已尋獲
+// 案件狀態：填了發現座標，而狀態是「搜索中」或沒設定時，就是已尋獲；
+// 手動設的「暫停」「結案」照原樣。沒設定狀態的舊資料，有發現資料也算已尋獲。
 export function caseStatus(c) {
-  if (c.meta?.status) return c.meta.status;
+  const s = c.meta?.status || '';
+  if ((s === '' || s === '搜索中') && isCoord(c.found)) return '已尋獲';
+  if (s) return s;
   return c.found ? '已尋獲' : '搜索中';
 }
 

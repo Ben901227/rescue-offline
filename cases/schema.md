@@ -9,7 +9,7 @@
 | `meta.name` | 案件短名，顯示在頂部（必填） |
 | `meta.title` / `team` / `reportDate`(YYYY-MM-DD) / `location` / `commandPost` / `dailyMeeting` / `updated` | 案件基本資料 |
 | `meta.assembly` | 集合與出發時間，字串陣列 |
-| `meta.status` | 選填，覆寫狀態；未填時有 `found` 即為「已尋獲」，否則「搜索中」 |
+| `meta.status` | 搜索中／已尋獲／暫停／結案。填了發現座標（`found.lat`、`found.lng`）而狀態是「搜索中」或未填時，視為「已尋獲」；未填且沒有座標時，有 `found` 即為「已尋獲」，否則「搜索中」 |
 | `meta.notice` | 頂部提醒文字 |
 | `report` | 通報事由（哪裡、何時、原因、如何發生） |
 | `subject` | 失聯者：`name` `nickname` `gender` `age` `height` `weight` `hair` `medical` `phone` `phoneOS` `mapReading` `experience`；`styles` 行路風格陣列；`social` `[{type, value}]`；`notes` 質性分析 `[{source, text}]` |
