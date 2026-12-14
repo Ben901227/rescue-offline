@@ -48,8 +48,8 @@ export function foundLinks(markers) {
   });
 }
 
-// IPP 距離圈：沒設定時用 2 km、5 km；只有搜索中、暫停的案件畫
-export const DEFAULT_RINGS = [2, 5];
+// IPP 距離圈：沒設定時用 1.6 km、3 km；只有搜索中、暫停的案件畫
+export const DEFAULT_RINGS = [1.6, 3];
 const RING_MAX = 100;
 const RING_COUNT = 6;
 

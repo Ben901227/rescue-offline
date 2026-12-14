@@ -31,8 +31,9 @@ test('少一個點或沒座標就不畫線', () => {
   assert.equal(ippFoundLink(null), null);
 });
 
-test('距離圈：沒設定用 2、5 km，設定了照設定', () => {
-  assert.deepEqual(ringsOf({ ipp: {} }), [2, 5]);
+test('距離圈：沒設定用 1.6、3 km，設定了照設定', () => {
+  assert.deepEqual(ringsOf({ ipp: {} }), [1.6, 3]);
+  assert.deepEqual(ringsOf({ ipp: { rings: [2, 5] } }), [2, 5]); // 已經存過的照舊
   assert.deepEqual(ringsOf(null), DEFAULT_RINGS);
   assert.deepEqual(ringsOf({ ipp: { rings: [1, 3, 10] } }), [1, 3, 10]);
   assert.deepEqual(ringsOf({ ipp: { rings: [] } }), []); // 清空＝不畫
