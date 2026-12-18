@@ -1,10 +1,35 @@
 import { esc, has, confirmBox, toast, linkify } from '../ui.js';
-import { kv } from '../db.js';
+import { db, kv } from '../db.js';
 import { icon } from '../icons.js';
 import { routeLength } from '../lib/route.js';
 import { fmtDist } from '../markers.js';
 import { state as cloud } from '../cloud.js';
 import { listPhotos, deletePhoto, photoImg, openLightbox, releaseUrls, pickAndUpload } from '../photos.js';
+import { trackInTeam, trackColorAt, teamDateToIso, shortDate, cleanDate } from '../lib/trackTags.js';
+import { pickTrackFiles, importTrackFiles, importMessage } from '../tracks.js';
+
+// 分組的航跡：地圖頁匯入的航跡標了這個隊伍（日期也對得上）就列在分組底下，點了到地圖並移到那一條。
+// 資料只有一份（本機 tracks／雲端 cases/{id}/tracks），這裡只是照隊伍挑出來顯示。
+let onTracks = null;
+async function loadTeamTracks(el, c) {
+  const boxes = [...el.querySelectorAll('[data-team-tracks]')];
+  if (!boxes.length) return;
+  const tracks = await db.byCase('tracks', c.id);
+  for (const box of boxes) {
+    const team = c.teams[+box.dataset.teamTracks];
+    box.innerHTML = tracks
+      .map((t, i) => ({ t, i }))
+      .filter(({ t }) => trackInTeam(t, team, c.teams))
+      .map(
+        ({ t, i }) => `<a class="route-link team-track" href="#/map?track=${encodeURIComponent(t.id)}" aria-label="在地圖上看航跡「${esc(t.name)}」">
+          <span class="route-dot" style="background:${esc(trackColorAt(t, i))}"></span>
+          <span style="flex:1;min-width:0"><b>${esc(t.name)}</b>
+          <br><span class="muted small">航跡${cleanDate(t.date) ? `・${shortDate(t.date)}` : ''}・${t.cloudId ? '已分享' : '只在這支手機'}</span></span>
+          ${icon('map')}</a>`
+      )
+      .join('');
+  }
+}
 
 // 路線圖：別的 App 截的航跡／規劃圖，存成 kind=route 的照片。每張列出說明，上傳者或管理員可刪。
 let routePhotos = [];
@@ -26,6 +51,8 @@ async function loadRoutePhotos(el, c) {
 
 export function destroy() {
   releaseUrls();
+  if (onTracks) window.removeEventListener('tracks-data', onTracks);
+  onTracks = null;
 }
 
 const key = (c) => `checklist:${c.id}`;
@@ -33,6 +60,10 @@ const key = (c) => `checklist:${c.id}`;
 export async function render(el, app) {
   const c = app.current;
   if (!c) return;
+  // 別人分享、改標的航跡同步進來時重列（在第一個 await 之前掛上，destroy 才一定卸得掉）
+  if (onTracks) window.removeEventListener('tracks-data', onTracks);
+  onTracks = (e) => e.detail === c.id && loadTeamTracks(el, c);
+  window.addEventListener('tracks-data', onTracks);
   let checked = (await kv.get(key(c))) || {};
 
   const byDate = c.teams.reduce((acc, t) => {
@@ -63,7 +94,9 @@ export async function render(el, app) {
                         (t) => `<div class="team"><b>${esc(t.name)}</b>${t.channel ? ` <span class="chip muted">${esc(t.channel)}</span>` : ''}
                           ${t.members ? `<div class="who">${esc(t.members)}</div>` : ''}
                           ${t.area ? `<div>負責：${esc(t.area)}</div>` : ''}
-                          ${t.note ? `<div class="muted small">${linkify(t.note)}</div>` : ''}</div>`
+                          ${t.note ? `<div class="muted small">${linkify(t.note)}</div>` : ''}
+                          ${t.name ? `<div data-team-tracks="${c.teams.indexOf(t)}"></div>
+                          <div class="btn-row" style="margin-top:6px"><button type="button" class="btn small" data-attach-track="${c.teams.indexOf(t)}" aria-label="替「${esc(t.name)}」附上軌跡檔">${icon('route', { size: 18 })}附軌跡檔</button></div>` : ''}</div>`
                       )
                       .join('')}
                   </details>`
@@ -94,6 +127,22 @@ export async function render(el, app) {
       <div class="btn-row"><a class="btn" href="#/case">編輯裝備清單</a>${has(c.checklist) ? '<button class="btn danger" id="resetBtn">重置所有勾選</button>' : ''}</div>
       <p class="muted small" style="text-align:center">勾選狀態只存在這支手機。</p>
     </div>`;
+
+  loadTeamTracks(el, c);
+  // 附軌跡檔：跟地圖頁匯入航跡是同一套，只是順便標上這個分組的隊伍與日期
+  el.querySelectorAll('[data-attach-track]').forEach((b) => {
+    b.onclick = async () => {
+      const team = c.teams[+b.dataset.attachTrack];
+      const files = await pickTrackFiles();
+      if (!files.length) return;
+      b.disabled = true;
+      const res = await importTrackFiles(c, files, { team: team.name, date: teamDateToIso(team.date) });
+      b.disabled = false;
+      const msg = importMessage(res);
+      toast(msg.text, msg.ms);
+      loadTeamTracks(el, c);
+    };
+  });
 
   loadRoutePhotos(el, c);
   el.querySelector('#addRoutePhoto')?.addEventListener('click', async () => {

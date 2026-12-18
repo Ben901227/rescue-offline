@@ -123,6 +123,32 @@ test('航跡：點數上限、只能用自己的名義上傳、只能改顏色�
   await assertSucceeds(deleteDoc(ref(MEMBER)));
 });
 
+test('航跡：隊伍與日期隊員都能改，格式要對，不能順便改別的', async () => {
+  const ref = (who, id = 't1') => doc(as(who), 'cases', 'c1', 'tracks', id);
+  const track = (by, extra = {}) => encode({ name: 'D2', data: { tracks: [{ name: '', points: [[23.9, 121.3, null], [23.91, 121.31, 2800]] }], waypoints: [] }, pointCount: 2, by, ...extra });
+  // 建立時可以帶隊伍與日期，也可以不帶（舊版 App、舊航跡）
+  await assertSucceeds(setDoc(ref(MEMBER), track(MEMBER)));
+  await assertSucceeds(setDoc(ref(MEMBER, 't2'), track(MEMBER, { team: '第一組', date: '2026-10-12' })));
+  await assertFails(setDoc(ref(MEMBER, 't3'), track(MEMBER, { date: '10/12' })));
+  await assertFails(setDoc(ref(MEMBER, 't4'), track(MEMBER, { team: 'x'.repeat(61) })));
+  await assertFails(setDoc(ref(MEMBER, 't5'), track(MEMBER, { team: 5 })));
+  // 顏色在建立時也要是 #rrggbb（清單會把它放進 style）
+  await assertSucceeds(setDoc(ref(MEMBER, 't6'), track(MEMBER, { color: '#16a34a' })));
+  await assertFails(setDoc(ref(MEMBER, 't7'), track(MEMBER, { color: "red' onmouseover='x" })));
+  // 沒有這兩項的舊航跡：別的隊員也能補上、修改、清空
+  await assertSucceeds(setDoc(ref(ADMIN), { team: '第二組', date: '2026-10-13' }, { merge: true }));
+  await assertSucceeds(setDoc(ref(MEMBER), { team: '', date: '' }, { merge: true }));
+  await assertSucceeds(setDoc(ref(MEMBER), { team: '第一組' }, { merge: true }));
+  await assertSucceeds(setDoc(ref(MEMBER), { color: '#2563eb' }, { merge: true }));
+  await assertFails(setDoc(ref(MEMBER), { date: '2026/10/12' }, { merge: true }));
+  await assertFails(setDoc(ref(MEMBER), { date: 20261012 }, { merge: true }));
+  await assertFails(setDoc(ref(MEMBER), { team: 'x'.repeat(61) }, { merge: true }));
+  await assertFails(setDoc(ref(MEMBER), { team: '第一組', name: '改名' }, { merge: true }));
+  await assertFails(setDoc(ref(MEMBER), { team: '第一組', by: ADMIN }, { merge: true }));
+  await assertFails(setDoc(ref(MEMBER), { team: '第一組', pointCount: 1 }, { merge: true }));
+  await assertFails(setDoc(ref(STRANGER), { team: '第一組' }, { merge: true }));
+});
+
 test('使用記錄：只能寫自己的；隊員看不到別人的，管理員看得到全部', async () => {
   await assertSucceeds(setDoc(doc(as(MEMBER), 'logs', 'member-dev2'), { account: MEMBER, text: 'hi' }));
   await assertFails(setDoc(doc(as(MEMBER), 'logs', 'fake'), { account: ADMIN, text: 'hi' }));

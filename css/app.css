@@ -319,6 +319,15 @@ details summary { cursor: pointer; font-weight: 600; min-height: 32px; }
 .swatches input:focus-visible + span { outline: 3px solid var(--accent); outline-offset: 2px; }
 .route-link { display: flex; align-items: center; gap: 12px; color: inherit; text-decoration: none; min-height: 44px; }
 .route-link .ico { color: var(--muted); flex: none; }
+/* 任務頁分組底下的航跡、地圖航跡清單的隊伍／日期標示與篩選 */
+.team-track { margin-top: 6px; }
+.tag-btn { margin: 4px 0; padding: 6px 10px; min-height: 32px; border: 1px solid var(--line); border-radius: 99px; background: var(--surface-2); color: var(--accent); font: inherit; font-size: .8rem; font-weight: 600; cursor: pointer; }
+.track-filter { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.track-filter select { width: auto; max-width: 9.5rem; min-height: 40px; }
+.track-filter #trackCount { white-space: nowrap; }
+/* 航跡清單：名稱與標示佔第一行，按鈕排到下一行靠右，手機上名稱才不會被擠成一直行 */
+#trackList .check { flex-wrap: wrap; justify-content: flex-end; row-gap: 6px; }
+#trackList .track-name { flex: 1 1 calc(100% - 96px); min-width: 0; }
 .task-summary { display: block; color: inherit; text-decoration: none; }
 .task-summary h2 .ico { color: var(--muted); }
 .route-dot { width: 14px; height: 14px; border-radius: 50%; flex: none; box-shadow: 0 0 0 2px var(--surface), 0 0 0 3px var(--line); }

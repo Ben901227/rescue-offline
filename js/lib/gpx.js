@@ -96,6 +96,21 @@ export function parseTrackFile(text) {
   throw new Error('不是 GPX 或 KML 檔案');
 }
 
+// 航跡本身第一個時間點（GPX 的 trkpt／rtept <time>、KML 的 <when>）；沒有就回空字串。
+// 不看 <metadata> 的時間：那是匯出檔案的時間，不是走的那一天。
+export function trackStartTime(text) {
+  // KML 只看 gx:Track 裡的 <when>；文件或航點自己的 TimeStamp 可能是匯出時間
+  if (/<kml\b/i.test(text)) return tagText(blocks(text, 'Track')[0] || '', 'when');
+  // 找到第一個有時間的點就停，不把整份檔案再解析一次
+  for (const tag of ['trkpt', 'rtept']) {
+    for (const m of text.matchAll(new RegExp(`<${tag}\\b[^>]*?(?:/>|>([\\s\\S]*?)</${tag}>)`, 'gi'))) {
+      const time = tagText(m[1] || '', 'time');
+      if (time) return time;
+    }
+  }
+  return '';
+}
+
 export function toGpx({ name = 'export', waypoints = [], tracks = [] }) {
   const wpts = waypoints
     .map(
