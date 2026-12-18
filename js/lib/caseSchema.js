@@ -121,7 +121,7 @@ export function debriefForSave(d) {
 export const hasDebrief = (d) => debriefForSave(d) != null;
 
 // 可通訊／訊號點：只留物件，其餘（舊資料、手改的 JSON）略過
-// 每筆附上 key（SIG1、SIG2…，依原本的順序編號），地圖標記與「在地圖上看」用同一個；hasCoord 表示座標是有效數字
+// 每筆附上 key（SIG1、SIG2…，依原本的順序編號），地圖標記與「在地圖上看」（#/map?sig=SIG1）用同一個；hasCoord 表示座標是有效數字
 export const signalPoints = (c) =>
   (Array.isArray(c?.area?.signalPoints) ? c.area.signalPoints : [])
     .map((p, i) => ({ p, key: `SIG${i + 1}` }))

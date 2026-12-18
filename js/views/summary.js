@@ -258,7 +258,7 @@ function areaCard(c) {
               const t = ok ? wgs84ToTwd97(p.lat, p.lng) : null;
               return `<li><b>${esc(p.name || '（未填地點）')}</b>${has(p.via) ? `<br><span class="muted">${esc(p.via)}</span>` : ''}
                 ${has(p.note) ? `<br><span class="small">${nl2br(p.note)}</span>` : ''}
-                ${ok ? `<br><span class="mono small">${p.lat}, ${p.lng}・TWD97 ${Math.round(t.x)}, ${Math.round(t.y)}</span>　<a href="#/map?focus=${p.key}">在地圖上看</a>` : ''}</li>`;
+                ${ok ? `<br><span class="mono small">${p.lat}, ${p.lng}・TWD97 ${Math.round(t.x)}, ${Math.round(t.y)}</span>　<a href="#/map?sig=${p.key}">在地圖上看</a>` : ''}</li>`;
             })
             .join('')}</ul>`
         : ''}`

@@ -145,7 +145,7 @@ const SECTIONS = [
       { path: 'debrief.cause', label: '原因', type: 'textarea', hint: '為什麼會失聯、受困或發生事故' },
       { path: 'debrief.lessons', label: '經驗與建議', type: 'lines', hint: '一行一則，例如：出發前把行程交給家人' },
       { path: 'debrief.source', label: '資料來源', hint: '例如：本人自述、行後會議' },
-      { path: 'debrief.url', label: '連結', hint: '相關貼文或紀錄的網址' },
+      { path: 'debrief.url', label: '連結', type: 'textarea', hint: '相關貼文或紀錄的網址，一行一個' },
       { path: 'debrief.news', label: '新聞', type: 'textarea', hint: '新聞報導的網址或標題，一行一則' },
     ],
   },
