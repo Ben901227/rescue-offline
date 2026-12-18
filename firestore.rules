@@ -21,10 +21,17 @@ service cloud.firestore {
     // 成員名單：文件 ID 是小寫 email
     match /members/{email} {
       allow read: if isAdmin() || (signedIn() && email == myEmail());
-      allow create, update: if isAdmin()
-        && request.resource.data.role in ['admin', 'member']
-        && email == email.lower()
-        && email != OWNER();
+      // 批次加入（via == 'batch'）只能建立、不能修改：既有成員的角色與名字不會被批次蓋掉
+      function validMember(email) {
+        return isAdmin()
+          && request.resource.data.role in ['admin', 'member']
+          && email == email.lower()
+          && email != OWNER();
+      }
+      allow create: if validMember(email)
+        && (request.resource.data.get('via', '') != 'batch' || request.resource.data.role == 'member');
+      allow update: if validMember(email)
+        && request.resource.data.get('via', '') != 'batch';
       allow delete: if isAdmin() && email != OWNER();
     }
 

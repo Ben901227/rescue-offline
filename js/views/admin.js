@@ -2,7 +2,8 @@
 // 真正的權限檢查在 firestore.rules；這裡只是不讓非管理員看到操作介面。
 import { esc, toast, copyText, pickFile, sheet, closeSheet, confirmBox } from '../ui.js';
 import { icon } from '../icons.js';
-import { state, isAdmin, listMembers, setMember, removeMember, listLogs, saveAndUpload } from '../cloud.js';
+import { state, isAdmin, listMembers, setMember, removeMember, addMembers, listLogs, saveAndUpload } from '../cloud.js';
+import { parseMemberText, planImport, decodeMemberFile, MAX_BATCH } from '../lib/memberImport.js';
 import { validateCase } from '../lib/caseSchema.js';
 import { fmtStamp } from '../lib/logFormat.js';
 
@@ -31,6 +32,7 @@ export async function render(el, app) {
         </div>
         <button type="submit" class="btn primary">${icon('plus', { size: 18 })}加入成員</button>
       </form>
+      <div class="btn-row" style="margin-top:10px"><button type="button" class="btn" id="batchBtn">批次加入成員…</button></div>
       <ul class="member-list" id="members" style="margin-top:12px"><li class="muted">讀取中…</li></ul>
     </section>
     <section class="card">
@@ -132,6 +134,8 @@ export async function render(el, app) {
     }
   };
 
+  root.querySelector('#batchBtn').onclick = () => batchSheet(drawMembers);
+
   root.querySelector('#importBtn').onclick = async () => {
     const file = await pickFile('.json,application/json');
     if (!file) return;
@@ -152,6 +156,133 @@ export async function render(el, app) {
 
   drawMembers();
   drawLogs();
+}
+
+// 批次加入：貼上文字或選檔 → 預覽（會新增／已在名單／格式不對／沒有 email）→ 確認後逐筆寫入並回報結果
+function batchSheet(onDone) {
+  const s = sheet(`<h2>批次加入成員</h2>
+    <p class="muted small">一行一位，貼上 email 或選一個 CSV／文字檔。可以直接從試算表複製整欄或整列，同一行有名字會一起帶入。加入的都是<b>隊員</b>，已在名單內的人不會被更動。</p>
+    <div class="fld" style="margin-top:10px"><label for="bText">名冊文字</label><textarea id="bText" rows="6" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="王小明&#9;ming@example.com&#10;hua@example.com, 林小華"></textarea></div>
+    <div class="btn-row" style="margin-top:10px"><button type="button" class="btn" id="bFile">選擇 CSV／文字檔</button><button type="button" class="btn primary" id="bPreview">預覽</button></div>
+    <div id="bOut" class="stack" style="margin-top:12px" aria-live="polite"></div>`);
+  const out = s.querySelector('#bOut');
+  const text = s.querySelector('#bText');
+  const li = (m, extra = '') => `<li><div style="flex:1;min-width:0"><span class="mono small" style="overflow-wrap:anywhere">${esc(m.email)}</span>${m.name ? `<br><span class="muted small">${esc(m.name)}</span>` : ''}${extra}</div></li>`;
+  const rawLi = (t) => `<li><span class="mono small" style="overflow-wrap:anywhere">${esc(t)}</span></li>`;
+  const fold = (title, cls, items, open = false) =>
+    items.length ? `<details${open ? ' open' : ''}><summary>${title} <span class="chip ${cls}">${items.length}</span></summary><ul class="member-list">${items.join('')}</ul></details>` : '';
+  // 寫入失敗的原因翻成看得懂的話
+  const why = (code) =>
+    ({
+      'permission-denied': '被拒絕：你可能已不是管理員，請重新登入後再試',
+      unavailable: '連不上伺服器',
+    })[code] || code;
+  const lock = (on) => {
+    for (const n of [text, s.querySelector('#bPreview'), s.querySelector('#bFile')]) n.disabled = on;
+  };
+  let seq = 0; // 每次預覽或改文字就 +1；比對名單回來時若已不是最新的就丟掉
+  const warn = (msg) => `<p class="chip err" style="white-space:normal">${msg}</p>`;
+  const offline = () => {
+    if (navigator.onLine) return false;
+    out.innerHTML = warn('目前離線，批次加入需要網路。連上網路後再按一次。');
+    return true;
+  };
+
+  const write = async (entries) => {
+    seq++;
+    if (offline()) return;
+    out.innerHTML = `<p class="muted" id="bProg">寫入中… 0 / ${entries.length}</p>`;
+    lock(true);
+    let r;
+    try {
+      r = await addMembers(entries, (done, total) => {
+        const p = out.querySelector('#bProg');
+        if (p) p.textContent = `寫入中… ${done} / ${total}`;
+      });
+    } catch (err) {
+      out.innerHTML = `${warn(`沒有寫入任何資料：${navigator.onLine ? esc(err.message) : '目前離線，連上網路後再試。'}`)}
+        <div class="btn-row"><button type="button" class="btn" id="bRetry">再試一次</button></div>`;
+      out.querySelector('#bRetry').onclick = () => write(entries);
+      return;
+    } finally {
+      lock(false);
+    }
+    out.innerHTML = `<p><b>成功加入 ${r.ok.length} 位</b>${r.failed.length ? `，<b>失敗 ${r.failed.length} 位</b>` : ''}${r.skipped.length ? `，${r.skipped.length} 位已在名單內而略過` : ''}。</p>
+      ${fold('失敗', 'err', r.failed.map((f) => li(f, `<br><span class="small" style="color:var(--danger)">${esc(why(f.error))}</span>`)), true)}
+      ${r.failed.length ? `<p class="muted small">顯示「連線逾時」的，連線恢復後可能仍會補寫進去；重試不會造成重複，也不會改到已在名單內的人。</p><div class="btn-row"><button type="button" class="btn primary" id="bRetry">重試失敗的 ${r.failed.length} 位</button></div>` : ''}
+      <div class="btn-row"><button type="button" class="btn" id="bClose">完成</button></div>`;
+    out.querySelector('#bClose').onclick = closeSheet;
+    const retry = out.querySelector('#bRetry');
+    if (retry) retry.onclick = () => write(r.failed.map(({ email, name }) => ({ email, name })));
+    if (!r.failed.length) text.value = '';
+    onDone();
+    toast(`成功 ${r.ok.length} 位${r.failed.length ? `、失敗 ${r.failed.length} 位` : ''}`, 4000);
+  };
+
+  const preview = async () => {
+    const mine = ++seq;
+    const parsed = parseMemberText(text.value);
+    if (!parsed.entries.length && !parsed.invalid.length && !parsed.noEmail.length) {
+      out.innerHTML = '<p class="muted">還沒有內容。請貼上 email 或選一個檔案。</p>';
+      return;
+    }
+    const skipped = `${fold('格式不對（略過）', 'err', parsed.invalid.map(rawLi), true)}
+      ${fold('沒有 email 的行（略過）', 'muted', parsed.noEmail.map(rawLi), !parsed.entries.length || parsed.noEmail.length <= 5)}`;
+    if (!parsed.entries.length) {
+      out.innerHTML = `<p><b>沒有找到可以加入的 email。</b></p>${skipped}`;
+      return;
+    }
+    if (offline()) return;
+    out.innerHTML = '<p class="muted" id="bWait">比對現有名單中…</p>';
+    let plan;
+    try {
+      plan = planImport(parsed.entries, (await listMembers({ fresh: true })).map((m) => m.email));
+    } catch (err) {
+      if (mine !== seq) return;
+      out.innerHTML = warn(`讀不到現有名單：${navigator.onLine ? esc(err.message) : '目前離線，連上網路後再試。'}`);
+      return;
+    }
+    if (mine !== seq) return;
+    out.innerHTML = `<p><b>會新增 ${plan.add.length} 位隊員</b>${parsed.duplicates ? `（已合併 ${parsed.duplicates} 筆重複）` : ''}</p>
+      ${fold('會新增', 'ok', plan.add.map((m) => li(m)), plan.add.length <= 8)}
+      ${fold('已在名單內（略過，不更動）', 'muted', plan.existing.map((m) => li({ email: m.email })))}
+      ${skipped}
+      ${
+        plan.add.length > MAX_BATCH
+          ? warn(`一次最多加入 ${MAX_BATCH} 位。請確認選的是名冊，或分成幾次貼上。`)
+          : plan.add.length
+            ? `<div class="btn-row"><button type="button" class="btn primary" id="bGo">加入 ${plan.add.length} 位隊員</button></div>`
+            : '<p class="muted">沒有需要新增的帳號。</p>'
+      }`;
+    const go = out.querySelector('#bGo');
+    if (go) go.onclick = () => write(plan.add);
+  };
+  s.querySelector('#bPreview').onclick = preview;
+
+  s.querySelector('#bFile').onclick = async () => {
+    const file = await pickFile('.csv,.tsv,.txt,text/csv,text/plain');
+    if (!file) return;
+    if (/\.(xlsx?|ods|numbers|docx?|pdf)$/i.test(file.name)) {
+      out.innerHTML = warn('這種檔案讀不了。請在試算表另存成 CSV，或直接把那幾欄複製貼上。');
+      return;
+    }
+    if (file.size > 1024 * 1024) {
+      out.innerHTML = warn('檔案太大（超過 1 MB），請確認選的是名冊檔。');
+      return;
+    }
+    try {
+      text.value = decodeMemberFile(await file.arrayBuffer());
+    } catch (err) {
+      out.innerHTML = warn(`讀不到檔案：${esc(err.message)}`);
+      return;
+    }
+    preview();
+  };
+  // 修改文字後舊的預覽就不準了
+  text.oninput = () => {
+    seq++;
+    if (out.querySelector('#bGo, #bWait')) out.innerHTML = '<p class="muted small">內容已修改，請重新按「預覽」。</p>';
+  };
 }
 
 export function destroy() {
