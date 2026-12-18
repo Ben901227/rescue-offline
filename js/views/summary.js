@@ -1,6 +1,6 @@
 import { esc, has, nl2br, linkify } from '../ui.js';
 import { icon } from '../icons.js';
-import { caseStatus, foundDistance } from '../lib/caseSchema.js';
+import { caseStatus, foundDistance, hasDebrief, debriefForEdit, signalPoints } from '../lib/caseSchema.js';
 import { wgs84ToTwd97 } from '../lib/twd97.js';
 import { KEY_POINTS } from '../lib/mapLabels.js';
 import { listPhotos, thumbsHtml, bindThumbs, releaseUrls, photoImg, sensLabel, pickAndUpload } from '../photos.js';
@@ -34,6 +34,7 @@ const EDIT_SEC = {
   searchlog: 'log',
   timeline: 'itinerary,log',
   area: 'area',
+  debrief: 'debrief',
   photos: 'photos',
 };
 let currentId = '';
@@ -240,7 +241,8 @@ function searchLogCard(c) {
 
 function areaCard(c) {
   const a = c.area;
-  if (!has(a.signal) && !has(a.weather)) return '';
+  const pts = signalPoints(c);
+  if (!has(a.signal) && !has(a.weather) && !pts.length) return '';
   return fold(
     'area',
     '案件所在地',
@@ -248,6 +250,39 @@ function areaCard(c) {
       <dl class="kv">
         ${row('通訊', a.signal)}
         ${row('天氣', a.weather)}
+      </dl>
+      ${pts.length
+        ? `<h3 style="margin-top:10px">可通訊／訊號點</h3><ul class="sig-list">${pts
+            .map((p) => {
+              const ok = p.hasCoord;
+              const t = ok ? wgs84ToTwd97(p.lat, p.lng) : null;
+              return `<li><b>${esc(p.name || '（未填地點）')}</b>${has(p.via) ? `<br><span class="muted">${esc(p.via)}</span>` : ''}
+                ${has(p.note) ? `<br><span class="small">${nl2br(p.note)}</span>` : ''}
+                ${ok ? `<br><span class="mono small">${p.lat}, ${p.lng}・TWD97 ${Math.round(t.x)}, ${Math.round(t.y)}</span>　<a href="#/map?focus=${p.key}">在地圖上看</a>` : ''}</li>`;
+            })
+            .join('')}</ul>`
+        : ''}`
+  );
+}
+
+// 行後檢討：有填才顯示。舊資料可能是一段純文字，照原樣顯示
+function debriefCard(c) {
+  if (!hasDebrief(c.debrief)) return '';
+  if (typeof c.debrief === 'string') return fold('debrief', '行後檢討', `<p>${nl2br(c.debrief)}</p>`);
+  const d = debriefForEdit(c.debrief);
+  const lessons = d.lessons.filter((x) => has(x) && String(x).trim());
+  return fold(
+    'debrief',
+    '行後檢討',
+    `
+      <dl class="kv">
+        ${row('原因', d.cause)}
+      </dl>
+      ${lessons.length ? `<h3 style="margin-top:10px">經驗與建議</h3><ul style="margin:4px 0 0;padding-left:18px">${lessons.map((x) => `<li>${linkify(x)}</li>`).join('')}</ul>` : ''}
+      <dl class="kv" style="margin-top:10px">
+        ${row('資料來源', d.source)}
+        ${row('連結', d.url)}
+        ${row('新聞', d.news)}
       </dl>`
   );
 }
@@ -282,6 +317,7 @@ export function render(el, app) {
       ${searchLogCard(c)}
       ${timelineCard(c)}
       ${areaCard(c)}
+      ${debriefCard(c)}
       ${cloud.user ? fold('photos', '現場照片', '<div id="scenePhotos"><p class="muted small">讀取中…</p></div>') : ''}
       <div class="btn-row"><a class="btn" href="#/edit?id=${encodeURIComponent(c.id)}">編輯案件資料</a><a class="btn" href="#/case">案件設定</a></div>
       <p class="muted small" style="text-align:center">資料來源：${esc(c.meta.source || '')}　更新：${esc(c.meta.updated || '')}</p>

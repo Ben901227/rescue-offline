@@ -405,6 +405,8 @@ footer { margin-top: 40px; color: var(--muted); font-size: .9rem; text-align: ce
         <li><b>聯絡窗口</b>：旁邊有 <span class="btnlike">撥打</span>，按下去就能直接打電話。</li>
         <li><b>失蹤者行程</b>、<b>搜救紀錄</b>：分開看原本的行程和每天的搜救經過。</li>
         <li><b>時間軸</b>：行程和搜救紀錄依時間排在一起。</li>
+        <li><b>案件所在地</b>：訊號握手、天氣，還有<b>可通訊／訊號點</b>（現場哪裡手機有訊號、哪裡無線電打得通）。有座標的點可以按「在地圖上看」，地圖上是<b>金黃色的方形</b>記號。</li>
+        <li><b>行後檢討</b>：案件結束後整理的原因、經驗與建議、資料來源和相關連結。有填才會出現。</li>
       </ul>
       <div class="callout tip" role="note"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/></svg><div>
         <p><b>IPP、PLS、LKP 有什麼不同？</b>（採加拿大陸域搜救訓練標準及北美搜索管理教材的定義）</p>
@@ -452,6 +454,7 @@ footer { margin-top: 40px; color: var(--muted); font-size: .9rem; text-align: ce
         <li><b>做記號</b>：用手指在地圖上<b>按住不放約 1 秒</b>，選 <span class="btnlike">加標記</span>，取個名字。</li>
         <li><b>看某個點的座標</b>：一樣按住不放，會顯示座標，可以按 <span class="btnlike plain">複製座標</span>。</li>
         <li><b>重要點座標</b>：地圖上的紅點（IPP）、藍紫點（PLS）、青綠點（LKP）和綠點（發現點）旁邊會一直顯示 TWD97 座標，不用點就看得到；點一下圖釘會看到這個點的意思。找到人（有發現點）之後，IPP、PLS、LKP 各會畫一條<b>虛線</b>連到發現點，線上標出直線距離（例如「PLS → 發現點 287 m」）；線的顏色跟點一樣：IPP 黑色、PLS 藍紫、LKP 青綠。沒填座標的點不畫線。</li>
+        <li><b>可通訊／訊號點</b>：地圖上<b>金黃色的方形</b>記號，是資料組記下「這裡手機有訊號或無線電打得通」的地方。點一下會看到地點、哪一家電信或哪個頻道。按最下面的 <b class="key">定位</b>，在「到各標記的距離」也會列出來，可以看離自己多遠、在哪個方向。</li>
         <li><b>IPP 距離圈</b>：還沒找到人（狀態是搜索中或暫停）時，地圖會以 IPP 為中心畫<b>紅色虛線圈</b>，預設 1.6 公里和 3 公里，圈的上方標出公里數。找到人後圈會自動消失。要改半徑，到摘要頁最下面按 <b>案件設定</b>，在「IPP 距離圈」填公里數（例如 <b>1, 3, 10</b>），按 <span class="btnlike">儲存並上傳</span>，全隊一起更新。</li>
         <li><b>不想看這些標示</b>：按右側 <b>圖層</b>，在「IPP 輔助標示」可以分別關掉重要點座標、連線距離、距離圈；下面的「圖例」也有 IPP、PLS、LKP 的說明。距離圈開關旁邊的<b>小色塊</b>按一下可以換圈的顏色（例如地圖上紅色步道太多時改成藍色）。這些都只影響你這支手機，下次打開還是一樣。</li>
         <li><b>拍照標在地圖上</b>：按住地圖上的位置，選 <span class="btnlike plain">拍照／加照片</span>，照片會標在那裡，全隊都看得到。點地圖上的橘色相機圖示可以看照片，放大後左右滑動可以看下一張。</li>
@@ -534,6 +537,8 @@ footer { margin-top: 40px; color: var(--muted); font-size: .9rem; text-align: ce
         <li><b>IPP、PLS、LKP</b>：在「IPP、PLS、LKP 與最後目擊」區各填一個座標，每個欄位下面有一行說明，照說明選就不會填錯。PLS、LKP 另外有「依據」可以寫是怎麼知道的（例如目擊證詞、發現保溫瓶）。LKP 有新情資時直接改座標即可；IPP 建議保留原始的點。</li>
         <li>座標可以直接輸入（十進位「23.4903, 121.0551」、TWD97「255631 2598578」或度分秒「23°29'25.08"N 121°03'18.48"E」都可以，從別的 App 複製貼上即可），也可以按 <span class="btnlike plain"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false" style="vertical-align:-3px"><path d="M20 10c0 5-8 12-8 12s-8-7-8-12a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/></svg></span> 在地圖上點選位置。</li>
         <li><b>找到人之後</b>：在「發現失聯者」區勾選「已尋獲失聯者」，填<b>發現座標</b>。填了發現座標，案件狀態會<b>自動變成「已尋獲」</b>，不用再去基本資料改（狀態是「暫停」或「結案」時不會動）。<b>距 IPP 直線距離</b>可以不用填：IPP 和發現點都有座標時，App 會自動算出來（摘要和匯出會註明「依座標自動計算」）；想寫別的（例如沿路走的距離）就自己填，會用你填的。</li>
+        <li><b>可通訊／訊號點</b>：在「案件所在地與地圖」區，「訊號握手資訊」下面按 <span class="btnlike plain">＋ 新增訊號點</span>，一個地點一筆。填<b>地點</b>（例如：稜線 2K 鞍部）、<b>電信或頻道</b>（例如：中華電信 2 格、145.00 可通指揮所）和備註。<b>座標可以不填</b>；有填的話會標在地圖上。要改就直接改字，要刪按那一筆右上角的 ✕。</li>
+        <li><b>行後檢討</b>：案件結束後，打開最下面的「行後檢討」區，填<b>原因</b>、<b>經驗與建議</b>（一行寫一則）、<b>資料來源</b>、<b>連結</b>和<b>新聞</b>。知道多少填多少，都沒填就不會顯示。填了之後摘要頁最下面會多一區「行後檢討」，匯出的存檔版也會有。</li>
         <li>填好按最下面的 <span class="btnlike">儲存並上傳</span>，全隊會自動收到。</li>
         <li>失蹤者照片：在編輯頁的「失聯者」區按 <span class="btnlike plain">上傳失蹤者照片</span>；現場照片：在編輯頁最下面按 <span class="btnlike plain">上傳現場照片</span>。可以選相簿的照片或直接拍照，照片會自動縮小再上傳。</li>
         <li><b>一次上傳很多張</b>：選照片時可以一次<b>選好幾張</b>（按住或逐張點選）。選好後會列出每一張的縮圖，<b>每張各自填說明</b>、勾要不要標成敏感照片；說明都一樣時，在最上面填好按 <span class="btnlike plain">套用</span>，全部一起填上。最後按 <span class="btnlike">上傳 N 張</span>，會一張一張上傳並顯示進度。</li>
@@ -564,7 +569,7 @@ footer { margin-top: 40px; color: var(--muted); font-size: .9rem; text-align: ce
       <p>案件結束後，可以把案件存成 Word 或 PDF。<b>只有管理員</b>看得到這個功能。有兩種：</p>
       <ul>
         <li><b>協勤紀錄</b>：給總會申請協勤補助用，版面照總會的範本：兩行大標題（單位、案名）、日期地點人數、任務經過、尋獲位置與現場、編好號的照片（路線圖一張一列，現場照片一列兩張，圖說寫在下面），最後一行列出<b>協勤人員名字</b>。<b>不含失聯者個資和失聯者照片</b>。這是<b>草稿</b>，下載 Word 後再修改文字、刪換照片。</li>
-        <li><b>存檔版</b>：整個案件留底，基本資料、失聯者、行程、搜救紀錄、分組、路線、發現經過、行後檢討和所有照片都在裡面。敏感照片在畫面上先遮住，點一下才顯示；印出來和 Word 檔裡照常有。</li>
+        <li><b>存檔版</b>：整個案件留底，基本資料、失聯者、行程、搜救紀錄、分組、路線、發現經過、可通訊／訊號點、行後檢討和所有照片都在裡面。敏感照片在畫面上先遮住，點一下才顯示；印出來和 Word 檔裡照常有。</li>
       </ul>
       <ol class="do">
         <li>按最下面的 <b class="key">案件</b>，在要匯出的案件右邊按 <span class="btnlike plain">⋯</span>，再按 <span class="btnlike plain">匯出（協勤紀錄／存檔）</span>。</li>

@@ -21,6 +21,11 @@ export function validateCase(data) {
     if (m.lat == null && m.lng == null) return; // 座標待補
     if (!isCoord(m)) errors.push(`area.markers[${i}]（${m.name || '未命名'}）座標格式錯誤`);
   });
+  if (data.area?.signalPoints != null && !Array.isArray(data.area.signalPoints)) errors.push('area.signalPoints 必須是陣列');
+  (Array.isArray(data.area?.signalPoints) ? data.area.signalPoints : []).forEach((m, i) => {
+    if (!isObj(m) || (m.lat == null && m.lng == null)) return; // 座標選填
+    if (!isCoord(m)) errors.push(`area.signalPoints[${i}]（${m.name || '未命名'}）座標格式錯誤`);
+  });
   if (data.found?.lat != null && !isCoord(data.found)) errors.push('found 座標格式錯誤');
   if (data.routes != null && !Array.isArray(data.routes)) errors.push('routes 必須是陣列');
   (Array.isArray(data.routes) ? data.routes : []).forEach((r, i) => {
@@ -45,7 +50,7 @@ export function normalizeCase(data) {
     gear: data.gear || [],
     ipp: { ...data.ipp },
     itinerary: data.itinerary || [],
-    area: { markers: [], localContacts: [], ...data.area },
+    area: { markers: [], localContacts: [], signalPoints: [], ...data.area },
     teams: data.teams || [],
     routes: data.routes || [],
     radio: { ...data.radio },
@@ -87,3 +92,41 @@ export function foundDistance(c) {
   const m = distance(ipp.lat, ipp.lng, f.lat, f.lng);
   return { text: m >= 1000 ? `${(m / 1000).toFixed(2)} km` : `${Math.round(m)} m`, auto: true };
 }
+
+// 行後檢討（debrief）的欄位。舊資料可能是 null 或一段純文字。
+export const DEBRIEF_KEYS = ['cause', 'lessons', 'source', 'url', 'news'];
+const blank = (v) => v == null || (typeof v === 'string' && v.trim() === '') || (Array.isArray(v) && v.every(blank)) || (isObj(v) && Object.values(v).every(blank));
+
+// 給編輯頁用：一律轉成物件。純文字的舊資料放進「經驗與建議」（一行一則），內容不會掉。
+export function debriefForEdit(d) {
+  const base = { cause: '', lessons: [], source: '', url: '', news: '' };
+  if (typeof d === 'string') return { ...base, lessons: d.split('\n').map((x) => x.trim()).filter(Boolean) };
+  // 手改的 JSON 可能直接寫成清單：當成「經驗與建議」
+  if (Array.isArray(d)) return { ...base, lessons: d.filter((x) => x != null && !isObj(x) && !Array.isArray(x)).map(String) };
+  if (!isObj(d)) return base;
+  const lessons = Array.isArray(d.lessons) ? d.lessons.filter((x) => x != null).map(String) : typeof d.lessons === 'string' ? d.lessons.split('\n') : [];
+  // 連結、新聞若寫成清單，改成一行一則的文字
+  const lines = (v) => (Array.isArray(v) ? v.filter((x) => x != null).map(String).join('\n') : (v ?? ''));
+  return { ...base, ...d, url: lines(d.url), news: lines(d.news), lessons };
+}
+
+// 存檔前：什麼都沒填就存 null，摘要與匯出才不會多出空的一節
+export function debriefForSave(d) {
+  if (typeof d === 'string') return d.trim() || null;
+  if (Array.isArray(d)) return debriefForSave(debriefForEdit(d));
+  return isObj(d) && !blank(d) ? d : null;
+}
+
+// 有沒有行後檢討的內容（摘要頁用）
+export const hasDebrief = (d) => debriefForSave(d) != null;
+
+// 可通訊／訊號點：只留物件，其餘（舊資料、手改的 JSON）略過
+// 每筆附上 key（SIG1、SIG2…，依原本的順序編號），地圖標記與「在地圖上看」用同一個；hasCoord 表示座標是有效數字
+export const signalPoints = (c) =>
+  (Array.isArray(c?.area?.signalPoints) ? c.area.signalPoints : [])
+    .map((p, i) => ({ p, key: `SIG${i + 1}` }))
+    .filter(({ p }) => isObj(p) && !blank(p))
+    .map(({ p, key }) => ({ ...p, key, hasCoord: isCoord(p) }));
+
+// 存檔前：整筆都沒填的訊號點拿掉
+export const tidySignalPoints = (list) => (Array.isArray(list) ? list.filter((p) => !isObj(p) || !blank(p)) : list);
