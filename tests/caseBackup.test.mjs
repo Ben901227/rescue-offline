@@ -7,9 +7,9 @@ import { validateCase } from '../js/lib/caseSchema.js';
 import { encode, decode } from '../js/lib/fsCodec.js';
 import {
   BACKUP_FORMAT, BACKUP_VERSION, buildCaseBackup, parseBackup, validateBackup, stripLocal, trackToJson, handshakeToJson, photoToJson,
-  contentsLines, missingParts, trackDoc, handshakeDoc, photoDoc, backupFileName, allBackupFileName, zipEntryName, readmeText, PRIVACY_NOTICE,
+  contentsLines, missingParts, backupJsonParts, trackDoc, handshakeDoc, photoDoc, backupFileName, allBackupFileName, zipEntryName, readmeText, PRIVACY_NOTICE,
 } from '../js/lib/caseBackup.js';
-import { zipStore, unzip, crc32 } from '../js/lib/zip.js';
+import { zipStore, unzip, openZip, crc32 } from '../js/lib/zip.js';
 
 // 假的 Firestore Bytes
 const bytes = (arr) => ({ toBase64: () => Buffer.from(arr).toString('base64'), toUint8Array: () => Uint8Array.from(arr) });
@@ -237,4 +237,34 @@ test('zip：可以先算好 crc、資料換成 Blob 再打包', async () => {
   const raw = new TextEncoder().encode('{"id":"a"}');
   const zip = new Uint8Array(await new Blob(zipStore([{ name: 'a.json', data: new Blob([raw]), size: raw.length, crc: crc32(raw) }])).arrayBuffer());
   assert.deepEqual([...(await unzip(zip))[0].data], [...raw]);
+});
+
+test('backupJsonParts：分段接起來和整份 JSON 一樣', () => {
+  const full = buildCaseBackup(localCase(), fullParts(), info);
+  const parts = backupJsonParts(full);
+  assert.equal(parts.length, 4, '開頭、兩張照片、結尾');
+  assert.deepEqual(JSON.parse(parts.join('')), roundTrip(full));
+  for (const b of [buildCaseBackup(localCase(), { photos: { status: 'omitted' } }, info), buildCaseBackup(localCase(), { ...fullParts(), photos: { status: 'included', list: [] } }, info), { id: 'old', meta: { name: '舊' } }]) {
+    assert.deepEqual(JSON.parse(backupJsonParts(b).join('')), roundTrip(b));
+  }
+});
+
+test('沒分享的航跡：同名同點數但內容不同，id 不會相同', () => {
+  const a = { id: 1, name: '航跡', data: { waypoints: [], tracks: [{ name: 'x', points: [[23.9, 121.5], [23.91, 121.51]] }] } };
+  const b = { id: 2, name: '航跡', data: { waypoints: [], tracks: [{ name: 'x', points: [[24.1, 121.6], [24.11, 121.61]] }] } };
+  assert.notEqual(trackToJson(a).id, trackToJson(b).id);
+  assert.equal(trackToJson(a).id, trackToJson({ ...a, id: 99, hidden: true }).id);
+});
+
+test('zip：openZip 一次只讀一個檔；crc 可以分段算', async () => {
+  const enc = new TextEncoder();
+  const files = [['a.json', '{"id":"a"}'], ['資料夾/b.json', '{"id":"b","x":"' + 'y'.repeat(3000) + '"}']];
+  const zip = new Blob(zipStore(files.map(([name, text]) => ({ name, data: enc.encode(text) }))));
+  const entries = await openZip(zip);
+  assert.deepEqual(entries.map((e) => [e.name, e.size]), files.map(([n, t]) => [n, t.length]));
+  assert.equal(new TextDecoder().decode(await entries[1].read()), files[1][1]);
+  assert.equal(new TextDecoder().decode(await entries[0].read()), files[0][1]);
+  const whole = enc.encode('123456789');
+  assert.equal(crc32(whole.subarray(4), crc32(whole.subarray(0, 4))), 0xcbf43926);
+  assert.deepEqual(await openZip(new Blob(zipStore([]))), []);
 });

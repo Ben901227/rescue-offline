@@ -6,11 +6,11 @@ import { fs, state, email, saveAndUpload } from './cloud.js';
 import * as log from './log.js';
 import { decode } from './lib/fsCodec.js';
 import {
-  buildCaseBackup, parseBackup, contentsLines, missingParts, trackToJson, handshakeToJson, photoToJson, backupFileName, allBackupFileName, zipEntryName, readmeText, trackDoc, handshakeDoc, photoDoc,
+  buildCaseBackup, parseBackup, contentsLines, missingParts, trackToJson, handshakeToJson, photoToJson, backupFileName, allBackupFileName, zipEntryName, readmeText, trackDoc, handshakeDoc, photoDoc, backupJsonParts,
 } from './lib/caseBackup.js';
-import { zipStore, unzip, crc32 } from './lib/zip.js';
+import { zipStore, openZip, crc32 } from './lib/zip.js';
 import { APP_VERSION } from './version.js';
-import { collection, doc, getDocs, setDoc, Bytes } from '../vendor/firebase/firebase.js';
+import { collection, doc, getDoc, getDocs, setDoc, deleteDoc, Bytes } from '../vendor/firebase/firebase.js';
 
 const byTime = (key) => (a, b) => String(a[key] || '').localeCompare(String(b[key] || ''));
 
@@ -51,18 +51,36 @@ export async function gatherCase(id, { withPhotos = true } = {}) {
   return buildCaseBackup(raw, parts, { exportedAt: new Date(), exportedBy: email() || '', appVersion: APP_VERSION });
 }
 
-// 單一案件 → { name, blob, backup }
+// 備份物件 → Blob。JSON 分段產生（照片一張一段）、邊轉邊算 crc，不會整份變成一個大字串。
+// 回傳前把照片從 backup 拿掉，讓記憶體可以釋放；呼叫端之後只用得到 contents 與筆數。
+function toBlob(backup) {
+  const enc = new TextEncoder();
+  const chunks = [];
+  let size = 0;
+  let crc = 0;
+  for (const part of backupJsonParts(backup)) {
+    const bytes = enc.encode(part);
+    crc = crc32(bytes, crc);
+    size += bytes.length;
+    chunks.push(new Blob([bytes]));
+  }
+  return { blob: new Blob(chunks, { type: 'application/json' }), size, crc };
+}
+
+// 超過這個大小的單一案件 JSON，App（和多數瀏覽器）沒辦法再讀回來
+export const MAX_CASE_BYTES = 400 * 1024 * 1024;
+
+// 單一案件 → { name, blob, lines, missing }
 export async function exportCase(id, opts) {
   const backup = await gatherCase(id, opts);
-  const blob = new Blob([JSON.stringify(backup)], { type: 'application/json' });
+  const { blob } = toBlob(backup);
   log.info('匯出', '案件備份 JSON', `${backup.meta?.name || id}・${Math.round(blob.size / 1024)} KB`);
-  return { name: backupFileName(backup), blob, backup };
+  return { name: backupFileName(backup), blob, lines: contentsLines(backup), missing: missingParts(backup) };
 }
 
 // 這支手機上的全部案件 → 一個 zip（每個案件一個 JSON，加一份說明檔）
 export async function exportAll(opts, onProgress) {
   const cases = (await local.all('cases')).sort((a, b) => String(a.id).localeCompare(String(b.id)));
-  const enc = new TextEncoder();
   const used = new Set();
   const entries = [];
   const items = [];
@@ -71,73 +89,89 @@ export async function exportAll(opts, onProgress) {
     const name = c.meta?.name || c.id;
     onProgress?.(i + 1, cases.length, name);
     try {
+      // 一次只處理一個案件：轉成 Blob 後，這個案件的照片就不留在記憶體
       const backup = await gatherCase(c.id, opts);
       const file = zipEntryName(c.id, used);
-      // 算好 crc 就換成 Blob，不把每個案件的照片都留在記憶體
-      const bytes = enc.encode(JSON.stringify(backup));
-      entries.push({ name: file, data: new Blob([bytes]), size: bytes.length, crc: crc32(bytes) });
-      items.push({ file, name, lines: contentsLines(backup), missing: missingParts(backup) });
+      const { blob, size, crc } = toBlob(backup);
+      entries.push({ name: file, data: blob, size, crc });
+      items.push({ file, name, lines: contentsLines(backup), missing: missingParts(backup), tooBig: size > MAX_CASE_BYTES });
     } catch (e) {
       log.warn('匯出', `「${name}」備份失敗`, e.message);
       failed.push({ name, reason: e.message });
     }
   }
   const now = new Date();
-  entries.unshift({ name: '說明.txt', data: enc.encode(readmeText({ exportedAt: now, exportedBy: email() || '', appVersion: APP_VERSION, items, failed })) });
+  entries.unshift({ name: '說明.txt', data: new TextEncoder().encode(readmeText({ exportedAt: now, exportedBy: email() || '', appVersion: APP_VERSION, items, failed })) });
   const blob = new Blob(zipStore(entries, now), { type: 'application/zip' });
   log.info('匯出', '全部案件備份 zip', `${items.length} 個案件・${Math.round(blob.size / 1024)} KB${failed.length ? `・${failed.length} 個失敗` : ''}`);
   return { name: allBackupFileName(now), blob, items, failed };
 }
 
-// 讀使用者選的檔：單一 JSON，或「全部案件備份」的 zip。回傳 [{ file, data } | { file, error }]
-export async function readBackupFile(file) {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const parse = (name, buf) => {
+// 打開使用者選的檔：單一 JSON，或「全部案件備份」的 zip。
+// 回傳 [{ file, size, load() }]：load() 才真的讀出並解析那一個案件（失敗會丟出錯誤），
+// 讓呼叫端一次只把一個案件放在記憶體，用完就丟。
+export async function openBackupFile(file) {
+  const parse = (bytes) => {
+    let text;
     try {
-      return { file: name, data: JSON.parse(new TextDecoder().decode(buf)) };
+      text = new TextDecoder().decode(bytes);
     } catch {
-      return { file: name, error: '不是有效的 JSON' };
+      throw new Error('檔案太大，App 讀不進來');
+    }
+    try {
+      return JSON.parse(text);
+    } catch {
+      throw new Error('不是有效的 JSON');
     }
   };
-  const isZip = bytes.length > 3 && bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04;
-  if (!isZip) return [parse(file.name, bytes)];
-  const list = (await unzip(bytes)).filter((f) => /\.json$/i.test(f.name) && !f.name.startsWith('__MACOSX/') && !f.name.split('/').pop().startsWith('.'));
+  const guard = (size) => {
+    if (size > MAX_CASE_BYTES) throw new Error(`這個案件的備份有 ${Math.round(size / 1024 / 1024)} MB，太大了，App 讀不進來`);
+  };
+  const sig = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+  const isZip = sig.length === 4 && sig[0] === 0x50 && sig[1] === 0x4b && sig[2] === 0x03 && sig[3] === 0x04;
+  if (!isZip) {
+    return [{ file: file.name, size: file.size, load: async () => (guard(file.size), parse(new Uint8Array(await file.arrayBuffer()))) }];
+  }
+  const list = (await openZip(file)).filter((f) => /\.json$/i.test(f.name) && !f.name.startsWith('__MACOSX/') && !f.name.split('/').pop().startsWith('.'));
   if (!list.length) throw new Error('這個 zip 裡沒有案件 JSON');
-  return list.map((f) => parse(f.name, f.data));
+  return list.map((f) => ({ file: f.name, size: f.size, load: async () => (guard(f.size), parse(await f.read())) }));
 }
 
-const withTimeout = (p, ms = 30000) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('連線逾時')), ms))]);
+const TIMEOUT = Symbol('timeout');
 
 // 把一種附帶資料寫回雲端。已經在雲端的（同一個 id）不動：規則不允許覆蓋照片與握手範圍，也避免重複。
+// 檢查有沒有在雲端時一筆一筆問（getDoc），不把整個子集合（所有照片原圖）抓下來塞進手機的離線快取。
+// 寫入 30 秒還沒回應的算 pending：已經排進佇列，連線穩定後會自己送出，不是失敗。
 async function restoreSub(caseId, name, list, toDoc) {
-  const out = { added: 0, skipped: 0, failed: 0, errors: [], ok: new Set() };
-  if (!list.length) return out;
-  let existing;
-  try {
-    existing = new Set((await getDocs(collection(fs, 'cases', caseId, name))).docs.map((d) => d.id));
-  } catch (e) {
-    return { ...out, failed: list.length, errors: [e.message] };
-  }
+  const out = { added: 0, skipped: 0, pending: 0, failed: 0, errors: [], ok: new Set() };
+  const fail = (e) => {
+    out.failed++;
+    if (out.errors.length < 3) out.errors.push(e.code === 'permission-denied' ? '沒有權限或資料超過大小限制' : e.message);
+  };
   for (const item of list) {
-    if (existing.has(item.id)) {
-      out.skipped++;
-      out.ok.add(item.id);
-      continue;
-    }
+    const ref = doc(fs, 'cases', caseId, name, item.id);
     try {
-      await withTimeout(setDoc(doc(fs, 'cases', caseId, name, item.id), toDoc(item)));
-      out.added++;
+      if ((await getDoc(ref)).exists()) {
+        out.skipped++;
+        out.ok.add(item.id);
+        continue;
+      }
+      const write = setDoc(ref, toDoc(item));
+      const done = await Promise.race([write, new Promise((res) => setTimeout(() => res(TIMEOUT), 30000))]);
+      if (done === TIMEOUT) {
+        write.catch((e) => log.warn('匯入', `還原${name}的一筆資料失敗`, e.message));
+        out.pending++;
+      } else out.added++;
       out.ok.add(item.id);
     } catch (e) {
-      out.failed++;
-      if (out.errors.length < 3) out.errors.push(e.code === 'permission-denied' ? '沒有權限或資料超過大小限制' : e.message);
+      fail(e);
     }
   }
   return out;
 }
 
 // 還原一份備份（或舊格式的案件 JSON）到雲端。data 要先通過 validateBackup。
-// 回傳 { name, uploaded, reason, parts: { tracks|handshakes|photos: { added, skipped, failed, errors } } }
+// 回傳 { name, uploaded, reason, parts: { tracks|handshakes|photos: { added, skipped, pending, failed, errors } } }
 export async function importBackup(data, onProgress) {
   const { caseData, tracks, handshakes, photos, routesComplete } = parseBackup(data);
   const name = caseData.meta?.name || caseData.id;
@@ -151,6 +185,15 @@ export async function importBackup(data, onProgress) {
     routes = [...routes, ...(((await local.get('cases', caseData.id)) || {}).routes || []).filter((r) => !ids.has(r.id))];
   }
   const r = await saveAndUpload({ ...caseData, routes });
+  // 路線以檔案為準：這支手機上沒有這個案件時，saveAndUpload 不知道雲端原本有哪些路線，這裡補刪檔案裡沒有的
+  if (r.uploaded && routesComplete && state.user && navigator.onLine) {
+    try {
+      const keep = new Set(routes.map((x) => x.id));
+      for (const d of (await getDocs(collection(fs, 'cases', caseData.id, 'routes'))).docs) if (!keep.has(d.id)) await deleteDoc(d.ref);
+    } catch (e) {
+      log.warn('匯入', `「${name}」清理多餘路線失敗`, e.message);
+    }
+  }
   if (!r.uploaded && hasExtras) return { name, uploaded: false, reason: `${r.reason || '案件還沒上傳'}。航跡、握手範圍、照片還沒還原：等案件上傳後，請再匯入同一個檔補上`, parts: null };
   if (!hasExtras) return { name, uploaded: r.uploaded, reason: r.reason, parts: null };
   const me = email();
@@ -171,6 +214,6 @@ export async function importBackup(data, onProgress) {
     if (!t.cloudId && typeof t.id !== 'string' && parts.tracks.ok.has(trackToJson(t).id)) await local.delete('tracks', t.id);
   }
   const sum = (k) => Object.values(parts).reduce((t, p) => t + p[k], 0);
-  log.info('匯入', `還原「${name}」`, `新增 ${sum('added')}・已存在略過 ${sum('skipped')}・失敗 ${sum('failed')}`);
+  log.info('匯入', `還原「${name}」`, `新增 ${sum('added')}・已存在略過 ${sum('skipped')}・上傳中 ${sum('pending')}・失敗 ${sum('failed')}`);
   return { name, uploaded: true, parts };
 }

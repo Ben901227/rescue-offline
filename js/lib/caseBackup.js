@@ -49,7 +49,8 @@ const countPoints = (data) => (Array.isArray(data?.tracks) ? data.tracks.reduce(
 // 航跡：雲端那份用雲端文件 id；只在這支手機的給一個由內容算出的固定 id，重複匯入時不會變成兩份
 export function trackToJson(t) {
   const pointCount = Number.isInteger(t.pointCount) ? t.pointCount : countPoints(t.data);
-  const id = typeof t.cloudId === 'string' && t.cloudId ? t.cloudId : typeof t.id === 'string' && t.id ? t.id : `l${hash(`${t.name}|${t.added || ''}|${pointCount}`)}`;
+  // 內容整份算進去：同名、同點數的兩條不同航跡不會撞成同一個 id
+  const id = typeof t.cloudId === 'string' && t.cloudId ? t.cloudId : typeof t.id === 'string' && t.id ? t.id : `l${hash(`${t.name}|${t.added || ''}|${JSON.stringify(t.data ?? null)}`)}`;
   return clean({ id, name: t.name, data: t.data, pointCount, added: t.added, by: t.by, color: t.color });
 }
 
@@ -117,6 +118,18 @@ export function buildCaseBackup(c, parts = {}, info = {}) {
       ...data,
     },
   };
+}
+
+// 把備份物件轉成 JSON，分成好幾段字串（接起來就是完整的 JSON）：照片一張一段。
+// 照片很多時整份一次 JSON.stringify 會超過瀏覽器的字串長度上限，也比較吃記憶體。
+export function backupJsonParts(backup) {
+  const b = backup._backup;
+  if (!isObj(b) || !Array.isArray(b.photos) || !b.photos.length) return [JSON.stringify(backup)];
+  const { _backup, ...body } = backup;
+  const { photos, ...rest } = b;
+  // photos 放在最後一個欄位，所以開頭那段一定以 `[]}}` 結尾
+  const head = JSON.stringify({ ...body, _backup: { ...rest, photos: [] } });
+  return [head.slice(0, -3), ...photos.map((p, i) => (i ? ',' : '') + JSON.stringify(p)), ']}}'];
 }
 
 // 檢查一份要匯入的 JSON（舊格式或備份檔）。回傳錯誤訊息陣列，空的表示可以匯入。

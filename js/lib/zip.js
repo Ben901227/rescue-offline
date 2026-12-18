@@ -1,6 +1,6 @@
 // 最小的 zip 讀寫，給「匯出全部案件」用，不依賴第三方程式庫。
 //   zipStore：只打包不壓縮（照片本來就是 JPEG，壓不了多少），回傳可直接丟給 Blob 的片段。
-//   unzip   ：讀回 zip；自己打包的（不壓縮）一定讀得回來，
+//   openZip／unzip：讀回 zip（openZip 一次只讀一個檔，省記憶體）；自己打包的（不壓縮）一定讀得回來，
 //             用電腦重新壓過的（deflate）靠瀏覽器內建的 DecompressionStream 解開。
 // 不支援 zip64（單檔或總長超過 4GB、超過 65535 個檔案）與加密。
 
@@ -14,8 +14,9 @@ const CRC_TABLE = (() => {
   return t;
 })();
 
-export function crc32(bytes) {
-  let c = 0xffffffff;
+// prev：接續前一段算出來的值，可以把大檔分段算
+export function crc32(bytes, prev = 0) {
+  let c = (prev ^ 0xffffffff) >>> 0;
   for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
   return (c ^ 0xffffffff) >>> 0;
 }
@@ -89,46 +90,72 @@ async function inflateRaw(bytes) {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-// bytes: Uint8Array；回傳 [{ name, data: Uint8Array }]（不含資料夾）
-export async function unzip(bytes) {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+const sliceBytes = async (blob, from, to) => new Uint8Array(await blob.slice(from, to).arrayBuffer());
+
+// 打開 zip 但不把內容讀進來：只讀檔尾的目錄。blob 可以是使用者選的 File。
+// 回傳 [{ name, size, read() }]（不含資料夾）；read() 才真的讀出那一個檔（Uint8Array），用完就能釋放。
+export async function openZip(blob) {
+  const total = blob.size;
+  const tailStart = Math.max(0, total - 22 - 0xffff);
+  const tail = await sliceBytes(blob, tailStart, total);
+  const tv = new DataView(tail.buffer);
   let eocd = -1;
-  for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 22 - 0xffff); i--) {
-    if (view.getUint32(i, true) === 0x06054b50) {
+  for (let i = tail.length - 22; i >= 0; i--) {
+    if (tv.getUint32(i, true) === 0x06054b50) {
       eocd = i;
       break;
     }
   }
   if (eocd < 0) throw new Error('不是有效的 zip 檔');
-  const count = view.getUint16(eocd + 10, true);
-  let p = view.getUint32(eocd + 16, true);
-  if (count === 0xffff || p === MAX32) throw new Error('不支援這種 zip（zip64），請先解壓縮，再逐一匯入裡面的 JSON');
+  const count = tv.getUint16(eocd + 10, true);
+  const cenSize = tv.getUint32(eocd + 12, true);
+  const cenStart = tv.getUint32(eocd + 16, true);
+  if (count === 0xffff || cenStart === MAX32) throw new Error('不支援這種 zip（zip64），請先解壓縮，再逐一匯入裡面的 JSON');
+  if (cenStart + cenSize > total) throw new Error('zip 檔已損壞');
+  const cen = await sliceBytes(blob, cenStart, cenStart + cenSize);
+  const view = new DataView(cen.buffer);
   const dec = new TextDecoder();
   const out = [];
+  let p = 0;
   for (let n = 0; n < count; n++) {
-    if (p + 46 > bytes.length || view.getUint32(p, true) !== 0x02014b50) throw new Error('zip 檔已損壞');
+    if (p + 46 > cen.length || view.getUint32(p, true) !== 0x02014b50) throw new Error('zip 檔已損壞');
     const flags = view.getUint16(p + 8, true);
     const method = view.getUint16(p + 10, true);
     const crc = view.getUint32(p + 16, true);
     const csize = view.getUint32(p + 20, true);
+    const size = view.getUint32(p + 24, true);
     const nameLen = view.getUint16(p + 28, true);
     const extraLen = view.getUint16(p + 30, true);
     const commentLen = view.getUint16(p + 32, true);
     const local = view.getUint32(p + 42, true);
-    const name = dec.decode(bytes.subarray(p + 46, p + 46 + nameLen));
+    const name = dec.decode(cen.subarray(p + 46, p + 46 + nameLen));
     p += 46 + nameLen + extraLen + commentLen;
     if (name.endsWith('/')) continue;
     if (flags & 1) throw new Error('不支援加密的 zip');
-    if (local + 30 > bytes.length || view.getUint32(local, true) !== 0x04034b50) throw new Error('zip 檔已損壞');
-    const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
-    if (start + csize > bytes.length) throw new Error('zip 檔已損壞');
-    const raw = bytes.subarray(start, start + csize);
-    let data;
-    if (method === 0) data = raw;
-    else if (method === 8) data = await inflateRaw(raw);
-    else throw new Error(`不支援的 zip 壓縮方式（${method}）`);
-    if (crc32(data) !== crc) throw new Error(`zip 裡的「${name}」已損壞`);
-    out.push({ name, data });
+    if (method !== 0 && method !== 8) throw new Error(`不支援的 zip 壓縮方式（${method}）`);
+    if (local + 30 > total) throw new Error('zip 檔已損壞');
+    out.push({
+      name,
+      size,
+      async read() {
+        const head = await sliceBytes(blob, local, local + 30);
+        const hv = new DataView(head.buffer);
+        if (hv.getUint32(0, true) !== 0x04034b50) throw new Error('zip 檔已損壞');
+        const start = local + 30 + hv.getUint16(26, true) + hv.getUint16(28, true);
+        if (start + csize > total) throw new Error('zip 檔已損壞');
+        const raw = await sliceBytes(blob, start, start + csize);
+        const data = method === 0 ? raw : await inflateRaw(raw);
+        if (crc32(data) !== crc) throw new Error(`zip 裡的「${name}」已損壞`);
+        return data;
+      },
+    });
   }
+  return out;
+}
+
+// bytes: Uint8Array；一次全部讀出，回傳 [{ name, data: Uint8Array }]。小檔與測試用；大檔請用 openZip 一個一個讀。
+export async function unzip(bytes) {
+  const out = [];
+  for (const e of await openZip(new Blob([bytes]))) out.push({ name: e.name, data: await e.read() });
   return out;
 }

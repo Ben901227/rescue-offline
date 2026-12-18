@@ -6,11 +6,12 @@ import { esc, toast, downloadFile, pickFile, sheet, closeSheet } from '../ui.js'
 import { icon } from '../icons.js';
 import { db } from '../db.js';
 import { isAdmin, state as cloud } from '../cloud.js';
-import { exportCase, exportAll, readBackupFile, importBackup } from '../caseBackup.js';
+import { exportCase, exportAll, openBackupFile, importBackup, MAX_CASE_BYTES } from '../caseBackup.js';
 import { validateBackup, parseBackup, contentsLines, missingParts, PART_LABEL, PRIVACY_NOTICE, NEVER_INCLUDED } from '../lib/caseBackup.js';
 
 let renderToken = 0;
 const li = (lines) => lines.map((l) => `<li>${esc(l)}</li>`).join('');
+const TOO_BIG = '這個案件的備份超過 400 MB，App 沒辦法再讀回來。資料都在檔案裡，但要用 App 還原的話，請取消「包含照片」另外再匯出一份。';
 const size = (n) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
 export async function render(el) {
@@ -58,6 +59,7 @@ export async function render(el) {
       </ul>
       <h2 style="margin-top:12px">備份不包含</h2>
       <ul class="small" style="margin:6px 0 0 1.2em">${li(NEVER_INCLUDED)}</ul>
+      <p class="small muted" style="margin-top:10px">照片多的話檔案很大（一張約 0.5 MB），整理時也會把照片下載到這台裝置的離線空間。請用電腦做；手機空間不夠時可能中途停掉。</p>
       <label class="check" style="margin-top:8px"><input type="checkbox" id="bkPhotos" checked><span>包含照片<br><span class="muted small">不勾檔案會小很多，但<b>還原後沒有照片</b>，這樣的檔不是完整備份。</span></span></label>
       <div class="btn-row" style="margin-top:10px">
         <button type="button" class="btn primary" id="bkGo">${icon('download', { size: 18 })}${all ? '下載全部案件（zip）' : '下載備份檔（JSON）'}</button>
@@ -88,15 +90,17 @@ export async function render(el) {
           <p class="small">${r.items.length} 個案件${r.failed.length ? `，<b style="color:var(--danger)">${r.failed.length} 個失敗</b>` : ''}。</p>
           ${r.failed.length ? `<ul class="small" style="margin:6px 0 0 1.2em;color:var(--danger)">${li(r.failed.map((f) => `${f.name}：${f.reason}`))}</ul>` : ''}
           ${lacking.length ? `<p class="small" style="margin-top:8px;color:var(--danger)"><b>下面這些案件的備份不完整：</b></p><ul class="small" style="margin:6px 0 0 1.2em">${li(lacking.map((it) => `${it.name}：${it.missing.map((k) => PART_LABEL[k]).join('、')}不完整或沒放`))}</ul>` : '<p class="small">沒有發現缺漏。</p>'}
+          ${r.items.some((it) => it.tooBig) ? `<p class="small" style="margin-top:8px;color:var(--danger)"><b>${esc(r.items.filter((it) => it.tooBig).map((it) => it.name).join('、'))}：${TOO_BIG}</b></p>` : ''}
           <p class="small muted" style="margin-top:8px">每個案件各有什麼，寫在 zip 裡的「說明.txt」。</p>`;
       } else {
         progress.textContent = '整理中…';
         const r = await exportCase(id, { withPhotos });
         if (token !== renderToken) return;
         downloadFile(r.name, r.blob, 'application/json');
-        const missing = missingParts(r.backup);
+        const missing = r.missing;
         html = `<h2>已下載 ${esc(r.name)}（${size(r.blob.size)}）</h2>
-          <ul class="small" style="margin:6px 0 0 1.2em">${li(contentsLines(r.backup))}</ul>
+          <ul class="small" style="margin:6px 0 0 1.2em">${li(r.lines)}</ul>
+          ${r.blob.size > MAX_CASE_BYTES ? `<p class="small" style="margin-top:8px;color:var(--danger)"><b>${TOO_BIG}</b></p>` : ''}
           ${missing.length ? `<p class="small" style="margin-top:8px;color:var(--danger)"><b>這份不是完整備份</b>：${missing.map((k) => PART_LABEL[k]).join('、')}不完整或沒放。</p>` : ''}`;
       }
       result.innerHTML = `${html}<p class="small" style="margin-top:8px"><b>${esc(PRIVACY_NOTICE)}</b></p>`;
@@ -153,49 +157,55 @@ function brief(data) {
   return `路線 ${(p.caseData.routes || []).length}・航跡 ${p.tracks.length}・握手範圍 ${p.handshakes.length}・照片 ${p.photos.length}${missing.length ? `；備份時${missing.map((k) => PART_LABEL[k]).join('、')}不完整或沒放` : ''}${skippedText(p)}`;
 }
 
-// 「匯入案件 JSON」：舊格式的案件 JSON、單一案件備份、全部案件備份 zip 都能選
+// 「匯入案件 JSON」：舊格式的案件 JSON、單一案件備份、全部案件備份 zip 都能選。
+// 大檔不能整包放在記憶體：先一個一個讀出來看內容（只留摘要），確認後再一個一個讀出來匯入。
 export async function runImport(app) {
   const file = await pickFile('.json,.zip,application/json,application/zip');
   if (!file) return;
-  let items;
+  let entries;
   try {
-    items = await readBackupFile(file);
+    entries = await openBackupFile(file);
   } catch (e) {
     return toast(e.message, 6000);
   }
-  for (const it of items) {
-    if (it.error) continue;
-    const errors = validateBackup(it.data);
-    if (errors.length) it.error = errors.join('；');
-  }
-  // 同一個 zip 裡代號重複的，只匯入第一個
-  const seenIds = new Set();
-  for (const it of items) {
-    if (it.error) continue;
-    if (seenIds.has(it.data.id)) it.error = `案件代號「${it.data.id}」和前面的檔重複`;
-    seenIds.add(it.data.id);
-  }
-  const good = items.filter((it) => !it.error);
-  const bad = items.filter((it) => it.error);
-  if (!good.length) return toast(items.length === 1 ? bad[0].error : `沒有可以匯入的案件：${bad[0].error}`, 6000);
-
   const existing = new Set((await db.keys('cases')).map(String));
-  const overwrite = good.filter((it) => existing.has(it.data.id));
-  const one = good.length === 1 ? good[0].data : null;
+  const seenIds = new Set();
+  const good = [];
+  const bad = [];
+  for (const [i, entry] of entries.entries()) {
+    if (entries.length > 1) toast(`檢查檔案內容… ${i + 1}／${entries.length}`, 30000);
+    try {
+      const data = await entry.load();
+      const errors = validateBackup(data);
+      if (errors.length) throw new Error(errors.join('；'));
+      // 同一個 zip 裡代號重複的，只匯入第一個
+      if (seenIds.has(data.id)) throw new Error(`案件代號「${data.id}」和前面的檔重複`);
+      seenIds.add(data.id);
+      const skipped = skippedText(parseBackup(data));
+      good.push({ entry, id: data.id, name: data.meta.name, lines: contentsLines(data), brief: brief(data), skipped, overwrite: existing.has(data.id) });
+    } catch (e) {
+      bad.push({ file: entry.file, error: e.message });
+    }
+  }
+  if (!good.length) return toast(entries.length === 1 ? bad[0].error : `沒有可以匯入的案件：${bad[0].error}`, 6000);
+
+  const overwrite = good.filter((it) => it.overwrite);
+  const one = good.length === 1 ? good[0] : null;
   const body = `
-    ${one ? `<ul class="small" style="margin:6px 0 0 1.2em">${li(contentsLines(one))}</ul>${skippedText(parseBackup(one)) ? `<p class="small" style="margin-top:6px;color:var(--danger)">${esc(skippedText(parseBackup(one)).slice(1))}</p>` : ''}` : `<ul class="small" style="margin:6px 0 0 1.2em">${li(good.map((it) => `${it.data.meta.name}（${brief(it.data)}）`))}</ul>`}
-    ${overwrite.length ? `<p class="small" style="margin-top:8px;color:var(--danger)"><b>會覆蓋現有的案件</b>：${esc(overwrite.map((it) => it.data.meta.name).join('、'))}。案件資料與路線換成檔案裡的；已經在雲端的航跡、握手範圍、照片不會動，只補上缺的。</p>` : ''}
+    ${one ? `<ul class="small" style="margin:6px 0 0 1.2em">${li(one.lines)}</ul>${one.skipped ? `<p class="small" style="margin-top:6px;color:var(--danger)">${esc(one.skipped.slice(1))}</p>` : ''}` : `<ul class="small" style="margin:6px 0 0 1.2em">${li(good.map((it) => `${it.name}（${it.brief}）`))}</ul>`}
+    ${overwrite.length ? `<p class="small" style="margin-top:8px;color:var(--danger)"><b>會覆蓋現有的案件</b>：${esc(overwrite.map((it) => it.name).join('、'))}。案件資料與路線換成檔案裡的；已經在雲端的航跡、握手範圍、照片不會動，只補上缺的。</p>` : ''}
     ${bad.length ? `<p class="small" style="margin-top:8px;color:var(--danger)">有 ${bad.length} 個檔有問題，會略過：</p><ul class="small" style="margin:6px 0 0 1.2em">${li(bad.map((it) => `${it.file}：${it.error}`))}</ul>` : ''}
-    <p class="small muted" style="margin-top:8px">匯入後全隊同步都會看到。還原的航跡、握手範圍、照片，上傳者會記成你的帳號；原本只在手機上、沒分享的航跡，還原後會變成全隊都看得到。</p>`;
-  if (!(await confirmSheet(one ? `匯入「${one.meta.name}」到雲端？` : `匯入 ${good.length} 個案件到雲端？`, body, '匯入'))) return;
+    <p class="small muted" style="margin-top:8px">匯入後全隊同步都會看到。還原的航跡、握手範圍、照片，上傳者會記成你的帳號；原本只在手機上、沒分享的航跡，還原後會變成全隊都看得到。${good.length > 1 ? '案件會一個一個匯入，中途請不要關掉這一頁；萬一中斷，再匯入同一個檔就會接著補完。' : ''}</p>`;
+  if (!(await confirmSheet(one ? `匯入「${one.name}」到雲端？` : `匯入 ${good.length} 個案件到雲端？`, body, '匯入'))) return;
 
   const results = [];
   for (const [i, it] of good.entries()) {
     try {
-      results.push(await importBackup(it.data, (text) => toast(good.length > 1 ? `（${i + 1}／${good.length}）${text}` : text, 30000)));
+      const data = await it.entry.load();
+      results.push(await importBackup(data, (text) => toast(good.length > 1 ? `（${i + 1}／${good.length}）${text}` : text, 30000)));
     } catch (e) {
-      log.warn('匯入', `「${it.data.meta.name}」匯入失敗`, e.message);
-      results.push({ name: it.data.meta.name, uploaded: false, reason: e.message, parts: null });
+      log.warn('匯入', `「${it.name}」匯入失敗`, e.message);
+      results.push({ name: it.name, uploaded: false, reason: e.message, parts: null });
     }
   }
   await app.reload();
@@ -203,8 +213,8 @@ export async function runImport(app) {
     if (!r.uploaded) return `${r.name}：沒有完成。${r.reason || ''}`;
     if (!r.parts) return `${r.name}：已匯入`;
     const bits = Object.entries(r.parts)
-      .filter(([, p]) => p.added + p.skipped + p.failed > 0)
-      .map(([k, p]) => `${PART_LABEL[k]}新增 ${p.added}${p.skipped ? `、已存在略過 ${p.skipped}` : ''}${p.failed ? `、失敗 ${p.failed}（${p.errors.join('；')}）` : ''}`);
+      .filter(([, p]) => p.added + p.skipped + p.pending + p.failed > 0)
+      .map(([k, p]) => `${PART_LABEL[k]}新增 ${p.added}${p.skipped ? `、已存在略過 ${p.skipped}` : ''}${p.pending ? `、還在上傳 ${p.pending}（網路慢，連線穩定後會自己完成）` : ''}${p.failed ? `、失敗 ${p.failed}（${p.errors.join('；')}）` : ''}`);
     return `${r.name}：已匯入。${bits.join('；')}`;
   };
   const trouble = results.some((r) => !r.uploaded || (r.parts && Object.values(r.parts).some((p) => p.failed)));
