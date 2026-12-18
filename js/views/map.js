@@ -9,7 +9,7 @@ import { saveAndUpload, shareTrack, deleteTrack, setTrackColor, email, isAdmin, 
 import { listPhotos, photoImg, sensLabel, openLightbox, releaseUrls, pickAndUpload } from '../photos.js';
 import * as log from '../log.js';
 import { subscribe } from '../geo.js';
-import { pinnedLabel, foundLinks, ringsOf, showRings, RING_PALETTE, ringColor, KEY_POINTS } from '../lib/mapLabels.js';
+import { pinnedLabel, foundLinks, ringsOf, showRings, RING_PALETTE, ringColor, KEY_POINTS, focusMarker } from '../lib/mapLabels.js';
 import { caseMarkers, setMarkerCoords, clearMarkerCoords, addPoint, deletePoint, TYPE_LABEL, fmtDist } from '../markers.js';
 import { BASEMAPS, tileUrls, downloadTiles, cachedTileCount, clearTiles } from '../tiles.js';
 import { listenHandshakes, addHandshake, deleteHandshake, readTiff, computeFromDem } from '../handshakes.js';
@@ -242,7 +242,7 @@ export async function render(el, app) {
 
   // 初始視角：網址指定 > 案件範圍 > 標記與航跡 > 台灣
   const q = hashParams();
-  const focus = q.focus && markers.find((m) => (m.name === q.focus || m.key === q.focus) && m.lat != null);
+  const focus = focusMarker(markers, q);
   if (q.lat && q.lng) {
     map.setView([+q.lat, +q.lng], 16);
     L.marker([+q.lat, +q.lng], { icon: pinIcon('poi') }).addTo(markerLayer).bindPopup(`<span class="mono">${coordText(+q.lat, +q.lng)}</span>`).openPopup();
@@ -510,7 +510,7 @@ export async function render(el, app) {
       <div id="hsBox" style="margin-top:6px">${handshakeSection()}</div>
       <h3 style="margin-top:16px">圖例</h3>
       <dl class="kp-legend" style="margin-top:6px">${Object.entries(KEY_POINTS).map(([t, p]) => `<dt><span class="pin ${t}" style="display:inline-block;width:14px;height:14px;border-width:2px;vertical-align:-2px"></span> <b>${p.short}</b> ${p.name}（${p.q}）</dt><dd class="muted small">${p.desc}</dd>`).join('')}</dl>
-      <div class="looks" style="margin-top:6px">${['ipp', 'pls', 'lkp', 'found', 'camp', 'cp', 'poi', 'mark', 'gps', 'wpt'].map((t) => `<span style="display:inline-flex;gap:6px;align-items:center"><span class="pin ${t}" style="display:inline-block;width:14px;height:14px;border-width:2px"></span>${TYPE_LABEL[t]}</span>`).join('')}
+      <div class="looks" style="margin-top:6px">${['ipp', 'pls', 'lkp', 'found', 'camp', 'cp', 'poi', 'signal', 'mark', 'gps', 'wpt'].map((t) => `<span style="display:inline-flex;gap:6px;align-items:center"><span class="pin ${t}" style="display:inline-block;width:14px;height:14px;border-width:2px"></span>${TYPE_LABEL[t]}</span>`).join('')}
         <span style="display:inline-flex;gap:6px;align-items:center"><span class="pin station" style="display:inline-block;width:12px;height:12px;padding:0;margin:0 2px;border-width:2px"></span>基地台</span>
         <span style="display:inline-flex;gap:6px;align-items:center"><span style="display:inline-block;width:14px;height:14px;padding:0;background:rgba(255,0,0,.61);border-radius:2px"></span>握手範圍（基地台看得到的地方）</span></div>
     `);
