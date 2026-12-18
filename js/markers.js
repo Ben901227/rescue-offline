@@ -1,6 +1,7 @@
 import { db, kv } from './db.js';
+import { signalPoints } from './lib/caseSchema.js';
 
-export const TYPE_LABEL = { ipp: 'IPP 初始搜索計畫點', pls: 'PLS 最後目擊位置', lkp: 'LKP 最後已知位置', found: '發現點', camp: '營地', cp: '指揮所', poi: '地點', mark: '自訂標記', gps: 'GPS 打點', wpt: '航點' };
+export const TYPE_LABEL = { ipp: 'IPP 初始搜索計畫點', pls: 'PLS 最後目擊位置', lkp: 'LKP 最後已知位置', found: '發現點', camp: '營地', cp: '指揮所', poi: '地點', signal: '可通訊／訊號點', mark: '自訂標記', gps: 'GPS 打點', wpt: '航點' };
 
 const overrideKey = (caseId) => `coords:${caseId}`;
 
@@ -30,6 +31,10 @@ export async function caseMarkers(c) {
   }
   if (c.found?.lat != null) {
     list.push({ key: '發現點', name: '發現點', type: 'found', lat: c.found.lat, lng: c.found.lng, note: c.found.time, source: 'case' });
+  }
+  // 可通訊／訊號點：座標是有效數字的才畫。排在案件其他標記後面，名稱相同時 focus 先找到原本的標記
+  for (const p of signalPoints(c)) {
+    if (p.hasCoord) list.push({ key: p.key, name: p.name || '訊號點', type: 'signal', lat: p.lat, lng: p.lng, note: [p.via, p.note].filter(Boolean).join('・'), source: 'case' });
   }
   for (const p of await db.byCase('points', c.id)) {
     list.push({ key: `p${p.id}`, id: p.id, name: p.name, type: p.type, lat: p.lat, lng: p.lng, note: p.note, time: p.time, ele: p.ele, acc: p.acc, source: 'user' });

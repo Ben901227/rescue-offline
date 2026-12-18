@@ -4,7 +4,7 @@
 import { esc, toast, confirmBox } from '../ui.js';
 import { icon } from '../icons.js';
 import { db, kv } from '../db.js';
-import { validateCase, caseStatus } from '../lib/caseSchema.js';
+import { validateCase, caseStatus, debriefForEdit, debriefForSave, tidySignalPoints } from '../lib/caseSchema.js';
 import { getPath, setPath, tidy } from '../lib/path.js';
 import { parseCoordinate, wgs84ToTwd97 } from '../lib/twd97.js';
 import { pickPoint, pickBounds } from '../mapPicker.js';
@@ -104,6 +104,7 @@ const SECTIONS = [
       { path: 'area.bbox', label: '搜索範圍', type: 'bbox' },
       { path: 'area.markers', label: '地圖標記', type: 'repeat', add: '新增標記', fields: [{ path: 'name', label: '名稱' }, { path: 'type', label: '類型', type: 'select', options: MARKER_TYPES.map((t) => [t, TYPE_LABEL[t]]) }, { path: '', label: '座標', type: 'coord' }, { path: 'note', label: '備註' }] },
       { path: 'area.signal', label: '訊號握手資訊', type: 'textarea' },
+      { path: 'area.signalPoints', label: '可通訊／訊號點', type: 'repeat', add: '新增訊號點', hint: '現場哪裡手機有訊號、哪裡無線電打得通，一個地點一筆', fields: [{ path: 'name', label: '地點', hint: '例如：稜線 2K 鞍部' }, { path: 'via', label: '電信或頻道', hint: '例如：中華電信 2 格、145.00 可通指揮所' }, { path: '', label: '座標（選填）', type: 'coord', emptyHint: '可以不填；有填就會標在地圖上' }, { path: 'note', label: '備註' }] },
       { path: 'area.weather', label: '天氣概況', type: 'textarea' },
       { path: 'area.localContacts', label: '當地聯絡人', type: 'repeat', add: '新增聯絡人', fields: [{ path: 'name', label: '頭銜／姓名' }, { path: 'phone', label: '電話', inputmode: 'tel' }, { path: 'note', label: '備註' }] },
     ],
@@ -135,6 +136,17 @@ const SECTIONS = [
       { path: 'found.condition', label: '狀況（意識、傷勢）', type: 'textarea' },
       { path: 'found.narrative', label: '經過', type: 'textarea' },
       { path: 'found.by', label: '紀錄者' },
+    ],
+  },
+  {
+    key: 'debrief',
+    title: '行後檢討',
+    fields: [
+      { path: 'debrief.cause', label: '原因', type: 'textarea', hint: '為什麼會失聯、受困或發生事故' },
+      { path: 'debrief.lessons', label: '經驗與建議', type: 'lines', hint: '一行一則，例如：出發前把行程交給家人' },
+      { path: 'debrief.source', label: '資料來源', hint: '例如：本人自述、行後會議' },
+      { path: 'debrief.url', label: '連結', type: 'textarea', hint: '相關貼文或紀錄的網址，一行一個' },
+      { path: 'debrief.news', label: '新聞', type: 'textarea', hint: '新聞報導的網址或標題，一行一則' },
     ],
   },
 ];
@@ -180,14 +192,14 @@ function fieldHtml(f, draft, base = '') {
       return `<div class="fld">${label}${f.desc ? `<small class="fld-desc">${esc(f.desc)}</small>` : ''}
         <div class="cl-row"><input type="text" ${common} inputmode="decimal" value="${has ? `${o.lat}, ${o.lng}` : ''}" placeholder="緯度, 經度 或 TWD97 X Y">
         <button class="btn small" type="button" data-pick="${esc(path)}" aria-label="在地圖上選點">${icon('pin')}</button></div>
-        <small>${has ? `TWD97 ${Math.round(t.x)}, ${Math.round(t.y)}` : '未知可留空（之後可在地圖長按補上）'}</small></div>`;
+        <small>${has ? `TWD97 ${Math.round(t.x)}, ${Math.round(t.y)}` : esc(f.emptyHint || '未知可留空（之後可在地圖長按補上）')}</small></div>`;
     }
     case 'bbox':
       return `<div class="fld">${label}<div class="cl-row"><input type="text" readonly value="${v ? esc(v.map((p) => p.join(', ')).join(' → ')) : '未設定'}">
         <button class="btn small" type="button" data-pickbox="${esc(path)}" aria-label="用地圖設定範圍">${icon('frame')}</button></div><small>用地圖框出搜索區域</small></div>`;
     case 'repeat': {
       const rows = Array.isArray(v) ? v : [];
-      return `<div class="fld"><label>${esc(f.label)}</label>
+      return `<div class="fld"><label>${esc(f.label)}</label>${f.hint ? `<small class="fld-desc">${esc(f.hint)}</small>` : ''}
         ${rows
           .map(
             (_, i) => `<div class="rep-row">
@@ -230,6 +242,10 @@ export async function render(el, app) {
   const savedDraft = await kv.get(DRAFT_KEY);
   let draft = structuredClone(original || blankCase(template));
   delete draft._sync;
+  // 行後檢討：null 或舊的純文字都先轉成物件，表單才填得進去
+  draft.debrief = debriefForEdit(draft.debrief);
+  // 手改的 JSON 可能不是陣列，新增與選點會出錯
+  if (draft.area && draft.area.signalPoints != null && !Array.isArray(draft.area.signalPoints)) draft.area.signalPoints = [];
   // 從摘要頁的「編輯」按鈕進來時，打開對應的區塊（?sec=subject,clothing），照片則捲到照片區
   const wanted = (params.get('sec') || '').split(',').filter(Boolean);
   const openSections = new Set(wanted.length ? SECTIONS.map((sec, i) => (wanted.includes(sec.key) ? i : -1)).filter((i) => i >= 0) : [0]);
@@ -240,7 +256,7 @@ export async function render(el, app) {
   const nearPoint = () => {
     const box = draft.area?.bbox;
     if (box) return [(box[0][0] + box[1][0]) / 2, (box[0][1] + box[1][1]) / 2];
-    const p = [draft.ipp, draft.found, ...(draft.area?.markers || [])].find((x) => x?.lat != null);
+    const p = [draft.ipp, draft.found, ...(draft.area?.markers || []), ...(draft.area?.signalPoints || [])].find((x) => x?.lat != null);
     return p ? [p.lat, p.lng] : null;
   };
 
@@ -448,6 +464,7 @@ export async function render(el, app) {
 
     if (b.id === 'restore') {
       draft = savedDraft.data;
+      draft.debrief = debriefForEdit(draft.debrief);
       restoreOffer = false;
       return draw();
     }
@@ -461,6 +478,8 @@ export async function render(el, app) {
       // 先同步檢查表單，有錯就不跳出 Google 登入
       const out = tidy(structuredClone(draft));
       out.schemaVersion = 1;
+      out.debrief = debriefForSave(out.debrief);
+      if (out.area?.signalPoints) out.area.signalPoints = tidySignalPoints(out.area.signalPoints);
       out.meta.updated = new Date().toISOString().slice(0, 10);
       const errors = validateCase({ ...out, id: original ? out.id : 'pending' });
       if (errors.length) {

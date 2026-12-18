@@ -268,3 +268,22 @@ test('zip：openZip 一次只讀一個檔；crc 可以分段算', async () => {
   assert.equal(crc32(whole.subarray(4), crc32(whole.subarray(0, 4))), 0xcbf43926);
   assert.deepEqual(await openZip(new Blob(zipStore([]))), []);
 });
+
+test('航跡的隊伍與日期、握手的連線時間：備份後還原都留著，空的或格式不對的不寫', () => {
+  const ts = [
+    { ...tracks()[0], team: ' A 隊 ', date: '2026-10-12' },
+    { ...tracks()[1], team: '', date: '2026-02-30' },
+  ];
+  const hs = [{ ...handshakes()[0], at: '2026-10-12T09:30' }];
+  const file = buildCaseBackup(localCase(), { tracks: { status: 'included', list: ts.map(trackToJson) }, handshakes: { status: 'included', list: hs.map(handshakeToJson) } }, info);
+  const back = parseBackup(roundTrip(file));
+  assert.equal(back.tracks[0].team, 'A 隊');
+  assert.equal(back.tracks[0].date, '2026-10-12');
+  assert.ok(!('team' in back.tracks[1]) && !('date' in back.tracks[1]));
+  const t = decode(trackDoc(back.tracks[0], 'admin@example.com'));
+  assert.equal(t.team, 'A 隊');
+  assert.equal(t.date, '2026-10-12');
+  const mine = trackDoc(back.tracks[1], 'admin@example.com');
+  assert.ok(!('team' in mine) && !('date' in mine));
+  assert.equal(handshakeDoc(back.handshakes[0], 'a@example.com', (s) => s).at, '2026-10-12T09:30');
+});

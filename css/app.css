@@ -199,7 +199,7 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline-offs
 .tel { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
 .tel:first-of-type { border-top: 0; }
 
-input[type="text"], input[type="search"], input[type="number"], input[type="date"], textarea, select {
+input[type="text"], input[type="search"], input[type="number"], input[type="date"], input[type="datetime-local"], textarea, select {
   width: 100%; font: inherit; color: var(--text); background: var(--surface);
   border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; min-height: 46px;
 }
@@ -265,6 +265,7 @@ textarea { min-height: 120px; font-family: ui-monospace, Menlo, monospace; font-
 .pin.camp { background: #2563eb; }
 .pin.cp { background: #7c3aed; }
 .pin.poi { background: #ea580c; }
+.pin.signal { background: #ca8a04; border-radius: 5px; }
 .pin.mark { background: #0891b2; }
 .pin.gps { background: #db2777; width: 16px; height: 16px; border-width: 2px; }
 .pin.wpt { background: #4b5563; width: 14px; height: 14px; border-width: 2px; }
@@ -319,6 +320,15 @@ details summary { cursor: pointer; font-weight: 600; min-height: 32px; }
 .swatches input:focus-visible + span { outline: 3px solid var(--accent); outline-offset: 2px; }
 .route-link { display: flex; align-items: center; gap: 12px; color: inherit; text-decoration: none; min-height: 44px; }
 .route-link .ico { color: var(--muted); flex: none; }
+/* 任務頁分組底下的航跡、地圖航跡清單的隊伍／日期標示與篩選 */
+.team-track { margin-top: 6px; }
+.tag-btn { margin: 4px 0; padding: 6px 10px; min-height: 32px; border: 1px solid var(--line); border-radius: 99px; background: var(--surface-2); color: var(--accent); font: inherit; font-size: .8rem; font-weight: 600; cursor: pointer; }
+.track-filter { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.track-filter select { width: auto; max-width: 9.5rem; min-height: 40px; }
+.track-filter #trackCount { white-space: nowrap; }
+/* 航跡清單：名稱與標示佔第一行，按鈕排到下一行靠右，手機上名稱才不會被擠成一直行 */
+#trackList .check { flex-wrap: wrap; justify-content: flex-end; row-gap: 6px; }
+#trackList .track-name { flex: 1 1 calc(100% - 96px); min-width: 0; }
 .task-summary { display: block; color: inherit; text-decoration: none; }
 .task-summary h2 .ico { color: var(--muted); }
 .route-dot { width: 14px; height: 14px; border-radius: 50%; flex: none; box-shadow: 0 0 0 2px var(--surface), 0 0 0 3px var(--line); }
@@ -398,7 +408,11 @@ details.fold[open] > .fold-body { margin-top: 10px; }
 .leaflet-tooltip.ring-label { padding: 0; background: none; border: 0; box-shadow: none; }
 .leaflet-tooltip.ring-label span { display: block; padding: 0 5px; font-size: 12px; font-weight: 700; color: #dc2626; background: rgba(255,255,255,.88); border: 1px solid #dc2626; border-radius: 6px; }
 .leaflet-tooltip.ring-label::before { display: none; }
-.pin.station { background: #b91c1c; border-radius: 4px; transform: rotate(45deg); }
+.pin.station { background: #b91c1c; border-radius: 4px; transform: rotate(45deg); display: grid; place-items: center; }
+.pin.station b { transform: rotate(-45deg); color: #fff; font-size: 11px; line-height: 1; text-shadow: 0 0 2px #000, 0 0 2px #000; }
+/* 握手範圍：清單上的編號色塊、圖例的重疊斜紋 */
+.hs-chip { flex: none; display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 4px; border-radius: 6px; color: #fff; font-size: .8rem; font-weight: 700; text-shadow: 0 0 2px #000, 0 0 2px #000; }
+.hs-stripes { flex: none; display: inline-block; width: 14px; height: 14px; border-radius: 2px; background: repeating-linear-gradient(45deg, #D55E00 0 3px, #0072B2 3px 6px); opacity: .8; }
 .pin.photo { width: 26px; height: 26px; background: #f59e0b; display: grid; place-items: center; color: #1c1917; border-width: 2px; }
 .popup-photo { padding: 0; border: 0; background: none; cursor: zoom-in; display: block; }
 .popup-photo img { width: 180px; max-width: 60vw; border-radius: 8px; display: block; }
@@ -410,9 +424,9 @@ details.fold[open] > .fold-body { margin-top: 10px; }
 .log-text { white-space: pre-wrap; font-size: .75rem; background: var(--surface-2); padding: 10px; border-radius: 10px; max-height: 55vh; overflow: auto; }
 
 /* iOS Safari 的日期欄位有固定最小寬度，會撐出容器；改成跟一般輸入框一樣 */
-input[type="date"] { -webkit-appearance: none; appearance: none; display: block; min-width: 0; max-width: 100%; text-align: left; }
-input[type="date"]::-webkit-date-and-time-value { text-align: left; margin: 0; }
-input[type="date"]::-webkit-calendar-picker-indicator { opacity: .7; }
+input[type="date"], input[type="datetime-local"] { -webkit-appearance: none; appearance: none; display: block; min-width: 0; max-width: 100%; text-align: left; }
+input[type="date"]::-webkit-date-and-time-value, input[type="datetime-local"]::-webkit-date-and-time-value { text-align: left; margin: 0; }
+input[type="date"]::-webkit-calendar-picker-indicator, input[type="datetime-local"]::-webkit-calendar-picker-indicator { opacity: .7; }
 
 /* 摘要區塊標題上的「編輯」 */
 details.fold > summary .fold-edit { margin-left: auto; flex: none; min-height: 36px; padding: 0 12px; font-size: .85rem; text-decoration: none; }
@@ -515,3 +529,8 @@ input[type="search"] { -webkit-appearance: none; appearance: none; }
 .pdf-render .report .muted { color: #555; }
 .pdf-render .report h1, .pdf-render .report h2, .pdf-render .report h3 { color: #000; }
 .pdf-render .report-notice { color: #c00; }
+
+/* 摘要頁：可通訊／訊號點 */
+.sig-list { list-style: none; margin: 6px 0 0; padding: 0; }
+.sig-list li { padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.sig-list li:first-child { border-top: 0; }

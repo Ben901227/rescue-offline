@@ -13,6 +13,7 @@ import { esc, toast } from './ui.js';
 import { validateCase } from './lib/caseSchema.js';
 import { encode, decode } from './lib/fsCodec.js';
 import { slimTracks, pointCount } from './lib/gpx.js';
+import { planImport, writeEach, MAX_BATCH } from './lib/memberImport.js';
 import { APP_VERSION, APP_CHANNEL } from './version.js';
 import * as log from './log.js';
 import {
@@ -408,7 +409,7 @@ async function settle(write, what) {
 export async function shareTrack(t) {
   if (!state.user) throw new Error('請先登入');
   const data = slimTracks(t.data);
-  const body = encode({ name: t.name, data, pointCount: pointCount(data), added: t.added || new Date().toISOString(), by: email(), ...(t.color ? { color: t.color } : {}) });
+  const body = encode({ name: t.name, data, pointCount: pointCount(data), added: t.added || new Date().toISOString(), by: email(), ...(t.color ? { color: t.color } : {}), ...(t.team ? { team: t.team } : {}), ...(t.date ? { date: t.date } : {}) });
   if (JSON.stringify(body).length > 900 * 1024) throw new Error('航跡太大，無法分享');
   const ref = doc(collection(fs, 'cases', t.caseId, 'tracks'));
   const write = setDoc(ref, body);
@@ -426,6 +427,15 @@ export async function setTrackColor(t, color) {
   await local.put('tracks', { ...t, color });
   if (!t.cloudId) return { uploaded: true };
   const r = await settle(setDoc(doc(fs, 'cases', t.caseId, 'tracks', t.cloudId), { color }, { merge: true }), `航跡「${t.name}」顏色`);
+  if (r.denied) await local.put('tracks', t);
+  return r;
+}
+
+// 航跡的隊伍與日期：已分享的改雲端那份（全隊同步），只在這支手機的改本機
+export async function setTrackTags(t, { team, date }) {
+  await local.put('tracks', { ...t, team, date });
+  if (!t.cloudId) return { uploaded: true };
+  const r = await settle(setDoc(doc(fs, 'cases', t.caseId, 'tracks', t.cloudId), { team, date }, { merge: true }), `航跡「${t.name}」隊伍與日期`);
   if (r.denied) await local.put('tracks', t);
   return r;
 }
@@ -487,8 +497,9 @@ export async function listLogs() {
 }
 
 // ---------- 成員名單（管理員） ----------
-export async function listMembers() {
-  const snap = await getDocs(collection(fs, 'members'));
+// fresh：一定向伺服器要最新名單（離線會丟錯），批次加入前用來避免蓋掉既有成員
+export async function listMembers({ fresh = false } = {}) {
+  const snap = await (fresh ? getDocsFromServer : getDocs)(collection(fs, 'members'));
   const list = snap.docs.map((d) => ({ email: d.id, ...d.data() }));
   if (!list.some((m) => m.email === OWNER_EMAIL)) list.unshift({ email: OWNER_EMAIL, role: 'admin', name: '第一位管理員', owner: true });
   return list.map((m) => ({ ...m, owner: m.email === OWNER_EMAIL })).sort((a, b) => (a.role === b.role ? a.email.localeCompare(b.email) : a.role === 'admin' ? -1 : 1));
@@ -498,6 +509,29 @@ export async function setMember(mail, data) {
   const id = mail.trim().toLowerCase();
   await setDoc(doc(fs, 'members', id), { role: data.role, name: data.name || '', addedBy: email(), addedAt: new Date().toISOString() });
   log.info('成員', `${data.role === 'admin' ? '設為管理員' : '加入成員'}：${id}`);
+}
+
+// 批次加入：角色一律是隊員；只寫入伺服器上還不在名單內的帳號（不會改到既有成員的角色與名字），
+// 單筆失敗不影響其他筆。回傳 { ok, failed: [{ email, name, error }], skipped: 寫入前才發現已在名單內的 }
+// via: 'batch' 是給 firestore.rules 看的：帶這個欄位的寫入只能「建立」、不能「修改」，
+// 所以就算比對之後才有人把同一個帳號加進名單，或斷線時排隊的寫入晚幾分鐘才送出，也蓋不掉既有成員。
+export async function addMembers(entries, onProgress) {
+  const plan = planImport(entries, (await listMembers({ fresh: true })).map((m) => m.email));
+  if (plan.add.length > MAX_BATCH) throw new Error(`一次最多加入 ${MAX_BATCH} 位`);
+  const stamp = { addedBy: email(), addedAt: new Date().toISOString() };
+  const r = await writeEach(plan.add, (m) => setDoc(doc(fs, 'members', m.email), { role: 'member', name: m.name || '', via: 'batch', ...stamp }), { onProgress, isOnline: () => navigator.onLine });
+  // 被拒絕的可能是剛好已經在名單內（例如前一次逾時的寫入後來補送成功）：重讀名單，已經在的算略過、不算失敗
+  if (r.failed.some((f) => f.error === 'permission-denied')) {
+    try {
+      const have = new Set((await listMembers({ fresh: true })).map((m) => m.email));
+      plan.existing.push(...r.failed.filter((f) => f.error === 'permission-denied' && have.has(f.email)).map(({ email: e, name }) => ({ email: e, name })));
+      r.failed = r.failed.filter((f) => !(f.error === 'permission-denied' && have.has(f.email)));
+    } catch {
+      // 讀不到就照原樣回報失敗
+    }
+  }
+  (r.failed.length ? log.warn : log.info)('成員', `批次加入：成功 ${r.ok.length} 位、失敗 ${r.failed.length} 位`, [...new Set(r.failed.map((f) => f.error))].join('、'));
+  return { ...r, skipped: plan.existing };
 }
 
 export async function removeMember(mail) {

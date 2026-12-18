@@ -5,7 +5,7 @@
 //   _backup.format / version / exportedAt / exportedBy / appVersion
 //   _backup.contents  路線與每一種附帶資料的狀態與筆數（included 完整、partial 可能不完整、
 //                     omitted 匯出時選擇不放、failed 讀取失敗、local 案件沒上過雲端所以沒有）
-//   _backup.tracks     匯入的航跡 [{ id, name, data, pointCount, added, by, color }]
+//   _backup.tracks     匯入的航跡 [{ id, name, data, pointCount, added, by, color, team, date }]
 //   _backup.handshakes 握手範圍   [{ id, name, source, station, params, grid, mask(base64), by, created }]
 //   _backup.photos     照片       [{ id, kind, caption, lat, lng, sensitive, w, h, image(base64), thumb(base64), by, created }]
 // 沒有 `_backup` 的舊檔照樣能匯入（只有案件與路線）。
@@ -13,6 +13,7 @@
 import { validateCase } from './caseSchema.js';
 import { encode } from './fsCodec.js';
 import { slimTracks, pointCount } from './gpx.js';
+import { cleanTeam, cleanDate } from './trackTags.js';
 
 export const BACKUP_FORMAT = 'rescue-case-backup';
 export const BACKUP_VERSION = 1;
@@ -51,7 +52,7 @@ export function trackToJson(t) {
   const pointCount = Number.isInteger(t.pointCount) ? t.pointCount : countPoints(t.data);
   // 內容整份算進去：同名、同點數的兩條不同航跡不會撞成同一個 id
   const id = typeof t.cloudId === 'string' && t.cloudId ? t.cloudId : typeof t.id === 'string' && t.id ? t.id : `l${hash(`${t.name}|${t.added || ''}|${JSON.stringify(t.data ?? null)}`)}`;
-  return clean({ id, name: t.name, data: t.data, pointCount, added: t.added, by: t.by, color: t.color });
+  return clean({ id, name: t.name, data: t.data, pointCount, added: t.added, by: t.by, color: t.color, team: cleanTeam(t.team) || undefined, date: cleanDate(t.date) || undefined });
 }
 
 const b64 = (v) => (typeof v === 'string' ? v : v?.toBase64 ? v.toBase64() : null);
@@ -167,10 +168,17 @@ const owner = (item, me) => {
   return { by: me, ...(origBy ? { origBy } : {}) };
 };
 
+// 隊伍與日期：清理過、空的就不寫（和分享航跡時一樣，也符合 firestore.rules 的格式檢查）
+const tags = (t) => {
+  const team = cleanTeam(t.team);
+  const date = cleanDate(t.date);
+  return { ...(team ? { team } : {}), ...(date ? { date } : {}) };
+};
+
 // 航跡：和「分享給全隊」一樣先精簡到 1 萬點內，內層陣列包裝後寫入
 export function trackDoc(t, me) {
   const data = slimTracks(t.data);
-  const body = encode({ name: t.name, data, pointCount: pointCount(data), added: t.added || new Date().toISOString(), ...(t.color ? { color: t.color } : {}), ...owner(t, me) });
+  const body = encode({ name: t.name, data, pointCount: pointCount(data), added: t.added || new Date().toISOString(), ...(t.color ? { color: t.color } : {}), ...tags(t), ...owner(t, me) });
   if (JSON.stringify(body).length > 900 * 1024) throw new Error(`航跡「${t.name}」太大`);
   return body;
 }

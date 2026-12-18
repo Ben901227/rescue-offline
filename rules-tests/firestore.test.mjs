@@ -1,8 +1,9 @@
 // Firestore 權限規則測試：npm run test:rules（需要 Java，會啟動本機模擬器）
 import { test, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
-import { doc, getDoc, setDoc, deleteDoc, Bytes } from 'firebase/firestore';
+import { doc, getDoc, setDoc, updateDoc, deleteDoc, Bytes } from 'firebase/firestore';
 import { encode } from '../js/lib/fsCodec.js';
 import { buildCaseBackup, parseBackup, trackToJson, handshakeToJson, photoToJson, trackDoc, handshakeDoc, photoDoc } from '../js/lib/caseBackup.js';
 
@@ -63,6 +64,20 @@ test('只有管理員能改成員名單，且不能動到第一位管理員', as
   await assertFails(getDoc(doc(as(MEMBER), 'members', ADMIN)));
 });
 
+test('批次加入只能建立隊員，不能蓋掉既有成員', async () => {
+  const batch = (name) => ({ role: 'member', name, via: 'batch' });
+  await assertSucceeds(setDoc(doc(as(ADMIN), 'members', 'b1@example.com'), batch('新隊員')));
+  // 已在名單內的（管理員、隊員、剛批次加入的）都不能再被批次寫入
+  await assertFails(setDoc(doc(as(OWNER), 'members', ADMIN), batch('想改名')));
+  await assertFails(setDoc(doc(as(ADMIN), 'members', MEMBER), batch('想改名')));
+  await assertFails(setDoc(doc(as(ADMIN), 'members', 'b1@example.com'), batch('再一次')));
+  // 批次不能直接建立管理員
+  await assertFails(setDoc(doc(as(ADMIN), 'members', 'b2@example.com'), { role: 'admin', via: 'batch' }));
+  // 批次加入的人，之後仍可用一般方式改角色
+  await assertSucceeds(setDoc(doc(as(ADMIN), 'members', 'b1@example.com'), { role: 'admin', name: '新隊員' }));
+  await assertFails(setDoc(doc(as(MEMBER), 'members', 'b3@example.com'), batch('x')));
+});
+
 test('被移出名單後立刻讀不到', async () => {
   await assertSucceeds(deleteDoc(doc(as(ADMIN), 'members', MEMBER)));
   await assertFails(getDoc(doc(as(MEMBER), 'cases', 'c1')));
@@ -89,7 +104,7 @@ test('照片大小限制、只能用自己的名義上傳、只能刪自己的',
   await assertSucceeds(deleteDoc(doc(as(MEMBER), 'cases', 'c1', 'photos', 'p1')));
 });
 
-test('握手範圍：成員可讀、可新增，只有管理員能刪除，不能修改', async () => {
+test('握手範圍：成員可讀、可新增，只有管理員能刪除，不能整份覆蓋', async () => {
   const data = (by, n = 10) => ({ name: '台A', source: 'import', grid: { x0: 0, y0: 0, cell: 20, w: 1, h: 1 }, mask: bytes(n), by, created: 'x' });
   const ref = (who, id = 'h1') => doc(as(who), 'cases', 'c1', 'handshakes', id);
   await assertSucceeds(setDoc(ref(MEMBER, 'hm'), data(MEMBER)));
@@ -102,6 +117,46 @@ test('握手範圍：成員可讀、可新增，只有管理員能刪除，不�
   await assertFails(setDoc(ref(ADMIN), { ...data(ADMIN), name: '改名' }));
   await assertFails(deleteDoc(ref(MEMBER)));
   await assertSucceeds(deleteDoc(ref(ADMIN)));
+});
+
+test('握手範圍：連線時間可在建立時填，事後只能改連線時間，名稱、遮罩等不可變', async () => {
+  const data = (by, extra = {}) => ({ name: '台A', source: 'import', station: null, params: null, grid: { x0: 0, y0: 0, cell: 20, w: 1, h: 1 }, mask: bytes(10), by, created: 'x', ...extra });
+  const ref = (who, id = 'h1') => doc(as(who), 'cases', 'c1', 'handshakes', id);
+  // 建立：at 可以沒有、null、或 YYYY-MM-DDTHH:mm
+  await assertSucceeds(setDoc(ref(ADMIN, 'old'), data(ADMIN)));
+  await assertSucceeds(setDoc(ref(ADMIN, 'nul'), data(ADMIN, { at: null })));
+  await assertSucceeds(setDoc(ref(ADMIN), data(ADMIN, { at: '2026-10-19T08:30' })));
+  await assertFails(setDoc(ref(ADMIN, 'bad1'), data(ADMIN, { at: '昨天下午' })));
+  await assertFails(setDoc(ref(ADMIN, 'bad2'), data(ADMIN, { at: 1760000000 })));
+  // 修改：別的成員也能補時間、清空（舊資料沒有 at 欄位也可以補）
+  await assertSucceeds(updateDoc(ref(MEMBER, 'old'), { at: '2026-10-18T22:05' }));
+  await assertSucceeds(updateDoc(ref(MEMBER), { at: null }));
+  // App 實際用的寫法：setDoc merge（vendor 的 Firebase 打包檔沒有 updateDoc）
+  await assertSucceeds(setDoc(ref(MEMBER), { at: '2026-10-20T06:00' }, { merge: true }));
+  await assertSucceeds(setDoc(ref(MEMBER, 'old'), { at: null }, { merge: true }));
+  await assertFails(setDoc(ref(MEMBER), { at: '2026-10-20T06:30', name: '改名' }, { merge: true }));
+  await assertFails(setDoc(ref(MEMBER, 'gone'), { at: '2026-10-20T06:30' }, { merge: true }));
+  await assertSucceeds(updateDoc(ref(MEMBER), { at: '2026-10-20T07:00' }));
+  await assertFails(updateDoc(ref(STRANGER), { at: '2026-10-21T07:00' }));
+  await assertFails(updateDoc(ref(MEMBER), { at: 'abc' }));
+  await assertFails(updateDoc(ref(MEMBER), { at: 20261020 }));
+  // 名稱、遮罩、格網、基地台、來源、參數、上傳者、建立時間都不能動；夾帶別的欄位、整份覆蓋也不行
+  await assertFails(updateDoc(ref(ADMIN), { name: '改名' }));
+  await assertFails(updateDoc(ref(ADMIN), { at: '2026-10-21T07:00', name: '改名' }));
+  await assertFails(updateDoc(ref(ADMIN), { mask: bytes(11) }));
+  await assertFails(updateDoc(ref(ADMIN), { grid: { x0: 1, y0: 0, cell: 20, w: 1, h: 1 } }));
+  await assertFails(updateDoc(ref(ADMIN), { station: { lat: 23.5, lng: 121 } }));
+  await assertFails(updateDoc(ref(ADMIN), { source: 'compute' }));
+  await assertFails(updateDoc(ref(ADMIN), { params: { maxDistance: 1 } }));
+  await assertFails(updateDoc(ref(ADMIN), { by: MEMBER }));
+  await assertFails(updateDoc(ref(ADMIN), { created: 'y' }));
+  await assertFails(updateDoc(ref(ADMIN), { color: '#fff' }));
+  await assertFails(setDoc(ref(ADMIN), { name: '台A', at: null }));
+  const after = (await getDoc(ref(ADMIN))).data();
+  assert.equal(after.name, '台A');
+  assert.equal(after.at, '2026-10-20T07:00');
+  assert.equal(after.by, ADMIN);
+  assert.equal(after.mask.toUint8Array().length, 10);
 });
 
 test('航跡：點數上限、只能用自己的名義上傳、只能改顏色、只能刪自己的', async () => {
@@ -122,6 +177,32 @@ test('航跡：點數上限、只能用自己的名義上傳、只能改顏色�
   await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'members', 'm2@example.com'), { role: 'member' }));
   await assertFails(deleteDoc(doc(as('m2@example.com'), 'cases', 'c1', 'tracks', 't1')));
   await assertSucceeds(deleteDoc(ref(MEMBER)));
+});
+
+test('航跡：隊伍與日期隊員都能改，格式要對，不能順便改別的', async () => {
+  const ref = (who, id = 't1') => doc(as(who), 'cases', 'c1', 'tracks', id);
+  const track = (by, extra = {}) => encode({ name: 'D2', data: { tracks: [{ name: '', points: [[23.9, 121.3, null], [23.91, 121.31, 2800]] }], waypoints: [] }, pointCount: 2, by, ...extra });
+  // 建立時可以帶隊伍與日期，也可以不帶（舊版 App、舊航跡）
+  await assertSucceeds(setDoc(ref(MEMBER), track(MEMBER)));
+  await assertSucceeds(setDoc(ref(MEMBER, 't2'), track(MEMBER, { team: '第一組', date: '2026-10-12' })));
+  await assertFails(setDoc(ref(MEMBER, 't3'), track(MEMBER, { date: '10/12' })));
+  await assertFails(setDoc(ref(MEMBER, 't4'), track(MEMBER, { team: 'x'.repeat(61) })));
+  await assertFails(setDoc(ref(MEMBER, 't5'), track(MEMBER, { team: 5 })));
+  // 顏色在建立時也要是 #rrggbb（清單會把它放進 style）
+  await assertSucceeds(setDoc(ref(MEMBER, 't6'), track(MEMBER, { color: '#16a34a' })));
+  await assertFails(setDoc(ref(MEMBER, 't7'), track(MEMBER, { color: "red' onmouseover='x" })));
+  // 沒有這兩項的舊航跡：別的隊員也能補上、修改、清空
+  await assertSucceeds(setDoc(ref(ADMIN), { team: '第二組', date: '2026-10-13' }, { merge: true }));
+  await assertSucceeds(setDoc(ref(MEMBER), { team: '', date: '' }, { merge: true }));
+  await assertSucceeds(setDoc(ref(MEMBER), { team: '第一組' }, { merge: true }));
+  await assertSucceeds(setDoc(ref(MEMBER), { color: '#2563eb' }, { merge: true }));
+  await assertFails(setDoc(ref(MEMBER), { date: '2026/10/12' }, { merge: true }));
+  await assertFails(setDoc(ref(MEMBER), { date: 20261012 }, { merge: true }));
+  await assertFails(setDoc(ref(MEMBER), { team: 'x'.repeat(61) }, { merge: true }));
+  await assertFails(setDoc(ref(MEMBER), { team: '第一組', name: '改名' }, { merge: true }));
+  await assertFails(setDoc(ref(MEMBER), { team: '第一組', by: ADMIN }, { merge: true }));
+  await assertFails(setDoc(ref(MEMBER), { team: '第一組', pointCount: 1 }, { merge: true }));
+  await assertFails(setDoc(ref(STRANGER), { team: '第一組' }, { merge: true }));
 });
 
 test('使用記錄：只能寫自己的；隊員看不到別人的，管理員看得到全部', async () => {
@@ -160,8 +241,8 @@ test('還原備份：管理員照備份檔重建別人上傳的照片、握手�
   await assertSucceeds(setDoc(doc(db, 'cases', 'c1', 'photos', photos[0].id), photoDoc(photos[0], ADMIN, toBytes)));
   const got = (await getDoc(doc(db, 'cases', 'c1', 'photos', 'p1'))).data();
   if (got.by !== ADMIN || got.origBy !== MEMBER || got.image.toBase64() !== photos[0].image || got.sensitive !== true) throw new Error('還原的照片內容不對');
-  // 已經存在的握手範圍不能覆蓋（所以還原時同 id 一律略過）
-  await assertFails(setDoc(doc(db, 'cases', 'c1', 'handshakes', handshakes[0].id), handshakeDoc(handshakes[0], ADMIN, toBytes)));
+  // 已經存在的握手範圍不能覆蓋（只能改連線時間 at；所以還原時同 id 一律略過）
+  await assertFails(setDoc(doc(db, 'cases', 'c1', 'handshakes', handshakes[0].id), { ...handshakeDoc(handshakes[0], ADMIN, toBytes), name: '改名' }));
   // 上傳者照抄別人會被規則擋下
   await assertFails(setDoc(doc(db, 'cases', 'c1', 'photos', 'p2'), { ...photoDoc(photos[0], ADMIN, toBytes), by: MEMBER }));
 });
