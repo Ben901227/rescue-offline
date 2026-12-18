@@ -62,6 +62,20 @@ test('只有管理員能改成員名單，且不能動到第一位管理員', as
   await assertFails(getDoc(doc(as(MEMBER), 'members', ADMIN)));
 });
 
+test('批次加入只能建立隊員，不能蓋掉既有成員', async () => {
+  const batch = (name) => ({ role: 'member', name, via: 'batch' });
+  await assertSucceeds(setDoc(doc(as(ADMIN), 'members', 'b1@example.com'), batch('新隊員')));
+  // 已在名單內的（管理員、隊員、剛批次加入的）都不能再被批次寫入
+  await assertFails(setDoc(doc(as(OWNER), 'members', ADMIN), batch('想改名')));
+  await assertFails(setDoc(doc(as(ADMIN), 'members', MEMBER), batch('想改名')));
+  await assertFails(setDoc(doc(as(ADMIN), 'members', 'b1@example.com'), batch('再一次')));
+  // 批次不能直接建立管理員
+  await assertFails(setDoc(doc(as(ADMIN), 'members', 'b2@example.com'), { role: 'admin', via: 'batch' }));
+  // 批次加入的人，之後仍可用一般方式改角色
+  await assertSucceeds(setDoc(doc(as(ADMIN), 'members', 'b1@example.com'), { role: 'admin', name: '新隊員' }));
+  await assertFails(setDoc(doc(as(MEMBER), 'members', 'b3@example.com'), batch('x')));
+});
+
 test('被移出名單後立刻讀不到', async () => {
   await assertSucceeds(deleteDoc(doc(as(ADMIN), 'members', MEMBER)));
   await assertFails(getDoc(doc(as(MEMBER), 'cases', 'c1')));
