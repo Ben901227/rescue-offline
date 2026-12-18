@@ -140,7 +140,8 @@ export async function render(el, app) {
       b.disabled = false;
       const msg = importMessage(res);
       toast(msg.text, msg.ms);
-      loadTeamTracks(el, c);
+      // 匯入期間畫面可能已經因為雲端同步重畫過：發事件讓「現在這一版」的畫面自己重列，不用這裡的舊案件資料
+      window.dispatchEvent(new CustomEvent('tracks-data', { detail: c.id }));
     };
   });
 

@@ -275,6 +275,8 @@ export async function render(el, app) {
     }
     if (focusTracks([qTrack])) trackLines[qTrack.id]?.openPopup();
     else toast('這份航跡沒有座標');
+    // 只處理這一次：把 track 從網址拿掉，之後重新整理或按上一頁回來，不會又把使用者隱藏的航跡打開
+    history.replaceState(null, '', '#/map');
   } else if (focus) {
     map.setView([focus.lat, focus.lng], 16);
     focus._leaflet.openPopup();
@@ -762,42 +764,52 @@ export async function render(el, app) {
     }
 
     // 篩選列：有兩份以上航跡才出現；選項是航跡上實際標過的日期與隊伍
-    const opts = tagOptions(tracks, c.teams || []);
-    // 篩選的值已經不在選項裡（標完了、刪掉了、只剩一份沒有篩選列）就回到全部，免得清單空白又選不回來
-    const stillThere = (v, values, untagged) => tracks.length >= 2 && (v === NONE ? untagged && values.length > 0 : values.includes(v));
-    if (trackFilter.date && !stillThere(trackFilter.date, opts.dates, opts.untaggedDate)) trackFilter.date = '';
-    if (trackFilter.team && !stillThere(trackFilter.team, opts.teams, opts.untaggedTeam)) trackFilter.team = '';
-    if (tracks.length >= 2) {
-      const sel = (id, label, all, values, text, untagged, now) => `<label class="track-filter-fld"><span class="sr-only">${label}</span><select id="${id}" aria-label="${label}"><option value="">${all}</option>${values.map((v) => `<option value="${esc(v)}" ${v === now ? 'selected' : ''}>${esc(text(v))}</option>`).join('')}${untagged && values.length ? `<option value="${NONE}" ${now === NONE ? 'selected' : ''}>沒標的</option>` : ''}</select></label>`;
-      const fb = s.querySelector('#trackFilter');
-      fb.innerHTML = `<div class="track-filter">
-          ${opts.dates.length ? sel('tfDate', '依日期篩選', '全部日期', opts.dates, shortDate, opts.untaggedDate, trackFilter.date) : ''}
-          ${opts.teams.length ? sel('tfTeam', '依隊伍篩選', '全部隊伍', opts.teams, (v) => v, opts.untaggedTeam, trackFilter.team) : ''}
-          <span class="muted small" id="trackCount" style="flex:1"></span>
-          <button type="button" class="btn small" data-showall="1">全部顯示</button><button type="button" class="btn small" data-showall="0">全部隱藏</button>
-        </div>`;
-      fb.querySelectorAll('select').forEach((x) => {
-        x.onchange = () => {
-          trackFilter[x.id === 'tfDate' ? 'date' : 'team'] = x.value;
-          drawRows();
-        };
-      });
-      // 整組開關：只動清單上（符合篩選）的那幾份
-      fb.querySelectorAll('[data-showall]').forEach((b) => {
-        b.onclick = async () => {
-          const hidden = b.dataset.showall === '0';
-          for (const t of filterTracks(tracks, trackFilter)) {
-            if (!!t.hidden === hidden) continue;
-            t.hidden = hidden;
-            await db.put('tracks', t);
-          }
-          await drawTracks();
-          drawRows();
-        };
-      });
+    // 包成函式：清單開著時別人同步了航跡，選項與篩選值也要跟著重算
+    function drawFilter() {
+      const opts = tagOptions(tracks, c.teams || []);
+      // 篩選的值已經不在選項裡（標完了、刪掉了、只剩一份沒有篩選列）就回到全部，免得清單空白又選不回來
+      const stillThere = (v, values, untagged) => tracks.length >= 2 && (v === NONE ? untagged && values.length > 0 : values.includes(v));
+      if (trackFilter.date && !stillThere(trackFilter.date, opts.dates, opts.untaggedDate)) trackFilter.date = '';
+      if (trackFilter.team && !stillThere(trackFilter.team, opts.teams, opts.untaggedTeam)) trackFilter.team = '';
+      if (tracks.length >= 2) {
+        const sel = (id, label, all, values, text, untagged, now) => `<label class="track-filter-fld"><span class="sr-only">${label}</span><select id="${id}" aria-label="${label}"><option value="">${all}</option>${values.map((v) => `<option value="${esc(v)}" ${v === now ? 'selected' : ''}>${esc(text(v))}</option>`).join('')}${untagged && values.length ? `<option value="${NONE}" ${now === NONE ? 'selected' : ''}>沒標的</option>` : ''}</select></label>`;
+        const fb = s.querySelector('#trackFilter');
+        fb.innerHTML = `<div class="track-filter">
+            ${opts.dates.length ? sel('tfDate', '依日期篩選', '全部日期', opts.dates, shortDate, opts.untaggedDate, trackFilter.date) : ''}
+            ${opts.teams.length ? sel('tfTeam', '依隊伍篩選', '全部隊伍', opts.teams, (v) => v, opts.untaggedTeam, trackFilter.team) : ''}
+            <span class="muted small" id="trackCount" style="flex:1"></span>
+            <button type="button" class="btn small" data-showall="1">全部顯示</button><button type="button" class="btn small" data-showall="0">全部隱藏</button>
+          </div>`;
+        fb.querySelectorAll('select').forEach((x) => {
+          x.onchange = () => {
+            trackFilter[x.id === 'tfDate' ? 'date' : 'team'] = x.value;
+            drawRows();
+          };
+        });
+        // 整組開關：只動清單上（符合篩選）的那幾份
+        fb.querySelectorAll('[data-showall]').forEach((b) => {
+          b.onclick = async () => {
+            const hidden = b.dataset.showall === '0';
+            for (const t of filterTracks(tracks, trackFilter)) {
+              if (!!t.hidden === hidden) continue;
+              t.hidden = hidden;
+              await db.put('tracks', t);
+            }
+            await drawTracks();
+            drawRows();
+          };
+        });
+      } else {
+        s.querySelector('#trackFilter').innerHTML = '';
+      }
     }
+    drawFilter();
     drawRows();
-    refreshTrackList = () => (s.isConnected && s.querySelector('#trackList') ? drawRows() : (refreshTrackList = null));
+    refreshTrackList = () => {
+      if (!s.isConnected || !s.querySelector('#trackList')) return (refreshTrackList = null);
+      drawFilter();
+      drawRows();
+    };
   }
 
   // 握手範圍：清單、開關；成員可匯入 TIFF、計算，管理員可刪除
