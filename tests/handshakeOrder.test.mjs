@@ -40,6 +40,9 @@ test('normalizeAt：空白 null、格式不對 undefined', () => {
   assert.equal(normalizeAt('2026-10-19 08:30'), '2026-10-19T08:30');
   assert.equal(normalizeAt('10/19 08:30'), undefined);
   assert.equal(normalizeAt('2026-13-40T99:99'), undefined);
+  assert.equal(normalizeAt('2026-02-30T10:00'), undefined, '不存在的日期');
+  assert.equal(normalizeAt('2026-10-21T24:00'), undefined, '24:00 不收');
+  assert.equal(normalizeAt('2028-02-29T23:59'), '2028-02-29T23:59', '閏年');
 });
 
 test('fmtAt 與顏色', () => {

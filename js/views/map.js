@@ -529,7 +529,7 @@ export async function render(el, app) {
       <h3 style="margin-top:16px">圖例</h3>
       <dl class="kp-legend" style="margin-top:6px">${Object.entries(KEY_POINTS).map(([t, p]) => `<dt><span class="pin ${t}" style="display:inline-block;width:14px;height:14px;border-width:2px;vertical-align:-2px"></span> <b>${p.short}</b> ${p.name}（${p.q}）</dt><dd class="muted small">${p.desc}</dd>`).join('')}</dl>
       <div class="looks" style="margin-top:6px">${['ipp', 'pls', 'lkp', 'found', 'camp', 'cp', 'poi', 'mark', 'gps', 'wpt'].map((t) => `<span style="display:inline-flex;gap:6px;align-items:center"><span class="pin ${t}" style="display:inline-block;width:14px;height:14px;border-width:2px"></span>${TYPE_LABEL[t]}</span>`).join('')}
-        <span style="display:inline-flex;gap:6px;align-items:center"><span class="pin station" style="display:inline-block;width:12px;height:12px;padding:0;margin:0 2px;border-width:2px"></span>基地台</span>
+        <span style="display:inline-flex;gap:6px;align-items:center"><span class="pin station" style="display:inline-block;width:12px;height:12px;padding:0;margin:0 2px;border-width:2px"></span>基地台（顏色和編號同上面清單，聯集時也一樣）</span>
         <span style="display:inline-flex;gap:6px;align-items:center"><span class="hs-stripes"></span>握手範圍（基地台看得到的地方；每筆的顏色看上面清單，斜紋是兩筆以上重疊）</span></div>
     `);
     bindHandshakeSection(s);

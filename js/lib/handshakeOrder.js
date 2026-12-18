@@ -9,7 +9,10 @@ export function normalizeAt(v) {
   const s = String(v ?? '').trim();
   if (!s) return null;
   const t = s.replace(' ', 'T').slice(0, 16);
-  return AT_RE.test(t) && !Number.isNaN(Date.parse(`${t}:00Z`)) ? t : undefined;
+  if (!AT_RE.test(t)) return undefined;
+  // Date.parse 會把 2/30、24:00 自動進位而不是拒絕：轉回字串比對，不一樣就是不存在的時間
+  const ms = Date.parse(`${t}:00Z`);
+  return !Number.isNaN(ms) && new Date(ms).toISOString().slice(0, 16) === t ? t : undefined;
 }
 
 const validAt = (h) => (typeof h.at === 'string' && AT_RE.test(h.at) ? h.at : null);
