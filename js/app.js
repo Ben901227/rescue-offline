@@ -13,10 +13,11 @@ import * as admin from './views/admin.js';
 import * as casesettings from './views/casesettings.js';
 import * as directory from './views/directory.js';
 import * as report from './views/report.js';
+import * as backup from './views/backup.js';
 import { checkUpdate, applyUpdate } from './update.js';
 import * as cloud from './cloud.js';
 
-const views = { summary, map, gps, tasks, cases, settings, edit, admin, case: casesettings, list: directory, report };
+const views = { summary, map, gps, tasks, cases, settings, edit, admin, case: casesettings, list: directory, report, backup };
 const viewEl = document.getElementById('view');
 
 const app = {
@@ -65,7 +66,7 @@ async function route({ keepScroll = false } = {}) {
   document.querySelectorAll('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tabName));
   active = views[name];
   window.scrollTo(0, 0);
-  if (!app.current && !['cases', 'gps', 'settings', 'edit', 'admin', 'list', 'report'].includes(name)) {
+  if (!app.current && !['cases', 'gps', 'settings', 'edit', 'admin', 'list', 'report', 'backup'].includes(name)) {
     viewEl.innerHTML = `<div class="card empty"><p>尚未選擇案件</p><a class="btn primary" href="#/list">選擇案件</a></div>`;
     return;
   }
@@ -147,7 +148,7 @@ cloud.onChange((s) => {
   // 管理員頁面在角色讀到之前會先顯示「只有管理員」，角色確定後重畫
   const roleChanged = s.role !== lastRole;
   lastRole = s.role;
-  if (currentTab() === 'cases' || (roleChanged && ['report', 'admin'].includes(currentTab()))) route({ keepScroll: true });
+  if (currentTab() === 'cases' || (roleChanged && ['report', 'admin', 'backup'].includes(currentTab()))) route({ keepScroll: true });
 });
 cloud.start(app);
 

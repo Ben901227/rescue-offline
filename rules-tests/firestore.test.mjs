@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
 import { doc, getDoc, setDoc, updateDoc, deleteDoc, Bytes } from 'firebase/firestore';
 import { encode } from '../js/lib/fsCodec.js';
+import { buildCaseBackup, parseBackup, trackToJson, handshakeToJson, photoToJson, trackDoc, handshakeDoc, photoDoc } from '../js/lib/caseBackup.js';
 
 const OWNER = 'ben901227@gmail.com';
 const ADMIN = 'admin2@example.com';
@@ -212,4 +213,36 @@ test('使用記錄：只能寫自己的；隊員看不到別人的，管理員�
   await assertFails(getDoc(doc(as('m2@example.com'), 'logs', 'member-dev1')));
   await assertSucceeds(getDoc(doc(as(MEMBER), 'logs', 'member-dev1')));
   await assertSucceeds(getDoc(doc(as(ADMIN), 'logs', 'member-dev1')));
+});
+
+test('還原備份：管理員照備份檔重建別人上傳的照片、握手範圍、航跡', async () => {
+  const b64 = (n) => bytes(n);
+  const backup = JSON.parse(
+    JSON.stringify(
+      buildCaseBackup(
+        { ...caseData, routes: [{ id: 'r1', name: '稜線', points: [[23.9, 121.5], [23.91, 121.51]] }] },
+        {
+          tracks: { status: 'included', list: [trackToJson({ cloudId: 't1', name: '航跡', data: { waypoints: [], tracks: [{ name: 'a', points: [[23.9, 121.5, 800], [23.91, 121.51, 810]] }] }, pointCount: 2, added: '2026-10-12T00:00:00.000Z', by: MEMBER, color: '#e11d48' })] },
+          handshakes: { status: 'included', list: [handshakeToJson({ id: 'h1', name: '基地台', source: 'compute', station: { lat: 23.9, lng: 121.5 }, params: null, grid: { w: 2, h: 2 }, mask: b64(64), by: MEMBER, created: '2026-10-12T00:00:00.000Z' })] },
+          photos: { status: 'included', list: [photoToJson({ id: 'p1', kind: 'scene', caption: '現場', lat: null, lng: null, sensitive: true, w: 4, h: 3, image: b64(1000), thumb: b64(100), by: MEMBER, created: '2026-10-12T00:00:00.000Z' })] },
+        },
+        { exportedAt: new Date(), exportedBy: ADMIN, appVersion: 'test' }
+      )
+    )
+  );
+  const { caseData: c, tracks, handshakes, photos } = parseBackup(backup);
+  const toBytes = (s) => Bytes.fromBase64String(s);
+  const db = as(ADMIN);
+  const { routes, ...body } = c;
+  await assertSucceeds(setDoc(doc(db, 'cases', 'c1'), encode(body)));
+  await assertSucceeds(setDoc(doc(db, 'cases', 'c1', 'routes', 'r1'), encode(routes[0])));
+  await assertSucceeds(setDoc(doc(db, 'cases', 'c1', 'tracks', tracks[0].id), trackDoc(tracks[0], ADMIN)));
+  await assertSucceeds(setDoc(doc(db, 'cases', 'c1', 'handshakes', handshakes[0].id), handshakeDoc(handshakes[0], ADMIN, toBytes)));
+  await assertSucceeds(setDoc(doc(db, 'cases', 'c1', 'photos', photos[0].id), photoDoc(photos[0], ADMIN, toBytes)));
+  const got = (await getDoc(doc(db, 'cases', 'c1', 'photos', 'p1'))).data();
+  if (got.by !== ADMIN || got.origBy !== MEMBER || got.image.toBase64() !== photos[0].image || got.sensitive !== true) throw new Error('還原的照片內容不對');
+  // 已經存在的握手範圍不能覆蓋（只能改連線時間 at；所以還原時同 id 一律略過）
+  await assertFails(setDoc(doc(db, 'cases', 'c1', 'handshakes', handshakes[0].id), { ...handshakeDoc(handshakes[0], ADMIN, toBytes), name: '改名' }));
+  // 上傳者照抄別人會被規則擋下
+  await assertFails(setDoc(doc(db, 'cases', 'c1', 'photos', 'p2'), { ...photoDoc(photos[0], ADMIN, toBytes), by: MEMBER }));
 });

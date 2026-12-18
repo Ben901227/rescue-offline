@@ -220,6 +220,7 @@ footer { margin-top: 40px; color: var(--muted); font-size: .9rem; text-align: ce
       <li><a href="#s12"><span class="n">12</span>握手範圍（基地台看得到的地方）</a></li>
       <li><a href="#s13"><span class="n">13</span>匯出協勤紀錄或存檔（管理員）</a></li>
       <li><a href="#s14"><span class="n">14</span>管理成員名單（管理員）</a></li>
+      <li><a href="#s15"><span class="n">15</span>備份案件資料、之後還原（管理員）</a></li>
       <li><a href="#legend"><span class="n">?</span>按鈕圖示是什麼意思</a></li>
       <li><a href="#faq"><span class="n">?</span>遇到問題怎麼辦</a></li>
     </ol>
@@ -604,6 +605,25 @@ footer { margin-top: 40px; color: var(--muted); font-size: .9rem; text-align: ce
         <li>看過沒問題，按 <span class="btnlike">加入 … 位隊員</span>。完成後會顯示成功幾位、失敗幾位。</li>
       </ol>
       <p class="muted">批次加入的都是<b>隊員</b>；已在名單內的人不會被更動（管理員不會被改成隊員，名字也不會被換掉）。要有網路才能用。若有幾位失敗，畫面會列出是誰和原因，按 <b>重試失敗的</b> 就好。格式不對的請改好後再貼一次；信箱裡有 ' 或 &amp; 這類少見符號的，請用上面「加一位」的方式加入。一次最多加入 500 位。</p>
+    </article>
+    <article class="step" id="s15">
+      <div class="step-head"><span class="num">15</span><h3>備份案件資料、之後還原（管理員）</h3></div>
+      <p>想把案件資料<b>整份帶走</b>（留底、換系統、怕資料不見）時用這個。<b>只有管理員</b>看得到。它和第 13 節的 Word／PDF 不一樣：Word／PDF 是給人看的文件；<b>備份檔</b>是給 App 讀回去的資料，之後可以原樣放回雲端。</p>
+      <ol class="do">
+        <li><b>備份一個案件</b>：按最下面的 <b class="key">案件</b>，在案件右邊按 <span class="btnlike plain">⋯</span>，再按 <span class="btnlike plain">匯出備份檔（可匯回的 JSON）</span>，然後按 <span class="btnlike">下載備份檔（JSON）</span>。</li>
+        <li><b>一次備份全部案件</b>：按右上角 ⚙︎ 設定 → <span class="btnlike plain">管理成員與使用記錄</span> →「匯出案件備份」的 <span class="btnlike plain">匯出全部案件</span>，再按 <span class="btnlike">下載全部案件（zip）</span>。會下載一個壓縮檔，裡面每個案件一個檔，另有一份「說明.txt」寫每個案件放了什麼。</li>
+        <li><b>還原</b>：在同一個「管理」頁的「匯入案件 JSON」按 <span class="btnlike plain">選擇 JSON 或 zip 檔</span>，選剛剛下載的檔（單一案件的 JSON，或全部案件的 zip 都可以），看過清單後按 <span class="btnlike">匯入</span>。</li>
+      </ol>
+      <p><b>備份裡有</b>：案件全部資料（失聯者、通報人、行程、分組、搜救紀錄、發現經過…）、搜救路線、航跡、握手範圍、照片。</p>
+      <p><b>備份裡沒有</b>：每個人手機上自己的東西（地圖上自己打的點、檢查清單打的勾、別人手機上還沒分享的航跡）、成員名單、使用記錄、離線地圖。</p>
+      <ul>
+        <li>照片多的案件檔案會很大。下載前可以取消勾選 <b>包含照片</b>，檔案會小很多，但<b>還原後就沒有照片</b>，那樣不算完整備份。</li>
+        <li>備份請在<b>有網路、同步完成</b>時做。離線時只拿得到手機上已有的資料，下載後畫面會用紅字寫出哪些東西<b>不完整或沒放進去</b>，請留意。</li>
+        <li>還原時，代號相同的案件會被檔案裡的內容<b>覆蓋</b>（案件資料與路線）；已經在雲端的航跡、握手範圍、照片不會動，只補上缺的，所以同一個檔匯入兩次也不會變成兩份。還原回來的航跡、握手範圍、照片，上傳者會顯示成匯入的管理員；原本只在手機上、沒分享的航跡，還原後會變成全隊都看得到。</li>
+        <li>用電腦做比較穩；全部案件加照片的檔很大（一張照片約 0.5 MB），整理時也會把照片下載到這台裝置，手機可能會跑很久或中途停掉。</li>
+        <li>一次還原很多案件時，App 會一個一個匯入，中途不要關掉頁面。萬一中斷，<b>再匯入同一個檔</b>就會接著補完。結果寫「還在上傳」的，是網路慢，連線穩定後會自己完成。</li>
+      </ul>
+      <div class="callout warn" role="note"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg><div><p><b>備份檔含失聯者與通報人的個資和敏感照片</b>，只在隊內存檔，不要外傳，也不要放到公開的網路空間。</p></div></div>
     </article>
   </section>
 
