@@ -1,8 +1,9 @@
 // Firestore 權限規則測試：npm run test:rules（需要 Java，會啟動本機模擬器）
 import { test, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
-import { doc, getDoc, setDoc, deleteDoc, Bytes } from 'firebase/firestore';
+import { doc, getDoc, setDoc, updateDoc, deleteDoc, Bytes } from 'firebase/firestore';
 import { encode } from '../js/lib/fsCodec.js';
 
 const OWNER = 'ben901227@gmail.com';
@@ -88,7 +89,7 @@ test('照片大小限制、只能用自己的名義上傳、只能刪自己的',
   await assertSucceeds(deleteDoc(doc(as(MEMBER), 'cases', 'c1', 'photos', 'p1')));
 });
 
-test('握手範圍：成員可讀、可新增，只有管理員能刪除，不能修改', async () => {
+test('握手範圍：成員可讀、可新增，只有管理員能刪除，不能整份覆蓋', async () => {
   const data = (by, n = 10) => ({ name: '台A', source: 'import', grid: { x0: 0, y0: 0, cell: 20, w: 1, h: 1 }, mask: bytes(n), by, created: 'x' });
   const ref = (who, id = 'h1') => doc(as(who), 'cases', 'c1', 'handshakes', id);
   await assertSucceeds(setDoc(ref(MEMBER, 'hm'), data(MEMBER)));
@@ -101,6 +102,46 @@ test('握手範圍：成員可讀、可新增，只有管理員能刪除，不�
   await assertFails(setDoc(ref(ADMIN), { ...data(ADMIN), name: '改名' }));
   await assertFails(deleteDoc(ref(MEMBER)));
   await assertSucceeds(deleteDoc(ref(ADMIN)));
+});
+
+test('握手範圍：連線時間可在建立時填，事後只能改連線時間，名稱、遮罩等不可變', async () => {
+  const data = (by, extra = {}) => ({ name: '台A', source: 'import', station: null, params: null, grid: { x0: 0, y0: 0, cell: 20, w: 1, h: 1 }, mask: bytes(10), by, created: 'x', ...extra });
+  const ref = (who, id = 'h1') => doc(as(who), 'cases', 'c1', 'handshakes', id);
+  // 建立：at 可以沒有、null、或 YYYY-MM-DDTHH:mm
+  await assertSucceeds(setDoc(ref(ADMIN, 'old'), data(ADMIN)));
+  await assertSucceeds(setDoc(ref(ADMIN, 'nul'), data(ADMIN, { at: null })));
+  await assertSucceeds(setDoc(ref(ADMIN), data(ADMIN, { at: '2026-10-19T08:30' })));
+  await assertFails(setDoc(ref(ADMIN, 'bad1'), data(ADMIN, { at: '昨天下午' })));
+  await assertFails(setDoc(ref(ADMIN, 'bad2'), data(ADMIN, { at: 1760000000 })));
+  // 修改：別的成員也能補時間、清空（舊資料沒有 at 欄位也可以補）
+  await assertSucceeds(updateDoc(ref(MEMBER, 'old'), { at: '2026-10-18T22:05' }));
+  await assertSucceeds(updateDoc(ref(MEMBER), { at: null }));
+  // App 實際用的寫法：setDoc merge（vendor 的 Firebase 打包檔沒有 updateDoc）
+  await assertSucceeds(setDoc(ref(MEMBER), { at: '2026-10-20T06:00' }, { merge: true }));
+  await assertSucceeds(setDoc(ref(MEMBER, 'old'), { at: null }, { merge: true }));
+  await assertFails(setDoc(ref(MEMBER), { at: '2026-10-20T06:30', name: '改名' }, { merge: true }));
+  await assertFails(setDoc(ref(MEMBER, 'gone'), { at: '2026-10-20T06:30' }, { merge: true }));
+  await assertSucceeds(updateDoc(ref(MEMBER), { at: '2026-10-20T07:00' }));
+  await assertFails(updateDoc(ref(STRANGER), { at: '2026-10-21T07:00' }));
+  await assertFails(updateDoc(ref(MEMBER), { at: 'abc' }));
+  await assertFails(updateDoc(ref(MEMBER), { at: 20261020 }));
+  // 名稱、遮罩、格網、基地台、來源、參數、上傳者、建立時間都不能動；夾帶別的欄位、整份覆蓋也不行
+  await assertFails(updateDoc(ref(ADMIN), { name: '改名' }));
+  await assertFails(updateDoc(ref(ADMIN), { at: '2026-10-21T07:00', name: '改名' }));
+  await assertFails(updateDoc(ref(ADMIN), { mask: bytes(11) }));
+  await assertFails(updateDoc(ref(ADMIN), { grid: { x0: 1, y0: 0, cell: 20, w: 1, h: 1 } }));
+  await assertFails(updateDoc(ref(ADMIN), { station: { lat: 23.5, lng: 121 } }));
+  await assertFails(updateDoc(ref(ADMIN), { source: 'compute' }));
+  await assertFails(updateDoc(ref(ADMIN), { params: { maxDistance: 1 } }));
+  await assertFails(updateDoc(ref(ADMIN), { by: MEMBER }));
+  await assertFails(updateDoc(ref(ADMIN), { created: 'y' }));
+  await assertFails(updateDoc(ref(ADMIN), { color: '#fff' }));
+  await assertFails(setDoc(ref(ADMIN), { name: '台A', at: null }));
+  const after = (await getDoc(ref(ADMIN))).data();
+  assert.equal(after.name, '台A');
+  assert.equal(after.at, '2026-10-20T07:00');
+  assert.equal(after.by, ADMIN);
+  assert.equal(after.mask.toUint8Array().length, 10);
 });
 
 test('航跡：點數上限、只能用自己的名義上傳、只能改顏色、只能刪自己的', async () => {
