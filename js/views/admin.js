@@ -1,9 +1,9 @@
-// 管理頁（只有管理員）：成員名單、各手機的使用記錄、匯入案件 JSON。
+// 管理頁（只有管理員）：成員名單、各手機的使用記錄、案件備份的匯出與匯入。
 // 真正的權限檢查在 firestore.rules；這裡只是不讓非管理員看到操作介面。
-import { esc, toast, copyText, pickFile, sheet, closeSheet, confirmBox } from '../ui.js';
+import { esc, toast, copyText, sheet, closeSheet, confirmBox } from '../ui.js';
 import { icon } from '../icons.js';
-import { state, isAdmin, listMembers, setMember, removeMember, listLogs, saveAndUpload } from '../cloud.js';
-import { validateCase } from '../lib/caseSchema.js';
+import { state, isAdmin, listMembers, setMember, removeMember, listLogs } from '../cloud.js';
+import { runImport } from './backup.js';
 import { fmtStamp } from '../lib/logFormat.js';
 
 const ROLE = { admin: '管理員', member: '隊員' };
@@ -39,9 +39,14 @@ export async function render(el, app) {
       <ul class="member-list" id="logs" style="margin-top:8px"><li class="muted">讀取中…</li></ul>
     </section>
     <section class="card">
+      <h2>匯出案件備份</h2>
+      <p class="muted small">把案件資料完整帶走：每個案件一個 JSON（含路線、航跡、握手範圍、照片），之後可以用下面的「匯入案件 JSON」放回來。單一案件：到案件目錄按案件右邊的「⋯」→「匯出備份檔」。</p>
+      <div class="btn-row" style="margin-top:10px"><a class="btn" href="#/backup">${icon('download', { size: 18 })}匯出全部案件</a></div>
+    </section>
+    <section class="card">
       <h2>匯入案件 JSON</h2>
-      <p class="muted small">把舊的案件檔（例如原本放在 Drive 的 JSON）搬進雲端。同代號的案件會被覆蓋。</p>
-      <div class="btn-row" style="margin-top:10px"><button type="button" class="btn" id="importBtn">選擇 JSON 檔</button></div>
+      <p class="muted small">把案件檔搬進雲端：這裡匯出的備份檔（單一 JSON 或全部案件的 zip），或舊的案件 JSON 都可以。同代號的案件，案件資料與路線會被覆蓋；已經在雲端的航跡、握手範圍、照片不會動，只補上缺的。</p>
+      <div class="btn-row" style="margin-top:10px"><button type="button" class="btn" id="importBtn">選擇 JSON 或 zip 檔</button></div>
     </section>`;
 
   let role = 'member';
@@ -132,23 +137,7 @@ export async function render(el, app) {
     }
   };
 
-  root.querySelector('#importBtn').onclick = async () => {
-    const file = await pickFile('.json,application/json');
-    if (!file) return;
-    let data;
-    try {
-      data = JSON.parse(await file.text());
-    } catch {
-      return toast('不是有效的 JSON');
-    }
-    const errors = validateCase(data);
-    if (errors.length) return toast(errors.join('；'), 6000);
-    if (!(await confirmBox(`匯入「${data.meta.name}」到雲端？全隊同步後都會看到。`))) return;
-    const { _sync, ...clean } = data;
-    const r = await saveAndUpload({ ...clean, routes: (clean.routes || []).map((x) => ({ ...x, id: x.id || `r${Math.random().toString(36).slice(2, 8)}` })) });
-    toast(r.uploaded ? `已匯入「${data.meta.name}」` : r.reason, 5000);
-    await app.reload();
-  };
+  root.querySelector('#importBtn').onclick = () => runImport(app);
 
   drawMembers();
   drawLogs();
