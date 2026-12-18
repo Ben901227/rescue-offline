@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeCase } from '../js/lib/caseSchema.js';
+import { normalizeCase, debriefForEdit, debriefForSave } from '../js/lib/caseSchema.js';
 import { buildArchive, buildAssistReport, memberNames, fileBase } from '../js/lib/report.js';
 
 import { fullCase, opts } from './fixtures/archiveCase.mjs';
@@ -324,4 +324,68 @@ test('IPP 區塊列出 PLS、LKP 的座標與依據，不放進附錄', () => {
   const s = JSON.stringify(section(m, 'IPP、PLS、LKP 與最後目擊'));
   for (const v of ['PLS 最後目擊位置', 'LKP 最後已知位置', '秀姑坪與鄧男分開', '發現保溫瓶', 'TWD97']) assert.ok(s.includes(v), v);
   assert.ok(!JSON.stringify(section(m, '附錄') || {}).includes('ipp.pls'), '不該出現在附錄');
+});
+
+test('signal points listed under area, coordinates optional', () => {
+  const c = fullCase();
+  c.area.signalPoints = [
+    { name: '稜線鞍部', via: '中華電信 2 格', lat: 23.91, lng: 121.51, note: '站起來才有', extra: 'x' },
+    { name: '溪底營地', via: '145.00 可通指揮所', lat: null, lng: null, note: '' },
+    '手改的字串',
+    { name: '', via: '', lat: null, lng: null, note: '' },
+    { name: '字串座標', via: '', lat: 'x', lng: 'y', note: '' },
+  ];
+  const m = buildArchive(c, [], opts);
+  const blocks = section(m, '案件所在地').blocks;
+  const i = blocks.findIndex((b) => b.type === 'heading' && b.text === '可通訊／訊號點');
+  assert.ok(i >= 0, '有小標題');
+  const t = blocks[i + 1];
+  assert.deepEqual(t.head, ['地點', '電信或頻道', '座標', '備註']);
+  assert.equal(t.rows.length, 3, '全空的列不印');
+  assert.deepEqual(t.rows[2], ['字串座標', '', '', ''], '不是數字的座標不印');
+  assert.ok(t.rows[0][2].startsWith('23.91, 121.51（TWD97 '), t.rows[0][2]);
+  assert.deepEqual(t.rows[1], ['溪底營地', '145.00 可通指揮所', '', '']);
+  const rows = m.sections.at(-1).blocks.flatMap((b) => b.rows || []);
+  assert.ok(rows.some((r) => r[0] === 'area.signalPoints[0].extra'), '未知欄位進附錄');
+  assert.ok(rows.some((r) => r[0] === 'area.signalPoints[2]'), '不是物件的列進附錄');
+  assert.ok(!rows.some((r) => r[0] === 'area.signalPoints'), '不整包進附錄');
+});
+
+test('no signal points, no heading', () => {
+  const m = buildArchive(fullCase(), [], opts);
+  assert.ok(!JSON.stringify(m).includes('可通訊／訊號點'));
+});
+
+test('debrief filled in the editor exports the same content', () => {
+  const c = fullCase();
+  const d = debriefForEdit(null);
+  Object.assign(d, { cause: '獨攀迷途', lessons: ['出發前提供行程', '', '帶備用電源'], source: '行後會議', url: 'https://example.com/post', news: 'https://example.com/news' });
+  c.debrief = debriefForSave({ ...d, lessons: d.lessons.filter(Boolean) });
+  const sec = section(buildArchive(c, [], opts), '行後檢討');
+  // 順序與摘要頁一樣：原因 → 經驗與建議 → 來源、連結、新聞
+  assert.deepEqual(sec.blocks.map((b) => b.type), ['fields', 'heading', 'list', 'fields']);
+  assert.deepEqual(sec.blocks[0].rows, [['原因', '獨攀迷途']]);
+  assert.deepEqual(sec.blocks[2].items, ['出發前提供行程', '帶備用電源']);
+  assert.deepEqual(sec.blocks[3].rows, [['資料來源', '行後會議'], ['連結', 'https://example.com/post'], ['新聞', 'https://example.com/news']]);
+});
+
+test('legacy debrief: plain text and null', () => {
+  const c = fullCase();
+  c.debrief = '舊的純文字檢討';
+  assert.deepEqual(section(buildArchive(c, [], opts), '行後檢討').blocks, [{ type: 'text', text: '舊的純文字檢討' }]);
+  // 在編輯頁打開再存：文字搬到「經驗與建議」，匯出內容還在
+  c.debrief = debriefForSave(debriefForEdit('第一點\n第二點'));
+  assert.deepEqual(section(buildArchive(c, [], opts), '行後檢討').blocks.at(-1).items, ['第一點', '第二點']);
+  // 什麼都沒填：存成 null，匯出沒有這一節
+  c.debrief = debriefForSave(debriefForEdit(null));
+  assert.equal(c.debrief, null);
+  assert.equal(section(buildArchive(c, [], opts), '行後檢討'), undefined);
+});
+
+test('debrief written as a bare list is kept as lessons', () => {
+  const c = fullCase();
+  c.debrief = ['不要獨行', '帶頭燈'];
+  const sec = section(buildArchive(c, [], opts), '行後檢討');
+  assert.deepEqual(sec.blocks.at(-1).items, ['不要獨行', '帶頭燈']);
+  assert.deepEqual(debriefForSave(debriefForEdit(c.debrief)).lessons, ['不要獨行', '帶頭燈']);
 });

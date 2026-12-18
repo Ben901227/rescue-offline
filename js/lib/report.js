@@ -1,7 +1,7 @@
 // 案件匯出（存檔版）的內容模型：把案件與照片整理成與格式無關的章節，
 // PDF（列印頁）與 Word（docx）都從同一份模型輸出，內容才會一致。
 // 純函式，不碰 DOM／Firebase，可在 node 下測試。
-import { caseStatus, foundDistance } from './caseSchema.js';
+import { caseStatus, foundDistance, debriefForEdit } from './caseSchema.js';
 import { wgs84ToTwd97 } from './twd97.js';
 import { routeLength } from './route.js';
 
@@ -23,7 +23,7 @@ const KNOWN_SUB = {
   subject: ['name', 'nickname', 'gender', 'age', 'height', 'weight', 'hair', 'medical', 'phone', 'phoneOS', 'social', 'mapReading', 'styles', 'experience', 'notes'],
   reporter: ['name', 'relation', 'phone', 'line'],
   ipp: ['lastSeen', 'likelyArea', 'lastContact', 'contacts', 'lat', 'lng', 'rings', 'pls', 'lkp'],
-  area: ['signal', 'weather', 'localContacts', 'bbox', 'markers'],
+  area: ['signal', 'weather', 'localContacts', 'bbox', 'markers', 'signalPoints'],
   found: ['time', 'lat', 'lng', 'distanceFromIpp', 'condition', 'narrative', 'by'],
   radio: ['public', 'team'],
   debrief: ['cause', 'lessons', 'source', 'url', 'news'],
@@ -38,6 +38,7 @@ const ROW_KEYS = {
   itinerary: ['day', 'date', 'plan'],
   'area.markers': ['name', 'type', 'lat', 'lng', 'note'],
   'area.localContacts': ['name', 'phone', 'note'],
+  'area.signalPoints': ['name', 'via', 'lat', 'lng', 'note'],
   log: ['date', 'personnel', 'names', 'entries', 'meeting'],
   teams: ['date', 'name', 'members', 'area', 'channel', 'note'],
   routes: ['id', 'name', 'team', 'color', 'points', 'note', 'updated'],
@@ -208,6 +209,8 @@ export function buildArchive(c, photos, { exportedAt, exportedBy, version, photo
         ['天氣', a.weather],
         ['搜索範圍', Array.isArray(a.bbox) ? a.bbox.map((p) => (Array.isArray(p) ? p.join(', ') : str(p))).join(' → ') : str(a.bbox)],
       ]),
+      // 座標選填：沒填就留空，不寫「待補」
+      titled('可通訊／訊號點', table(['地點', '電信或頻道', '座標', '備註'], rowsOf('area.signalPoints', a.signalPoints).map((x) => [x.name, x.via, x.lat != null && x.lng != null && coordText(x.lat, x.lng) !== '待補' ? coordText(x.lat, x.lng) : '', x.note]).filter((r) => r.some(filled)))),
       titled('地圖標記', table(['名稱', '類型', '座標', '備註'], rowsOf('area.markers', a.markers).map((x) => [x.name, MARKER_LABEL[x.type] || x.type, coordText(x.lat, x.lng), x.note]))),
       titled('當地聯絡人', table(['頭銜／姓名', '電話', '備註'], rowsOf('area.localContacts', a.localContacts).map((x) => [x.name, x.phone, x.note]))),
     ]),
@@ -255,17 +258,20 @@ export function buildArchive(c, photos, { exportedAt, exportedBy, version, photo
           ]),
     ]),
     section('行後檢討', [
-      c.debrief && typeof c.debrief === 'object'
-        ? [
-            fields([
-              ['原因', c.debrief.cause],
-              ['資料來源', c.debrief.source],
-              ['連結', c.debrief.url],
-              ['新聞', c.debrief.news],
-            ]),
-            titled('經驗與建議', list(c.debrief.lessons)),
-          ]
-        : text(c.debrief),
+      // 順序與摘要頁一樣：原因、經驗與建議、來源與連結。手改成清單的舊資料當成經驗與建議
+      Array.isArray(c.debrief)
+        ? titled('經驗與建議', list(debriefForEdit(c.debrief).lessons))
+        : c.debrief && typeof c.debrief === 'object'
+          ? [
+              fields([['原因', c.debrief.cause]]),
+              titled('經驗與建議', list(c.debrief.lessons)),
+              fields([
+                ['資料來源', c.debrief.source],
+                ['連結', arr(c.debrief.url).join('\n')],
+                ['新聞', arr(c.debrief.news).join('\n')],
+              ]),
+            ]
+          : text(c.debrief),
     ]),
     photoSection(photos, photosPartial),
     appendix(c, extra),

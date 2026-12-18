@@ -265,6 +265,7 @@ textarea { min-height: 120px; font-family: ui-monospace, Menlo, monospace; font-
 .pin.camp { background: #2563eb; }
 .pin.cp { background: #7c3aed; }
 .pin.poi { background: #ea580c; }
+.pin.signal { background: #ca8a04; border-radius: 5px; }
 .pin.mark { background: #0891b2; }
 .pin.gps { background: #db2777; width: 16px; height: 16px; border-width: 2px; }
 .pin.wpt { background: #4b5563; width: 14px; height: 14px; border-width: 2px; }
@@ -515,3 +516,8 @@ input[type="search"] { -webkit-appearance: none; appearance: none; }
 .pdf-render .report .muted { color: #555; }
 .pdf-render .report h1, .pdf-render .report h2, .pdf-render .report h3 { color: #000; }
 .pdf-render .report-notice { color: #c00; }
+
+/* 摘要頁：可通訊／訊號點 */
+.sig-list { list-style: none; margin: 6px 0 0; padding: 0; }
+.sig-list li { padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.sig-list li:first-child { border-top: 0; }

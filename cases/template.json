@@ -38,7 +38,7 @@
   "ipp": { "lastSeen": "", "likelyArea": "", "lastContact": "", "contacts": [], "lat": null, "lng": null },
   "itinerary": [],
   "retreatPlan": "",
-  "area": { "signal": "", "weather": "", "localContacts": [], "bbox": null, "markers": [] },
+  "area": { "signal": "", "weather": "", "signalPoints": [], "localContacts": [], "bbox": null, "markers": [] },
   "teams": [],
   "radio": { "public": "", "team": "" },
   "checklist": [
