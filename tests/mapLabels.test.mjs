@@ -89,3 +89,20 @@ test('PLS、LKP 也各自連到發現點', () => {
   assert.deepEqual(foundLinks([ipp, pls, lkp]), []);
   assert.deepEqual(foundLinks([found, { type: 'pls', lat: null, lng: null }]), []);
 });
+
+test('focusMarker：?sig 只找訊號點，名稱叫 SIG1 的地圖標記不會搶走', async () => {
+  const { focusMarker } = await import('../js/lib/mapLabels.js');
+  const named = { key: 'SIG1', name: 'SIG1', type: 'poi', lat: 23.9, lng: 121.5 };
+  const sig = { key: 'SIG1', name: '鞍部', type: 'signal', lat: 23.91, lng: 121.51 };
+  const found = { key: '發現點', name: '發現點', type: 'found', lat: 23.92, lng: 121.52 };
+  const sigNamedFound = { key: 'SIG2', name: '發現點', type: 'signal', lat: 23.93, lng: 121.53 };
+  const list = [named, found, sig, sigNamedFound, { key: 'SIG3', name: '沒座標', type: 'signal', lat: null, lng: null }];
+  assert.equal(focusMarker(list, { sig: 'SIG1' }), sig);
+  assert.equal(focusMarker(list, { sig: 'SIG2' }), sigNamedFound);
+  assert.equal(focusMarker(list, { sig: 'SIG3' }), null);
+  assert.equal(focusMarker(list, { sig: 'SIG9' }), null);
+  assert.equal(focusMarker(list, { focus: '發現點' }), found);
+  assert.equal(focusMarker(list, { focus: 'SIG1' }), named);
+  assert.equal(focusMarker(list, {}), null);
+  assert.equal(focusMarker(null, { focus: 'x' }), null);
+});

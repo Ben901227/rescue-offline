@@ -74,3 +74,12 @@ export function parseRings(text) {
 // 距離圈可以挑的顏色（記在這支手機）；不認得的值一律用預設紅色
 export const RING_PALETTE = ['#dc2626', '#2563eb', '#16a34a', '#9333ea', '#ea580c', '#0891b2', '#db2777', '#ca8a04', '#1c1917'];
 export const ringColor = (saved) => (RING_PALETTE.includes(saved) ? saved : RING_PALETTE[0]);
+
+// 網址指定要看哪個標記：?sig=SIG1 只找訊號點（地圖標記的 key 就是名稱，名稱剛好叫 SIG1 也不會搶走）；
+// ?focus=名稱或 key 找第一個相符的。沒座標的不算。
+export function focusMarker(markers, q) {
+  const list = (Array.isArray(markers) ? markers : []).filter((m) => m && m.lat != null && m.lng != null);
+  if (q?.sig) return list.find((m) => m.type === 'signal' && m.key === q.sig) || null;
+  if (q?.focus) return list.find((m) => m.name === q.focus || m.key === q.focus) || null;
+  return null;
+}

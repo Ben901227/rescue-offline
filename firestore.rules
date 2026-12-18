@@ -21,10 +21,17 @@ service cloud.firestore {
     // 成員名單：文件 ID 是小寫 email
     match /members/{email} {
       allow read: if isAdmin() || (signedIn() && email == myEmail());
-      allow create, update: if isAdmin()
-        && request.resource.data.role in ['admin', 'member']
-        && email == email.lower()
-        && email != OWNER();
+      // 批次加入（via == 'batch'）只能建立、不能修改：既有成員的角色與名字不會被批次蓋掉
+      function validMember(email) {
+        return isAdmin()
+          && request.resource.data.role in ['admin', 'member']
+          && email == email.lower()
+          && email != OWNER();
+      }
+      allow create: if validMember(email)
+        && (request.resource.data.get('via', '') != 'batch' || request.resource.data.role == 'member');
+      allow update: if validMember(email)
+        && request.resource.data.get('via', '') != 'batch';
       allow delete: if isAdmin() && email != OWNER();
     }
 
@@ -62,15 +69,23 @@ service cloud.firestore {
         allow delete: if isAdmin() || (isMember() && resource.data.by == myEmail());
       }
 
-      // 握手範圍（基地台視域）：遮罩壓縮後存在文件裡；成員可新增，只有管理員能刪除，不能修改
+      // 握手範圍（基地台視域）：遮罩壓縮後存在文件裡；成員可新增，只有管理員能刪除。
+      // 建立後只能改連線時間 at（手機實際握手的時間，事後常要補填）；名稱、遮罩、格網、基地台、上傳者都不能動
       match /handshakes/{handshakeId} {
+        function validAt(d) {
+          return !('at' in d) || d.at == null
+            || (d.at is string && d.at.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$'));
+        }
         allow read: if isMember();
         allow create: if isMember()
           && request.resource.data.mask is bytes
           && request.resource.data.mask.size() <= 700 * 1024
           && request.resource.data.name is string
+          && validAt(request.resource.data)
           && request.resource.data.by == myEmail();
-        allow update: if false;
+        allow update: if isMember()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['at'])
+          && validAt(request.resource.data);
         allow delete: if isAdmin();
       }
 
