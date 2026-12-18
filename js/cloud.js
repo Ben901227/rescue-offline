@@ -13,7 +13,7 @@ import { esc, toast } from './ui.js';
 import { validateCase } from './lib/caseSchema.js';
 import { encode, decode } from './lib/fsCodec.js';
 import { slimTracks, pointCount } from './lib/gpx.js';
-import { planImport, writeEach } from './lib/memberImport.js';
+import { planImport, writeEach, MAX_BATCH } from './lib/memberImport.js';
 import { APP_VERSION, APP_CHANNEL } from './version.js';
 import * as log from './log.js';
 import {
@@ -508,8 +508,19 @@ export async function setMember(mail, data) {
 // 所以就算比對之後才有人把同一個帳號加進名單，或斷線時排隊的寫入晚幾分鐘才送出，也蓋不掉既有成員。
 export async function addMembers(entries, onProgress) {
   const plan = planImport(entries, (await listMembers({ fresh: true })).map((m) => m.email));
+  if (plan.add.length > MAX_BATCH) throw new Error(`一次最多加入 ${MAX_BATCH} 位`);
   const stamp = { addedBy: email(), addedAt: new Date().toISOString() };
   const r = await writeEach(plan.add, (m) => setDoc(doc(fs, 'members', m.email), { role: 'member', name: m.name || '', via: 'batch', ...stamp }), { onProgress, isOnline: () => navigator.onLine });
+  // 被拒絕的可能是剛好已經在名單內（例如前一次逾時的寫入後來補送成功）：重讀名單，已經在的算略過、不算失敗
+  if (r.failed.some((f) => f.error === 'permission-denied')) {
+    try {
+      const have = new Set((await listMembers({ fresh: true })).map((m) => m.email));
+      plan.existing.push(...r.failed.filter((f) => f.error === 'permission-denied' && have.has(f.email)).map(({ email: e, name }) => ({ email: e, name })));
+      r.failed = r.failed.filter((f) => !(f.error === 'permission-denied' && have.has(f.email)));
+    } catch {
+      // 讀不到就照原樣回報失敗
+    }
+  }
   (r.failed.length ? log.warn : log.info)('成員', `批次加入：成功 ${r.ok.length} 位、失敗 ${r.failed.length} 位`, [...new Set(r.failed.map((f) => f.error))].join('、'));
   return { ...r, skipped: plan.existing };
 }

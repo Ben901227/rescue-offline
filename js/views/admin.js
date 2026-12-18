@@ -3,7 +3,7 @@
 import { esc, toast, copyText, pickFile, sheet, closeSheet, confirmBox } from '../ui.js';
 import { icon } from '../icons.js';
 import { state, isAdmin, listMembers, setMember, removeMember, addMembers, listLogs, saveAndUpload } from '../cloud.js';
-import { parseMemberText, planImport, decodeMemberFile } from '../lib/memberImport.js';
+import { parseMemberText, planImport, decodeMemberFile, MAX_BATCH } from '../lib/memberImport.js';
 import { validateCase } from '../lib/caseSchema.js';
 import { fmtStamp } from '../lib/logFormat.js';
 
@@ -174,7 +174,7 @@ function batchSheet(onDone) {
   // 寫入失敗的原因翻成看得懂的話
   const why = (code) =>
     ({
-      'permission-denied': '被拒絕：對方剛好已被加入名單，或你已不是管理員',
+      'permission-denied': '被拒絕：你可能已不是管理員，請重新登入後再試',
       unavailable: '連不上伺服器',
     })[code] || code;
   const lock = (on) => {
@@ -207,7 +207,7 @@ function batchSheet(onDone) {
     } finally {
       lock(false);
     }
-    out.innerHTML = `<p><b>成功加入 ${r.ok.length} 位</b>${r.failed.length ? `，<b>失敗 ${r.failed.length} 位</b>` : ''}${r.skipped.length ? `，${r.skipped.length} 位剛好已在名單內而略過` : ''}。</p>
+    out.innerHTML = `<p><b>成功加入 ${r.ok.length} 位</b>${r.failed.length ? `，<b>失敗 ${r.failed.length} 位</b>` : ''}${r.skipped.length ? `，${r.skipped.length} 位已在名單內而略過` : ''}。</p>
       ${fold('失敗', 'err', r.failed.map((f) => li(f, `<br><span class="small" style="color:var(--danger)">${esc(why(f.error))}</span>`)), true)}
       ${r.failed.length ? `<p class="muted small">顯示「連線逾時」的，連線恢復後可能仍會補寫進去；重試不會造成重複，也不會改到已在名單內的人。</p><div class="btn-row"><button type="button" class="btn primary" id="bRetry">重試失敗的 ${r.failed.length} 位</button></div>` : ''}
       <div class="btn-row"><button type="button" class="btn" id="bClose">完成</button></div>`;
@@ -247,7 +247,13 @@ function batchSheet(onDone) {
       ${fold('會新增', 'ok', plan.add.map((m) => li(m)), plan.add.length <= 8)}
       ${fold('已在名單內（略過，不更動）', 'muted', plan.existing.map((m) => li({ email: m.email })))}
       ${skipped}
-      ${plan.add.length ? `<div class="btn-row"><button type="button" class="btn primary" id="bGo">加入 ${plan.add.length} 位隊員</button></div>` : '<p class="muted">沒有需要新增的帳號。</p>'}`;
+      ${
+        plan.add.length > MAX_BATCH
+          ? warn(`一次最多加入 ${MAX_BATCH} 位。請確認選的是名冊，或分成幾次貼上。`)
+          : plan.add.length
+            ? `<div class="btn-row"><button type="button" class="btn primary" id="bGo">加入 ${plan.add.length} 位隊員</button></div>`
+            : '<p class="muted">沒有需要新增的帳號。</p>'
+      }`;
     const go = out.querySelector('#bGo');
     if (go) go.onclick = () => write(plan.add);
   };

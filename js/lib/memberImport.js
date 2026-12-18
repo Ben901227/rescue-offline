@@ -1,19 +1,26 @@
 // 批次加入成員：從貼上的文字或 CSV／文字檔抓出 email（純函式，不碰網路與畫面）。
 // 來源可能是試算表欄位（tab）、CSV（逗號、引號）、分號／空白／換行分隔，或夾雜姓名的文字。
 
-// 網域最後一段至少兩個英文字母；前後不能緊貼其他 email 字元（含「.後面還有字」），
-// 避免從打錯或被截斷的字串（a@example.com.t）中間截出一段當成別人的信箱
-const EMAIL_G = /(?<![A-Za-z0-9._%+@-])[A-Za-z0-9_%+-][A-Za-z0-9._%+-]*@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}(?![A-Za-z0-9_%+@-]|\.[A-Za-z0-9])/g;
-const CELL_SEP = /[\t,;|<>()[\]{}"'「」：:、]+/;
+// 網域最後一段至少兩個英文字母。前後不能緊貼其他可能屬於 email 的字元：
+// 打錯或被截斷的（a@example.com.t）、或 local part 有 ' & / 等字元的（o'brien@example.com），
+// 都不可以從中間截出一段當成別人的信箱，寧可整個列為格式不對，讓管理員自己用單筆加入。
+// 前面可以是行首、空白、中文字，或分隔符號 , ; | < > ( ) [ ] { } " :；引號 ' 只有不接在英數後面時才算分隔。
+const EMAIL_G = /(?<![!#$%&*+\-./=?^_`~\\A-Za-z0-9@])(?<![A-Za-z0-9.]')[A-Za-z0-9_%+-][A-Za-z0-9._%+-]*@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}(?![A-Za-z0-9_%+@\-!#$&*/=?^~\\]|\.[A-Za-z0-9])/g;
+// 名字欄位：雙引號包住的整格（裡面可以有逗號），或一段沒有分隔符號的文字
+const CELL_G = /"([^"]*)"|([^\t,;|<>()[\]{}"「」：:、]+)/g;
+// 不是名字的字：欄位標題、角色、mailto
+const NOT_NAME = new Set(['姓名', '名字', '名稱', '信箱', '電子郵件', '電子信箱', '隊員', '管理員', '成員', 'email', 'e-mail', 'mail', 'gmail', 'mailto', 'name', 'member', 'admin']);
 const MAX_NAME = 30;
+// 一次最多加入幾位（協會幾十人；超過多半是選錯檔案）
+export const MAX_BATCH = 500;
 
 // 全形英數與符號（＠．，；　等）轉半形；中文字不受影響
 const halfWidth = (s) => String(s ?? '').replace(/[！-～]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(/　/g, ' ');
 
-// 同一行只有一個 email 時，把剩下的文字當名字：取第一格有文字的，去掉純數字（電話、編號）
+// 同一行只有一個 email 時，把剩下的文字當名字：取第一格有文字的，去掉純數字（電話、編號）與欄位標題、角色
 function nameFrom(rest) {
-  for (const cell of rest.split(CELL_SEP)) {
-    const words = cell.split(/\s+/).filter((w) => /\p{L}/u.test(w) && !w.includes('@'));
+  for (const m of rest.matchAll(CELL_G)) {
+    const words = (m[1] ?? m[2]).split(/\s+/).filter((w) => /\p{L}/u.test(w) && !w.includes('@') && !NOT_NAME.has(w.toLowerCase()));
     const name = words.join(' ');
     if (name && name.length <= MAX_NAME) return name;
   }
@@ -51,7 +58,8 @@ export function parseMemberText(text) {
     const found = raw.match(EMAIL_G) || [];
     const rest = raw.replace(EMAIL_G, '\t');
     let bad = false;
-    for (const tok of rest.split(/[\s,;|<>()[\]{}"'「」、]+/)) {
+    for (const piece of rest.split(/[\s,;|<>()[\]{}"「」、]+/)) {
+      const tok = piece.replace(/^'+|'+$/g, '');
       if (!tok.includes('@')) continue;
       bad = true;
       if (!invalid.includes(tok)) invalid.push(tok);

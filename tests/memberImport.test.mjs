@@ -83,7 +83,7 @@ test('「名字 <email>」與緊貼中文的 email', () => {
   assert.deepEqual(r.entries, [
     { email: 'john@example.com', name: 'John Smith' },
     { email: 'chen@example.com', name: '陳大文' },
-    { email: 'lee@example.com', name: '信箱' },
+    { email: 'lee@example.com', name: '' },
   ]);
 });
 
@@ -180,4 +180,31 @@ test('writeEach：中途離線就停止送出', async () => {
   const r = await writeEach(entries, async () => { sent++; }, { concurrency: 1, isOnline: () => sent < 2 });
   assert.equal(r.ok.length, 2);
   assert.deepEqual(r.failed.map((f) => f.error), Array(4).fill('連線中斷，沒有送出'));
+});
+
+test("local part 有 ' & / 等字元時不會切出另一個信箱，整個列為格式不對", () => {
+  const r = parseMemberText("o'brien@example.com\na&b@example.com\nx/y@example.com\na!b#c=d@example.com\nok@example.com");
+  assert.deepEqual(emails(r), ['ok@example.com']);
+  assert.deepEqual(r.invalid, ["o'brien@example.com", 'a&b@example.com', 'x/y@example.com', 'a!b#c=d@example.com']);
+});
+
+test('單引號或括號包住的 email、mailto: 照常抓得到', () => {
+  const r = parseMemberText("'q1@example.com'\n王小明 (q2@example.com)\n<mailto:q3@example.com>\nmailto:q4@example.com");
+  assert.deepEqual(r.entries, [
+    { email: 'q1@example.com', name: '' },
+    { email: 'q2@example.com', name: '王小明' },
+    { email: 'q3@example.com', name: '' },
+    { email: 'q4@example.com', name: '' },
+  ]);
+  assert.deepEqual(r.invalid, []);
+});
+
+test('名字：引號裡的逗號不切開；欄位標題與角色不當名字', () => {
+  const r = parseMemberText('"Wang, Xiao Ming",w@example.com\nm@example.com,隊員,王小明\n姓名：陳大文 Email：c@example.com\nMember\tn@example.com');
+  assert.deepEqual(r.entries, [
+    { email: 'w@example.com', name: 'Wang, Xiao Ming' },
+    { email: 'm@example.com', name: '王小明' },
+    { email: 'c@example.com', name: '陳大文' },
+    { email: 'n@example.com', name: '' },
+  ]);
 });
