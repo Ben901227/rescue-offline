@@ -364,6 +364,13 @@ function handleError(err) {
   }
 }
 
+// 把自己的 Google 帳號名字記到成員名單（googleName），管理員沒填名字時就顯示這個；名字沒變就不寫
+function saveGoogleName(me, saved) {
+  const name = (state.user?.displayName || '').trim().slice(0, 60);
+  if (!name || name === saved) return;
+  setDoc(doc(fs, 'members', me), { googleName: name }, { merge: true }).catch((e) => log.warn('成員', '記錄 Google 名字失敗', e.message));
+}
+
 function startListeners() {
   stopListeners();
   const me = email();
@@ -376,6 +383,7 @@ function startListeners() {
       if (!role && !snap.metadata.fromCache) return handleError({ code: 'permission-denied' });
       if (role) setState({ role });
       if (role) switchRoot();
+      if (snap.exists() && !snap.metadata.fromCache) saveGoogleName(me, snap.data().googleName);
     },
     (err) => handleError(err)
   );
@@ -598,19 +606,22 @@ export async function setMember(mail, data) {
   const id = mail.trim().toLowerCase();
   const body = { role: data.role, name: data.name || '', addedBy: email(), addedAt: new Date().toISOString() };
   if (data.role === 'trainee' && data.expiresAt) body.expiresAt = data.expiresAt;
+  if (data.googleName) body.googleName = data.googleName; // 改角色時保留對方登入時記下的 Google 名字
   await setDoc(doc(fs, 'members', id), body);
   log.info('成員', `${{ admin: '設為管理員', member: '加入成員', trainee: '加入學員' }[data.role] || '更新成員'}：${id}`);
 }
 
-// 批次加入：角色一律是隊員；只寫入伺服器上還不在名單內的帳號（不會改到既有成員的角色與名字），
+// 批次加入：角色是隊員或學員（opts.role，學員可帶 opts.expiresAt）；只寫入伺服器上還不在名單內的帳號（不會改到既有成員的角色與名字），
 // 單筆失敗不影響其他筆。回傳 { ok, failed: [{ email, name, error }], skipped: 寫入前才發現已在名單內的 }
 // via: 'batch' 是給 firestore.rules 看的：帶這個欄位的寫入只能「建立」、不能「修改」，
 // 所以就算比對之後才有人把同一個帳號加進名單，或斷線時排隊的寫入晚幾分鐘才送出，也蓋不掉既有成員。
-export async function addMembers(entries, onProgress) {
+export async function addMembers(entries, onProgress, { role = 'member', expiresAt = null } = {}) {
+  if (!['member', 'trainee'].includes(role)) throw new Error('批次加入只能加隊員或學員');
   const plan = planImport(entries, (await listMembers({ fresh: true })).map((m) => m.email));
   if (plan.add.length > MAX_BATCH) throw new Error(`一次最多加入 ${MAX_BATCH} 位`);
   const stamp = { addedBy: email(), addedAt: new Date().toISOString() };
-  const r = await writeEach(plan.add, (m) => setDoc(doc(fs, 'members', m.email), { role: 'member', name: m.name || '', via: 'batch', ...stamp }), { onProgress, isOnline: () => navigator.onLine });
+  const extra = role === 'trainee' && expiresAt ? { expiresAt } : {};
+  const r = await writeEach(plan.add, (m) => setDoc(doc(fs, 'members', m.email), { role, name: m.name || '', via: 'batch', ...extra, ...stamp }), { onProgress, isOnline: () => navigator.onLine });
   // 被拒絕的可能是剛好已經在名單內（例如前一次逾時的寫入後來補送成功）：重讀名單，已經在的算略過、不算失敗
   if (r.failed.some((f) => f.error === 'permission-denied')) {
     try {
@@ -621,7 +632,7 @@ export async function addMembers(entries, onProgress) {
       // 讀不到就照原樣回報失敗
     }
   }
-  (r.failed.length ? log.warn : log.info)('成員', `批次加入：成功 ${r.ok.length} 位、失敗 ${r.failed.length} 位`, [...new Set(r.failed.map((f) => f.error))].join('、'));
+  (r.failed.length ? log.warn : log.info)('成員', `批次加入${role === 'trainee' ? '學員' : ''}：成功 ${r.ok.length} 位、失敗 ${r.failed.length} 位`, [...new Set(r.failed.map((f) => f.error))].join('、'));
   return { ...r, skipped: plan.existing };
 }
 

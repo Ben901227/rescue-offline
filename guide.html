@@ -601,12 +601,12 @@ footer { margin-top: 40px; color: var(--muted); font-size: .9rem; text-align: ce
       <div class="step-head"><span class="num">14</span><h3>管理成員名單（管理員）</h3></div>
       <p>只有名單上的 Google 帳號能登入看到案件。管理員按右上角 ⚙︎ <b class="key">設定</b>，再按 <span class="btnlike plain">管理成員與使用記錄</span>，就能加入或移除成員。</p>
       <ol class="do">
-        <li><b>加一位</b>：填 Gmail（名字可不填），選隊員、管理員或學員，按 <span class="btnlike">加入成員</span>。選<b>學員</b>時要再選「可以用到哪一天」（學員是上課用的，見第 16 節）。</li>
-        <li><b>一次加很多位</b>：按 <span class="btnlike plain">批次加入成員…</span>，把名冊貼上，<b>一行一位</b>。可以直接從 Excel 或 Google 試算表複製整欄或整列，同一行的名字會一起帶入。也可以按 <span class="btnlike plain">選擇 CSV／文字檔</span> 選檔案（Excel 檔請先另存成 CSV）。</li>
+        <li><b>加一位</b>：填 Gmail（名字可不填：沒填的話，對方登入過一次後，名單上會自動顯示他 Google 帳號的名字），選隊員、管理員或學員，按 <span class="btnlike">加入成員</span>。選<b>學員</b>時要再選「可以用到哪一天」（學員是上課用的，見第 16 節）。</li>
+        <li><b>一次加很多位</b>：按 <span class="btnlike plain">批次加入成員…</span>，先選這批要加成 <b>隊員</b> 還是 <b>學員</b>（學員要再選可以用到哪一天），再把名冊貼上，<b>一行一位</b>。可以直接從 Excel 或 Google 試算表複製整欄或整列，同一行的名字會一起帶入。也可以按 <span class="btnlike plain">選擇 CSV／文字檔</span> 選檔案（Excel 檔請先另存成 CSV）。</li>
         <li>按 <span class="btnlike">預覽</span>，畫面會分開列出：<b>會新增</b>的、<b>已在名單內</b>的（略過）、<b>格式不對</b>的（例如少了 .com），還有<b>沒有 email 的行</b>（例如標題列）。重複的會自動合併。這時候還沒有寫入任何資料。</li>
-        <li>看過沒問題，按 <span class="btnlike">加入 … 位隊員</span>。完成後會顯示成功幾位、失敗幾位。</li>
+        <li>看過沒問題，按 <span class="btnlike">加入 … 位隊員</span>（或 <span class="btnlike">加入 … 位學員</span>）。完成後會顯示成功幾位、失敗幾位。</li>
       </ol>
-      <p class="muted">批次加入的都是<b>隊員</b>；已在名單內的人不會被更動（管理員不會被改成隊員，名字也不會被換掉）。要有網路才能用。若有幾位失敗，畫面會列出是誰和原因，按 <b>重試失敗的</b> 就好。格式不對的請改好後再貼一次；信箱裡有 ' 或 &amp; 這類少見符號的，請用上面「加一位」的方式加入。一次最多加入 500 位。</p>
+      <p class="muted">批次加入只能加<b>隊員</b>或<b>學員</b>，不能加管理員；已在名單內的人不會被更動（管理員不會被改成隊員、隊員不會被改成學員，名字和到期日也不會被換掉）。要有網路才能用。若有幾位失敗，畫面會列出是誰和原因，按 <b>重試失敗的</b> 就好。格式不對的請改好後再貼一次；信箱裡有 ' 或 &amp; 這類少見符號的，請用上面「加一位」的方式加入。一次最多加入 500 位。</p>
     </article>
     <article class="step" id="s15">
       <div class="step-head"><span class="num">15</span><h3>備份案件資料、之後還原（管理員）</h3></div>
@@ -631,7 +631,7 @@ footer { margin-top: 40px; color: var(--muted); font-size: .9rem; text-align: ce
       <div class="step-head"><span class="num">16</span><h3>上課用的練習模式（學員帳號）</h3></div>
       <p>上課時，學員可以用自己的 Google 帳號登入，實際操作 App 的每個功能，但<b>完全看不到正式的搜救案件</b>。學員看到的是另一份<b>練習資料</b>，怎麼改都不會影響正式案件。</p>
       <ol class="do">
-        <li><b>管理員加學員</b>：⚙︎ 設定 → <span class="btnlike plain">管理成員與使用記錄</span>，填學員的 Gmail，選 <b>學員</b>，選「可以用到哪一天」（預設一週後），按 <span class="btnlike">加入成員</span>。過了那天學員就不能再用。</li>
+        <li><b>管理員加學員</b>：⚙︎ 設定 → <span class="btnlike plain">管理成員與使用記錄</span>，填學員的 Gmail，選 <b>學員</b>，選「可以用到哪一天」（預設一週後），按 <span class="btnlike">加入成員</span>。過了那天學員就不能再用。整班一起加：按 <span class="btnlike plain">批次加入成員…</span>，選 <b>學員</b> 和日期，把全班的 Gmail 貼上（見第 14 節）。</li>
         <li><b>先準備範例案件</b>：管理員或隊員到 <b>案件</b> 頁「同步與登入」，勾選 <b>練習模式</b>。這時畫面上方會出現橘色的 <span class="btnlike plain">練習</span>，新增的案件都會放進練習資料，學員就看得到。</li>
         <li><b>學員登入</b>：學員照第 3 步用 Google 登入，畫面上方一直會顯示 <span class="btnlike plain">練習</span>。</li>
         <li><b>上完課</b>：隊員把 <b>練習模式</b> 取消勾選，就回到正式案件。管理員在管理頁按 <span class="btnlike plain">清空練習資料…</span> 把練習案件全部刪掉，再把學員移出名單。</li>
@@ -665,7 +665,7 @@ footer { margin-top: 40px; color: var(--muted); font-size: .9rem; text-align: ce
     <details class="faq"><summary>按「以 Google 登入」後畫面空白、回不到 App？</summary><div><p>先回到 App 再按一次「以 Google 登入」。還是不行的話，到 ⚙︎ 設定 →「使用記錄」按 <span class="btnlike">複製／分享使用記錄</span>，貼給管理員。</p></div></details>
     <details class="faq"><summary>登入後顯示「不在成員名單內」？</summary><div><p>你的 Google 帳號還沒被加入。請把你的 Gmail 傳給管理員，加入名單後重新打開 App 就好。</p></div></details>
     <details class="faq"><summary>畫面上方出現「練習」，怎麼看不到正式案件？</summary><div><p>你的手機在<b>練習模式</b>（上課用）。到 <b>案件</b> →「同步與登入」，把 <b>練習模式</b> 取消勾選就會回來。如果你是學員帳號，就只看得到練習資料，這是正常的。</p></div></details>
-    <details class="faq"><summary>學員說「學員帳號已到期」？</summary><div><p>過了管理員設定的日期。請管理員用同一個 Gmail 再加一次學員，選新的日期就好。</p></div></details>
+    <details class="faq"><summary>學員說「學員帳號已到期」？</summary><div><p>過了管理員設定的日期。請管理員用「加一位」的方式，以同一個 Gmail 再加一次學員、選新的日期就好（批次加入會略過已在名單內的人，不會改到期日）。</p></div></details>
     <details class="faq"><summary>看不到最新的案件內容？</summary><div><p>有網路時會自動更新；如果還是沒有，到 <b>案件</b> →「同步與登入」按 <b>同步最新資料</b>。</p></div></details>
     <details class="faq"><summary>按「儲存並上傳」後說「已存在手機」？</summary><div><p>代表現在沒網路，資料已經先存在你的手機，不會不見。回到有網路的地方會自動上傳。</p></div></details>
     <details class="faq"><summary>航跡很多，怎麼分辨是哪一隊、哪一天的？</summary><div><p>按地圖右側 <b>圖層</b>，在航跡名稱下面的小按鈕標上隊伍與日期。標好之後，清單最上面可以依日期或隊伍篩選，也能一次把某一天、某一隊的航跡全部顯示或隱藏。</p><p class="muted">在 <b>任務</b> 頁的分組下面按「附軌跡檔」匯入的航跡，會自動標好那一隊。</p></div></details>

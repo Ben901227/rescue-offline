@@ -34,7 +34,8 @@ service cloud.firestore {
     // 成員名單：文件 ID 是小寫 email
     match /members/{email} {
       allow read: if isAdmin() || (signedIn() && email == myEmail());
-      // 批次加入（via == 'batch'）只能建立、不能修改：既有成員的角色與名字不會被批次蓋掉
+      // 批次加入（via == 'batch'）只能建立、不能修改：既有成員的角色與名字不會被批次蓋掉；
+      // 批次只能加隊員或學員，不能直接加管理員
       function validMember(email) {
         return isAdmin()
           && request.resource.data.role in ['admin', 'member', 'trainee']
@@ -43,10 +44,18 @@ service cloud.firestore {
           && email != OWNER();
       }
       allow create: if validMember(email)
-        && (request.resource.data.get('via', '') != 'batch' || request.resource.data.role == 'member');
+        && (request.resource.data.get('via', '') != 'batch' || request.resource.data.role == 'member'
+          // 批次加入的學員一定要有還沒過的到期日
+          || (request.resource.data.role == 'trainee' && request.resource.data.get('expiresAt', null) is timestamp
+              && request.resource.data.expiresAt > request.time));
       allow update: if validMember(email)
         && request.resource.data.get('via', '') != 'batch';
       allow delete: if isAdmin() && email != OWNER();
+      // 本人登入時記下自己的 Google 帳號名字（googleName），讓管理員認得是誰；只能改這一欄
+      allow update: if signedIn() && email == myEmail()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['googleName'])
+        && request.resource.data.googleName is string
+        && request.resource.data.googleName.size() <= 60;
     }
 
     // 案件：成員可讀寫，只有管理員能刪除。

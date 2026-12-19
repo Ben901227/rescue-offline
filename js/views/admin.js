@@ -87,9 +87,9 @@ export async function render(el, app) {
       ul.innerHTML = list
         .map(
           (m) => `<li>
-            <div style="flex:1;min-width:0"><b>${esc(m.name || m.email.split('@')[0])}</b> <span class="chip ${m.role === 'admin' ? 'warn' : m.role === 'trainee' ? 'practice' : 'muted'}">${ROLE[m.role] || m.role}</span>
+            <div style="flex:1;min-width:0"><b>${esc(m.name || m.googleName || m.email.split('@')[0])}</b>${!m.name && m.googleName ? ' <span class="muted small">（Google 名字）</span>' : ''} <span class="chip ${m.role === 'admin' ? 'warn' : m.role === 'trainee' ? 'practice' : 'muted'}">${ROLE[m.role] || m.role}</span>
               <br><span class="muted small mono">${esc(m.email)}</span>${m.role === 'trainee' ? `<br><span class="muted small">${esc(expiryText(m))}</span>` : ''}</div>
-            ${m.owner ? '<span class="muted small">第一位管理員</span>' : `${m.role === 'trainee' ? '' : `<button type="button" class="btn small" data-act="role" data-email="${esc(m.email)}" data-role="${m.role}" data-name="${esc(m.name || '')}">${m.role === 'admin' ? '改成隊員' : '設為管理員'}</button>`}
+            ${m.owner ? '<span class="muted small">第一位管理員</span>' : `${m.role === 'trainee' ? '' : `<button type="button" class="btn small" data-act="role" data-email="${esc(m.email)}" data-role="${m.role}" data-name="${esc(m.name || '')}" data-gname="${esc(m.googleName || '')}">${m.role === 'admin' ? '改成隊員' : '設為管理員'}</button>`}
               <button type="button" class="btn small danger" data-act="remove" data-email="${esc(m.email)}" aria-label="移除 ${esc(m.email)}">${icon('x')}</button>`}
           </li>`
         )
@@ -158,7 +158,7 @@ export async function render(el, app) {
         await removeMember(mail);
         toast('已移除');
       } else {
-        await setMember(mail, { role: b.dataset.role === 'admin' ? 'member' : 'admin', name: b.dataset.name });
+        await setMember(mail, { role: b.dataset.role === 'admin' ? 'member' : 'admin', name: b.dataset.name, googleName: b.dataset.gname });
         toast('已更新角色');
       }
       drawMembers();
@@ -194,12 +194,44 @@ export async function render(el, app) {
 // 批次加入：貼上文字或選檔 → 預覽（會新增／已在名單／格式不對／沒有 email）→ 確認後逐筆寫入並回報結果
 function batchSheet(onDone) {
   const s = sheet(`<h2>批次加入成員</h2>
-    <p class="muted small">一行一位，貼上 email 或選一個 CSV／文字檔。可以直接從試算表複製整欄或整列，同一行有名字會一起帶入。加入的都是<b>隊員</b>，已在名單內的人不會被更動。</p>
+    <p class="muted small">一行一位，貼上 email 或選一個 CSV／文字檔。可以直接從試算表複製整欄或整列，同一行有名字會一起帶入。已在名單內的人不會被更動。</p>
+    <div class="seg" role="group" aria-label="這批要加入成" style="margin-top:10px">
+      <button type="button" class="btn small" data-brole="member" aria-pressed="true">隊員</button>
+      <button type="button" class="btn small" data-brole="trainee" aria-pressed="false">學員</button>
+    </div>
+    <div class="fld" id="bExpiryFld" style="margin-top:10px" hidden><label for="bExpiry">這批學員可以用到哪一天</label><input type="date" id="bExpiry" min="${ymd(new Date())}"><small>學員只看得到上課用的練習資料，看不到正式案件。過了這天就不能再用</small></div>
     <div class="fld" style="margin-top:10px"><label for="bText">名冊文字</label><textarea id="bText" rows="6" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="王小明&#9;ming@example.com&#10;hua@example.com, 林小華"></textarea></div>
     <div class="btn-row" style="margin-top:10px"><button type="button" class="btn" id="bFile">選擇 CSV／文字檔</button><button type="button" class="btn primary" id="bPreview">預覽</button></div>
     <div id="bOut" class="stack" style="margin-top:12px" aria-live="polite"></div>`);
   const out = s.querySelector('#bOut');
   const text = s.querySelector('#bText');
+  // 這批的角色：隊員或學員（不能批次加管理員）。換角色後舊的預覽就不準了
+  let brole = 'member';
+  const exp = s.querySelector('#bExpiry');
+  const roleName = () => ROLE[brole];
+  s.querySelectorAll('[data-brole]').forEach((b) => {
+    b.onclick = () => {
+      if (b.disabled) return;
+      brole = b.dataset.brole;
+      s.querySelectorAll('[data-brole]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      s.querySelector('#bExpiryFld').hidden = brole !== 'trainee';
+      if (brole === 'trainee' && !exp.value) exp.value = defaultExpiry();
+      seq++;
+      if (out.innerHTML) out.innerHTML = '<p class="muted small">角色已更換，請重新按「預覽」。</p>';
+    };
+  });
+  exp.oninput = () => {
+    seq++;
+    if (out.querySelector('#bGo, #bWait')) out.innerHTML = '<p class="muted small">到期日已修改，請重新按「預覽」。</p>';
+  };
+  // 學員的到期日：沒填或是過去的日期就擋下，回傳 null
+  const expiry = () => {
+    if (brole !== 'trainee') return undefined;
+    if (!exp.value) return (out.innerHTML = warn('請選這批學員可以用到哪一天。')), null;
+    const d = endOfDay(exp.value);
+    if (d < new Date()) return (out.innerHTML = warn('到期日不能是過去的日期。')), null;
+    return d;
+  };
   const li = (m, extra = '') => `<li><div style="flex:1;min-width:0"><span class="mono small" style="overflow-wrap:anywhere">${esc(m.email)}</span>${m.name ? `<br><span class="muted small">${esc(m.name)}</span>` : ''}${extra}</div></li>`;
   const rawLi = (t) => `<li><span class="mono small" style="overflow-wrap:anywhere">${esc(t)}</span></li>`;
   const fold = (title, cls, items, open = false) =>
@@ -211,7 +243,7 @@ function batchSheet(onDone) {
       unavailable: '連不上伺服器',
     })[code] || code;
   const lock = (on) => {
-    for (const n of [text, s.querySelector('#bPreview'), s.querySelector('#bFile')]) n.disabled = on;
+    for (const n of [text, s.querySelector('#bPreview'), s.querySelector('#bFile'), exp, ...s.querySelectorAll('[data-brole]')]) n.disabled = on;
   };
   let seq = 0; // 每次預覽或改文字就 +1；比對名單回來時若已不是最新的就丟掉
   const warn = (msg) => `<p class="chip err" style="white-space:normal">${msg}</p>`;
@@ -221,17 +253,26 @@ function batchSheet(onDone) {
     return true;
   };
 
-  const write = async (entries) => {
+  // fixed：重試失敗的那幾位時沿用第一次寫入的角色與到期日，之後改了畫面上的選項也不影響
+  const write = async (entries, fixed) => {
     seq++;
     if (offline()) return;
+    const role = fixed ? fixed.role : brole;
+    const expiresAt = fixed ? fixed.expiresAt : expiry();
+    if (expiresAt === null) return;
+    const name = ROLE[role];
     out.innerHTML = `<p class="muted" id="bProg">寫入中… 0 / ${entries.length}</p>`;
     lock(true);
     let r;
     try {
-      r = await addMembers(entries, (done, total) => {
-        const p = out.querySelector('#bProg');
-        if (p) p.textContent = `寫入中… ${done} / ${total}`;
-      });
+      r = await addMembers(
+        entries,
+        (done, total) => {
+          const p = out.querySelector('#bProg');
+          if (p) p.textContent = `寫入中… ${done} / ${total}`;
+        },
+        { role, expiresAt }
+      );
     } catch (err) {
       out.innerHTML = `${warn(`沒有寫入任何資料：${navigator.onLine ? esc(err.message) : '目前離線，連上網路後再試。'}`)}
         <div class="btn-row"><button type="button" class="btn" id="bRetry">再試一次</button></div>`;
@@ -240,16 +281,16 @@ function batchSheet(onDone) {
     } finally {
       lock(false);
     }
-    out.innerHTML = `<p><b>成功加入 ${r.ok.length} 位</b>${r.failed.length ? `，<b>失敗 ${r.failed.length} 位</b>` : ''}${r.skipped.length ? `，${r.skipped.length} 位已在名單內而略過` : ''}。</p>
+    out.innerHTML = `<p><b>成功加入 ${r.ok.length} 位${name}</b>${r.failed.length ? `，<b>失敗 ${r.failed.length} 位</b>` : ''}${r.skipped.length ? `，${r.skipped.length} 位已在名單內而略過` : ''}。</p>
       ${fold('失敗', 'err', r.failed.map((f) => li(f, `<br><span class="small" style="color:var(--danger)">${esc(why(f.error))}</span>`)), true)}
       ${r.failed.length ? `<p class="muted small">顯示「連線逾時」的，連線恢復後可能仍會補寫進去；重試不會造成重複，也不會改到已在名單內的人。</p><div class="btn-row"><button type="button" class="btn primary" id="bRetry">重試失敗的 ${r.failed.length} 位</button></div>` : ''}
       <div class="btn-row"><button type="button" class="btn" id="bClose">完成</button></div>`;
     out.querySelector('#bClose').onclick = closeSheet;
     const retry = out.querySelector('#bRetry');
-    if (retry) retry.onclick = () => write(r.failed.map(({ email, name }) => ({ email, name })));
+    if (retry) retry.onclick = () => write(r.failed.map(({ email, name: n }) => ({ email, name: n })), { role, expiresAt });
     if (!r.failed.length) text.value = '';
     onDone();
-    toast(`成功 ${r.ok.length} 位${r.failed.length ? `、失敗 ${r.failed.length} 位` : ''}`, 4000);
+    toast(`成功加入 ${r.ok.length} 位${name}${r.failed.length ? `、失敗 ${r.failed.length} 位` : ''}`, 4000);
   };
 
   const preview = async () => {
@@ -266,6 +307,8 @@ function batchSheet(onDone) {
       return;
     }
     if (offline()) return;
+    const expiresAt = expiry();
+    if (expiresAt === null) return;
     out.innerHTML = '<p class="muted" id="bWait">比對現有名單中…</p>';
     let plan;
     try {
@@ -276,15 +319,15 @@ function batchSheet(onDone) {
       return;
     }
     if (mine !== seq) return;
-    out.innerHTML = `<p><b>會新增 ${plan.add.length} 位隊員</b>${parsed.duplicates ? `（已合併 ${parsed.duplicates} 筆重複）` : ''}</p>
+    out.innerHTML = `<p><b>會新增 ${plan.add.length} 位${roleName()}</b>${brole === 'trainee' ? `，可以用到 ${esc(exp.value)}` : ''}${parsed.duplicates ? `（已合併 ${parsed.duplicates} 筆重複）` : ''}</p>
       ${fold('會新增', 'ok', plan.add.map((m) => li(m)), plan.add.length <= 8)}
-      ${fold('已在名單內（略過，不更動）', 'muted', plan.existing.map((m) => li({ email: m.email })))}
+      ${fold(brole === 'trainee' ? '已在名單內（略過，不更動；已經是隊員的不會變成學員）' : '已在名單內（略過，不更動）', 'muted', plan.existing.map((m) => li({ email: m.email })))}
       ${skipped}
       ${
         plan.add.length > MAX_BATCH
           ? warn(`一次最多加入 ${MAX_BATCH} 位。請確認選的是名冊，或分成幾次貼上。`)
           : plan.add.length
-            ? `<div class="btn-row"><button type="button" class="btn primary" id="bGo">加入 ${plan.add.length} 位隊員</button></div>`
+            ? `<div class="btn-row"><button type="button" class="btn primary" id="bGo">加入 ${plan.add.length} 位${roleName()}</button></div>`
             : '<p class="muted">沒有需要新增的帳號。</p>'
       }`;
     const go = out.querySelector('#bGo');

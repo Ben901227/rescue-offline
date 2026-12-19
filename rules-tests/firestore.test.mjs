@@ -83,6 +83,19 @@ test('批次加入只能建立隊員，不能蓋掉既有成員', async () => {
   await assertFails(setDoc(doc(as(MEMBER), 'members', 'b3@example.com'), batch('x')));
 });
 
+test('批次加入學員：可以建立並帶到期日，不能蓋掉既有成員（不會把隊員降成學員）', async () => {
+  const stu = { role: 'trainee', name: '學員甲', via: 'batch', expiresAt: Timestamp.fromMillis(Date.now() + 86400000) };
+  await assertSucceeds(setDoc(doc(as(ADMIN), 'members', 's1@example.com'), stu));
+  await assertFails(setDoc(doc(as(ADMIN), 'members', MEMBER), stu));
+  await assertFails(setDoc(doc(as(ADMIN), 'members', 's1@example.com'), stu));
+  await assertFails(setDoc(doc(as(ADMIN), 'members', 's2@example.com'), { ...stu, expiresAt: '2099-01-01' }));
+  // 批次加入的學員一定要有還沒過的到期日
+  const { expiresAt, ...noExp } = stu;
+  await assertFails(setDoc(doc(as(ADMIN), 'members', 's4@example.com'), noExp));
+  await assertFails(setDoc(doc(as(ADMIN), 'members', 's5@example.com'), { ...stu, expiresAt: Timestamp.fromMillis(Date.now() - 1000) }));
+  await assertFails(setDoc(doc(as(TRAINEE), 'members', 's3@example.com'), stu));
+});
+
 test('被移出名單後立刻讀不到', async () => {
   await assertSucceeds(deleteDoc(doc(as(ADMIN), 'members', MEMBER)));
   await assertFails(getDoc(doc(as(MEMBER), 'cases', 'c1')));
@@ -250,6 +263,16 @@ test('還原備份：管理員照備份檔重建別人上傳的照片、握手�
   await assertFails(setDoc(doc(db, 'cases', 'c1', 'handshakes', handshakes[0].id), { ...handshakeDoc(handshakes[0], ADMIN, toBytes), name: '改名' }));
   // 上傳者照抄別人會被規則擋下
   await assertFails(setDoc(doc(db, 'cases', 'c1', 'photos', 'p2'), { ...photoDoc(photos[0], ADMIN, toBytes), by: MEMBER }));
+});
+
+test('本人只能改自己的 Google 名字這一欄，不能改角色、到期日或別人的', async () => {
+  await assertSucceeds(updateDoc(doc(as(MEMBER), 'members', MEMBER), { googleName: '王小明' }));
+  await assertSucceeds(updateDoc(doc(as(TRAINEE), 'members', TRAINEE), { googleName: '林小美' }));
+  await assertFails(updateDoc(doc(as(MEMBER), 'members', MEMBER), { googleName: '王小明', role: 'admin' }));
+  await assertFails(updateDoc(doc(as(TRAINEE), 'members', TRAINEE), { expiresAt: Timestamp.fromMillis(Date.now() + 9e10) }));
+  await assertFails(updateDoc(doc(as(MEMBER), 'members', ADMIN), { googleName: 'x' }));
+  await assertFails(updateDoc(doc(as(MEMBER), 'members', MEMBER), { googleName: 'x'.repeat(61) }));
+  await assertFails(setDoc(doc(as(STRANGER), 'members', STRANGER), { googleName: 'x' }));
 });
 
 test('學員：完全讀寫不到正式案件與其子資料', async () => {
