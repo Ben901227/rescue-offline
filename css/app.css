@@ -126,6 +126,10 @@ a.icon-btn { text-decoration: none; }
 .chip.ok { background: var(--ok-soft); color: var(--ok); }
 .chip.warn { background: var(--warn-soft); color: var(--warn); }
 .chip.muted { background: var(--surface-2); color: var(--muted); }
+/* 練習模式：上方的「練習」標籤與雲端卡片的說明，提醒現在看的不是正式案件 */
+.chip.practice { background: var(--accent); color: var(--accent-ink); }
+.chip[hidden] { display: none; }
+.practice-note { padding: 10px 12px; border-radius: 10px; background: var(--warn-soft); color: var(--text); font-size: .875rem; }
 
 /* 主內容 */
 main {

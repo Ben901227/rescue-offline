@@ -1,6 +1,6 @@
 // 照片：手機上先壓縮（長邊 1280px、約 300KB 內＋縮圖），存在 Firestore 的 cases/{id}/photos。
 // 看過或同步過的照片留在手機的離線快取，沒網路也能看。
-import { fs, email, state } from './cloud.js';
+import { fs, email, state, casesRoot } from './cloud.js';
 import { esc, pickFiles, toast, ask, sheet, closeSheet } from './ui.js';
 import { icon } from './icons.js';
 import * as log from './log.js';
@@ -78,7 +78,7 @@ export async function addPhoto(caseId, file, { kind = 'scene', caption = '', lat
     created: new Date().toISOString(),
   };
   // 離線時 Firestore 會排隊，連線後送出
-  const p = setDoc(doc(fs, 'cases', caseId, 'photos', id), data);
+  const p = setDoc(doc(fs, casesRoot(), caseId, 'photos', id), data);
   if (navigator.onLine) {
     await Promise.race([p, new Promise((r) => setTimeout(r, 20000))]);
   } else {
@@ -91,7 +91,7 @@ export async function addPhoto(caseId, file, { kind = 'scene', caption = '', lat
 export async function listPhotos(caseId) {
   if (!state.user) return [];
   try {
-    const snap = await getDocs(query(collection(fs, 'cases', caseId, 'photos'), orderBy('created')));
+    const snap = await getDocs(query(collection(fs, casesRoot(), caseId, 'photos'), orderBy('created')));
     return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
   } catch (e) {
     log.warn('照片', '讀取照片失敗', e.message);
@@ -101,20 +101,20 @@ export async function listPhotos(caseId) {
 
 // 匯出存檔用：讀不到就丟出錯誤（不像 listPhotos 回傳空陣列），並告訴呼叫端是不是離線快取（可能不完整）
 export async function listPhotosForExport(caseId) {
-  const snap = await getDocs(query(collection(fs, 'cases', caseId, 'photos'), orderBy('created')));
+  const snap = await getDocs(query(collection(fs, casesRoot(), caseId, 'photos'), orderBy('created')));
   return { list: snap.docs.map((d) => ({ id: d.id, ...d.data() })), fromCache: snap.metadata.fromCache };
 }
 
 // 標成敏感照片（遺體、傷勢等）：縮圖與大圖都先遮住，要看的人再點一下。只改這個欄位，圖片本身不動。
 export async function setSensitive(caseId, id, on) {
-  const p = setDoc(doc(fs, 'cases', caseId, 'photos', id), { sensitive: !!on }, { merge: true });
+  const p = setDoc(doc(fs, casesRoot(), caseId, 'photos', id), { sensitive: !!on }, { merge: true });
   if (navigator.onLine) await Promise.race([p, new Promise((r) => setTimeout(r, 20000))]);
   else p.catch((e) => log.warn('照片', '敏感標記更新失敗', e.message));
   log.info('照片', on ? '標為敏感照片' : '取消敏感標記', id);
 }
 
 export async function deletePhoto(caseId, id) {
-  await deleteDoc(doc(fs, 'cases', caseId, 'photos', id));
+  await deleteDoc(doc(fs, casesRoot(), caseId, 'photos', id));
   log.info('照片', '刪除照片', id);
 }
 

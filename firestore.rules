@@ -3,6 +3,8 @@ rules_version = '2';
 // 搜救資訊 App 的資料權限。
 // 只有 members 名單裡的 Google 帳號能讀寫案件；管理員管理名單、看全部使用記錄。
 // 第一位管理員寫死在 OWNER，避免名單是空的時候沒人能進來。
+// 上課用的「學員」（role == 'trainee'）只能讀寫練習資料 trainingCases，永遠碰不到正式案件 cases；
+// 名單上可以設到期時間 expiresAt，過期後學員什麼都讀不到。
 service cloud.firestore {
   match /databases/{database}/documents {
     function OWNER() { return 'ben901227@gmail.com'; }
@@ -15,58 +17,82 @@ service cloud.firestore {
     function myEmail() { return request.auth.token.email.lower(); }
     function memberDoc() { return /databases/$(database)/documents/members/$(myEmail()); }
     function isOwner() { return signedIn() && myEmail() == OWNER(); }
-    function isMember() { return isOwner() || (signedIn() && exists(memberDoc())); }
-    function isAdmin() { return isOwner() || (signedIn() && exists(memberDoc()) && get(memberDoc()).data.role == 'admin'); }
+    function myRole() { return get(memberDoc()).data.role; }
+    // 正式隊員（隊員或管理員）。學員雖然在名單上，但不算
+    function isMember() { return isOwner() || (signedIn() && exists(memberDoc()) && myRole() in ['admin', 'member']); }
+    function isAdmin() { return isOwner() || (signedIn() && exists(memberDoc()) && myRole() == 'admin'); }
+    function isTrainee() {
+      return signedIn() && exists(memberDoc()) && myRole() == 'trainee'
+        && (get(memberDoc()).data.get('expiresAt', null) == null || request.time < get(memberDoc()).data.expiresAt);
+    }
+    // 能用案件資料的人：正式案件只有隊員；練習資料隊員和學員都能用。其他集合一律不在這裡開放
+    function canUse(root) {
+      return (root == 'cases' && isMember())
+        || (root == 'trainingCases' && (isMember() || isTrainee()));
+    }
 
     // 成員名單：文件 ID 是小寫 email
     match /members/{email} {
       allow read: if isAdmin() || (signedIn() && email == myEmail());
-      // 批次加入（via == 'batch'）只能建立、不能修改：既有成員的角色與名字不會被批次蓋掉
+      // 批次加入（via == 'batch'）只能建立、不能修改：既有成員的角色與名字不會被批次蓋掉；
+      // 批次只能加隊員或學員，不能直接加管理員
       function validMember(email) {
         return isAdmin()
-          && request.resource.data.role in ['admin', 'member']
+          && request.resource.data.role in ['admin', 'member', 'trainee']
+          && (request.resource.data.get('expiresAt', null) == null || request.resource.data.expiresAt is timestamp)
           && email == email.lower()
           && email != OWNER();
       }
       allow create: if validMember(email)
-        && (request.resource.data.get('via', '') != 'batch' || request.resource.data.role == 'member');
+        && (request.resource.data.get('via', '') != 'batch' || request.resource.data.role == 'member'
+          // 批次加入的學員一定要有還沒過的到期日
+          || (request.resource.data.role == 'trainee' && request.resource.data.get('expiresAt', null) is timestamp
+              && request.resource.data.expiresAt > request.time));
       allow update: if validMember(email)
         && request.resource.data.get('via', '') != 'batch';
       allow delete: if isAdmin() && email != OWNER();
+      // 本人登入時記下自己的 Google 帳號名字（googleName），讓管理員認得是誰；只能改這一欄
+      allow update: if signedIn() && email == myEmail()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['googleName'])
+        && request.resource.data.googleName is string
+        && request.resource.data.googleName.size() <= 60;
     }
 
-    // 案件：成員可讀寫，只有管理員能刪除
-    match /cases/{caseId} {
-      allow read: if isMember();
-      allow create, update: if isMember()
+    // 案件：成員可讀寫，只有管理員能刪除。
+    // {root} 是 cases（正式）或 trainingCases（練習），兩邊規則相同，誰能用由 canUse(root) 決定；
+    // 其他最上層集合（members、logs）的 canUse 一定是 false，不會因為這段多開權限。
+    // 所以這段裡每一條 allow 都必須先檢查 canUse(root)（包括管理員刪除），否則會連到 members、logs
+    match /{root}/{caseId} {
+      allow read: if canUse(root);
+      allow create, update: if canUse(root)
         && request.resource.data.id == caseId
         && request.resource.data.meta.name is string
         && request.resource.data.meta.name.size() > 0;
-      allow delete: if isAdmin();
+      allow delete: if canUse(root) && isAdmin();
 
       // 搜救路線：每條一份，避免多人同時編輯互相覆蓋
       match /routes/{routeId} {
-        allow read: if isMember();
-        allow create, update: if isMember()
+        allow read: if canUse(root);
+        allow create, update: if canUse(root)
           && request.resource.data.points is list
           && request.resource.data.points.size() >= 2
           && request.resource.data.points.size() <= 2000;
-        allow delete: if isMember();
+        allow delete: if canUse(root);
       }
 
       // 照片：壓縮圖與縮圖直接存在文件裡（bytes），限制大小避免塞爆
       match /photos/{photoId} {
-        allow read: if isMember();
-        allow create: if isMember()
+        allow read: if canUse(root);
+        allow create: if canUse(root)
           && request.resource.data.image is bytes
           && request.resource.data.image.size() <= 700 * 1024
           && request.resource.data.thumb is bytes
           && request.resource.data.thumb.size() <= 80 * 1024
           && request.resource.data.by == myEmail();
-        allow update: if isMember()
+        allow update: if canUse(root)
           && request.resource.data.image == resource.data.image
           && request.resource.data.thumb == resource.data.thumb;
-        allow delete: if isAdmin() || (isMember() && resource.data.by == myEmail());
+        allow delete: if canUse(root) && (isAdmin() || resource.data.by == myEmail());
       }
 
       // 握手範圍（基地台視域）：遮罩壓縮後存在文件裡；成員可新增，只有管理員能刪除。
@@ -76,17 +102,17 @@ service cloud.firestore {
           return !('at' in d) || d.at == null
             || (d.at is string && d.at.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$'));
         }
-        allow read: if isMember();
-        allow create: if isMember()
+        allow read: if canUse(root);
+        allow create: if canUse(root)
           && request.resource.data.mask is bytes
           && request.resource.data.mask.size() <= 700 * 1024
           && request.resource.data.name is string
           && validAt(request.resource.data)
           && request.resource.data.by == myEmail();
-        allow update: if isMember()
+        allow update: if canUse(root)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['at'])
           && validAt(request.resource.data);
-        allow delete: if isAdmin();
+        allow delete: if canUse(root) && isAdmin();
       }
 
       // 匯入的航跡：上傳前已精簡到 1 萬點內；只能改顏色、隊伍、日期，只有上傳者或管理員能刪
@@ -97,25 +123,25 @@ service cloud.firestore {
             && (!('team' in d) || (d.team is string && d.team.size() <= 60))
             && (!('date' in d) || (d.date is string && d.date.matches('^([0-9]{4}-[0-9]{2}-[0-9]{2})?$')));
         }
-        allow read: if isMember();
-        allow create: if isMember()
+        allow read: if canUse(root);
+        allow create: if canUse(root)
           && request.resource.data.name is string
           && request.resource.data.data is map
           && request.resource.data.pointCount is int
           && request.resource.data.pointCount <= 10000
           && request.resource.data.by == myEmail()
           && trackTagsOk(request.resource.data);
-        allow update: if isMember()
+        allow update: if canUse(root)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['color', 'team', 'date'])
           && trackTagsOk(request.resource.data);
-        allow delete: if isAdmin() || (isMember() && resource.data.by == myEmail());
+        allow delete: if canUse(root) && (isAdmin() || resource.data.by == myEmail());
       }
     }
 
     // 使用記錄：每支手機一份；只能寫自己的，管理員能看全部
     match /logs/{deviceKey} {
-      allow read: if isAdmin() || (isMember() && resource.data.account == myEmail());
-      allow create, update: if isMember()
+      allow read: if isAdmin() || ((isMember() || isTrainee()) && resource.data.account == myEmail());
+      allow create, update: if (isMember() || isTrainee())
         && request.resource.data.account == myEmail()
         && request.resource.data.text is string
         && request.resource.data.text.size() <= 300 * 1024

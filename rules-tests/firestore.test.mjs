@@ -3,7 +3,7 @@ import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
-import { doc, getDoc, setDoc, updateDoc, deleteDoc, Bytes } from 'firebase/firestore';
+import { doc, getDoc, getDocs, collection, setDoc, updateDoc, deleteDoc, Bytes, Timestamp } from 'firebase/firestore';
 import { encode } from '../js/lib/fsCodec.js';
 import { buildCaseBackup, parseBackup, trackToJson, handshakeToJson, photoToJson, trackDoc, handshakeDoc, photoDoc } from '../js/lib/caseBackup.js';
 
@@ -11,6 +11,8 @@ const OWNER = 'ben901227@gmail.com';
 const ADMIN = 'admin2@example.com';
 const MEMBER = 'member@example.com';
 const STRANGER = 'stranger@example.com';
+const TRAINEE = 'trainee@example.com';
+const EXPIRED = 'expired@example.com';
 
 let env;
 const as = (email, verified = true) => env.authenticatedContext(email, { email, email_verified: verified }).firestore();
@@ -30,7 +32,10 @@ beforeEach(async () => {
     const db = ctx.firestore();
     await setDoc(doc(db, 'members', ADMIN), { role: 'admin' });
     await setDoc(doc(db, 'members', MEMBER), { role: 'member' });
+    await setDoc(doc(db, 'members', TRAINEE), { role: 'trainee', expiresAt: Timestamp.fromMillis(Date.now() + 86400000) });
+    await setDoc(doc(db, 'members', EXPIRED), { role: 'trainee', expiresAt: Timestamp.fromMillis(Date.now() - 1000) });
     await setDoc(doc(db, 'cases', 'c1'), caseData);
+    await setDoc(doc(db, 'trainingCases', 't1'), { id: 't1', meta: { name: '練習案' } });
     await setDoc(doc(db, 'logs', 'member-dev1'), { account: MEMBER, text: 'x' });
   });
 });
@@ -76,6 +81,19 @@ test('批次加入只能建立隊員，不能蓋掉既有成員', async () => {
   // 批次加入的人，之後仍可用一般方式改角色
   await assertSucceeds(setDoc(doc(as(ADMIN), 'members', 'b1@example.com'), { role: 'admin', name: '新隊員' }));
   await assertFails(setDoc(doc(as(MEMBER), 'members', 'b3@example.com'), batch('x')));
+});
+
+test('批次加入學員：可以建立並帶到期日，不能蓋掉既有成員（不會把隊員降成學員）', async () => {
+  const stu = { role: 'trainee', name: '學員甲', via: 'batch', expiresAt: Timestamp.fromMillis(Date.now() + 86400000) };
+  await assertSucceeds(setDoc(doc(as(ADMIN), 'members', 's1@example.com'), stu));
+  await assertFails(setDoc(doc(as(ADMIN), 'members', MEMBER), stu));
+  await assertFails(setDoc(doc(as(ADMIN), 'members', 's1@example.com'), stu));
+  await assertFails(setDoc(doc(as(ADMIN), 'members', 's2@example.com'), { ...stu, expiresAt: '2099-01-01' }));
+  // 批次加入的學員一定要有還沒過的到期日
+  const { expiresAt, ...noExp } = stu;
+  await assertFails(setDoc(doc(as(ADMIN), 'members', 's4@example.com'), noExp));
+  await assertFails(setDoc(doc(as(ADMIN), 'members', 's5@example.com'), { ...stu, expiresAt: Timestamp.fromMillis(Date.now() - 1000) }));
+  await assertFails(setDoc(doc(as(TRAINEE), 'members', 's3@example.com'), stu));
 });
 
 test('被移出名單後立刻讀不到', async () => {
@@ -245,4 +263,68 @@ test('還原備份：管理員照備份檔重建別人上傳的照片、握手�
   await assertFails(setDoc(doc(db, 'cases', 'c1', 'handshakes', handshakes[0].id), { ...handshakeDoc(handshakes[0], ADMIN, toBytes), name: '改名' }));
   // 上傳者照抄別人會被規則擋下
   await assertFails(setDoc(doc(db, 'cases', 'c1', 'photos', 'p2'), { ...photoDoc(photos[0], ADMIN, toBytes), by: MEMBER }));
+});
+
+test('本人只能改自己的 Google 名字這一欄，不能改角色、到期日或別人的', async () => {
+  await assertSucceeds(updateDoc(doc(as(MEMBER), 'members', MEMBER), { googleName: '王小明' }));
+  await assertSucceeds(updateDoc(doc(as(TRAINEE), 'members', TRAINEE), { googleName: '林小美' }));
+  await assertFails(updateDoc(doc(as(MEMBER), 'members', MEMBER), { googleName: '王小明', role: 'admin' }));
+  await assertFails(updateDoc(doc(as(TRAINEE), 'members', TRAINEE), { expiresAt: Timestamp.fromMillis(Date.now() + 9e10) }));
+  await assertFails(updateDoc(doc(as(MEMBER), 'members', ADMIN), { googleName: 'x' }));
+  await assertFails(updateDoc(doc(as(MEMBER), 'members', MEMBER), { googleName: 'x'.repeat(61) }));
+  await assertFails(setDoc(doc(as(STRANGER), 'members', STRANGER), { googleName: 'x' }));
+});
+
+test('學員：完全讀寫不到正式案件與其子資料', async () => {
+  const t = as(TRAINEE);
+  await assertFails(getDoc(doc(t, 'cases', 'c1')));
+  await assertFails(getDocs(collection(t, 'cases')));
+  await assertFails(setDoc(doc(t, 'cases', 'c9'), { id: 'c9', meta: { name: 'x' } }));
+  await assertFails(getDocs(collection(t, 'cases', 'c1', 'routes')));
+  await assertFails(getDocs(collection(t, 'cases', 'c1', 'photos')));
+  await assertFails(getDocs(collection(t, 'cases', 'c1', 'handshakes')));
+  await assertFails(getDocs(collection(t, 'cases', 'c1', 'tracks')));
+  await assertFails(setDoc(doc(t, 'cases', 'c1', 'routes', 'r1'), { points: [{ lat: 0, lng: 0 }, { lat: 1, lng: 1 }] }));
+});
+
+test('學員：可讀寫練習案件與路線，但不能刪案件、看不到成員名單與別人的記錄', async () => {
+  const t = as(TRAINEE);
+  await assertSucceeds(getDocs(collection(t, 'trainingCases')));
+  await assertSucceeds(setDoc(doc(t, 'trainingCases', 't2'), { id: 't2', meta: { name: '學員的案' } }));
+  await assertSucceeds(setDoc(doc(t, 'trainingCases', 't1', 'routes', 'r1'), { points: [{ lat: 0, lng: 0 }, { lat: 1, lng: 1 }] }));
+  await assertSucceeds(setDoc(doc(t, 'trainingCases', 't1', 'tracks', 'k1'), { name: 'a', data: {}, pointCount: 2, by: TRAINEE }));
+  await assertFails(deleteDoc(doc(t, 'trainingCases', 't1')));
+  await assertFails(getDoc(doc(t, 'members', MEMBER)));
+  await assertSucceeds(getDoc(doc(t, 'members', TRAINEE)));
+  await assertFails(getDoc(doc(t, 'logs', 'member-dev1')));
+  await assertSucceeds(setDoc(doc(t, 'logs', 'trainee-dev1'), { account: TRAINEE, text: 'x' }));
+});
+
+test('學員：過期後什麼都讀不到；沒有到期時間的學員一直可用', async () => {
+  await assertFails(getDoc(doc(as(EXPIRED), 'trainingCases', 't1')));
+  await assertFails(setDoc(doc(as(EXPIRED), 'logs', 'exp-dev1'), { account: EXPIRED, text: 'x' }));
+  await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'members', 'open@example.com'), { role: 'trainee' }));
+  await assertSucceeds(getDoc(doc(as('open@example.com'), 'trainingCases', 't1')));
+  await assertFails(getDoc(doc(as('open@example.com'), 'cases', 'c1')));
+});
+
+test('練習資料：隊員與管理員都能用，管理員能刪；非成員不行', async () => {
+  await assertSucceeds(getDoc(doc(as(MEMBER), 'trainingCases', 't1')));
+  await assertFails(deleteDoc(doc(as(MEMBER), 'trainingCases', 't1')));
+  await assertFails(getDoc(doc(as(STRANGER), 'trainingCases', 't1')));
+  await assertSucceeds(deleteDoc(doc(as(ADMIN), 'trainingCases', 't1')));
+  // 其他沒列出的最上層集合一律不開放
+  await assertFails(getDoc(doc(as(ADMIN), 'whatever', 'x')));
+  await assertFails(setDoc(doc(as(MEMBER), 'whatever', 'x'), { id: 'x', meta: { name: 'x' } }));
+});
+
+test('成員名單：管理員能加學員並設到期時間；案件規則不會讓人刪到成員名單或記錄', async () => {
+  await assertSucceeds(setDoc(doc(as(ADMIN), 'members', 'stu@example.com'), { role: 'trainee', expiresAt: Timestamp.fromMillis(Date.now() + 1000) }));
+  await assertFails(setDoc(doc(as(ADMIN), 'members', 'stu2@example.com'), { role: 'trainee', expiresAt: 'tomorrow' }));
+  await assertFails(setDoc(doc(as(TRAINEE), 'members', TRAINEE), { role: 'member' }));
+  // 管理員也不能透過案件那段規則刪掉第一位管理員
+  await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'members', OWNER), { role: 'admin' }));
+  await assertFails(deleteDoc(doc(as(ADMIN), 'members', OWNER)));
+  await assertSucceeds(deleteDoc(doc(as(ADMIN), 'logs', 'member-dev1')));
+  await assertFails(deleteDoc(doc(as(MEMBER), 'logs', 'member-dev1')));
 });

@@ -208,3 +208,8 @@ test('名字：引號裡的逗號不切開；欄位標題與角色不當名字',
     { email: 'n@example.com', name: '' },
   ]);
 });
+
+test('角色欄寫「學員」或 trainee 不會被當成名字', () => {
+  const r = parseMemberText('s@example.com,學員,林小美\nTrainee\tt@example.com');
+  assert.deepEqual(r.entries, [{ email: 's@example.com', name: '林小美' }, { email: 't@example.com', name: '' }]);
+});

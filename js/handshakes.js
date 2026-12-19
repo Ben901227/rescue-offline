@@ -2,14 +2,14 @@
 // 每筆可以有連線時間 at（手機實際握手的時間），清單依時間排序；地圖上逐筆上色或聯集顯示。
 // 手機離線時從 Firestore 快取讀。
 // 讀 TIFF、算視域都在 handshakeWorker.js 背景執行緒做。
-import { fs, email } from './cloud.js';
+import { fs, email, casesRoot } from './cloud.js';
 import { encodeBits, decodeBits } from './lib/mask.js';
 import { wgs84ToTwd97, twd97ToWgs84 } from './lib/twd97.js';
 import { sortHandshakes } from './lib/handshakeOrder.js';
 import * as log from './log.js';
 import { collection, doc, setDoc, deleteDoc, onSnapshot, query, orderBy, Bytes } from '../vendor/firebase/firebase.js';
 
-const col = (caseId) => collection(fs, 'cases', caseId, 'handshakes');
+const col = (caseId) => collection(fs, casesRoot(), caseId, 'handshakes');
 
 export function listenHandshakes(caseId, cb) {
   let seq = 0;

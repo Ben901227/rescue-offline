@@ -142,7 +142,9 @@ window.addEventListener('cloud-data', () => SAFE_RERENDER.includes(currentTab())
 let lastCloud = '';
 let lastRole = cloud.state.role;
 cloud.onChange((s) => {
-  const key = `${s.user?.email}|${s.role}|${s.status}|${cloud.loginMsg}`;
+  // 練習模式（學員、或隊員打開練習模式）：上方一直顯示「練習」
+  document.getElementById('practiceChip').hidden = !(s.user && s.role && cloud.inPractice());
+  const key = `${s.user?.email}|${s.role}|${s.status}|${s.practice}|${cloud.loginMsg}`;
   if (key === lastCloud) return;
   lastCloud = key;
   // 管理員頁面在角色讀到之前會先顯示「只有管理員」，角色確定後重畫
