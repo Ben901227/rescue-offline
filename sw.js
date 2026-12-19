@@ -1,5 +1,5 @@
 // 改了任何 App 檔案就把版本號 +1，手機下次連線時會更新快取。
-const VERSION = 'v0.0.52';
+const VERSION = 'v0.0.53';
 const SHELL_CACHE = `shell-${VERSION}`;
 const TILE_CACHE = 'tiles-v1';
 const TILE_HOSTS = ['tile.happyman.idv.tw', 'wmts.nlsc.gov.tw'];
@@ -32,6 +32,7 @@ const SHELL = [
   'js/handshakeLayer.js',
   'js/lib/handshakeOrder.js',
   'js/lib/viewshed.js',
+  'js/lib/terrarium.js',
   'js/lib/mask.js',
   'vendor/geotiff/geotiff.js',
   'js/lib/fsCodec.js',

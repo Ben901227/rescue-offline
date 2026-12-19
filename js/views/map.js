@@ -12,10 +12,11 @@ import { subscribe } from '../geo.js';
 import { pinnedLabel, foundLinks, ringsOf, showRings, RING_PALETTE, ringColor, KEY_POINTS, focusMarker } from '../lib/mapLabels.js';
 import { caseMarkers, setMarkerCoords, clearMarkerCoords, addPoint, deletePoint, TYPE_LABEL, fmtDist } from '../markers.js';
 import { BASEMAPS, tileUrls, downloadTiles, cachedTileCount, clearTiles } from '../tiles.js';
-import { listenHandshakes, addHandshake, setHandshakeAt, deleteHandshake, readTiff, computeFromDem } from '../handshakes.js';
+import { listenHandshakes, addHandshake, setHandshakeAt, deleteHandshake, readTiff, computeViewshed } from '../handshakes.js';
 import { normalizeAt, fmtAt, handshakeColor, hexToRgb, UNION_COLOR } from '../lib/handshakeOrder.js';
 import { createHandshakeLayer } from '../handshakeLayer.js';
 import { VIEWSHED_DEFAULTS } from '../lib/viewshed.js';
+import { MAX_DISTANCE } from '../lib/terrarium.js';
 import { TRACK_COLORS, trackColorAt, shortDate, cleanTeam, cleanDate, filterTracks, tagOptions, commonTags, NONE } from '../lib/trackTags.js';
 import { canShareTracks, pickTrackFiles, importTrackFiles, importMessage } from '../tracks.js';
 
@@ -959,40 +960,34 @@ export async function render(el, app) {
   }
 
   function computeHandshake() {
-    let dem = null;
     const d = VIEWSHED_DEFAULTS;
     const s = sheet(`
       <h2>計算握手範圍</h2>
-      <p class="muted small">用 DEM 算基地台看得到的範圍（同 QGIS 視域分析）。請在電腦上操作。</p>
+      <p class="muted small">用線上地形資料算基地台看得到的範圍（同 QGIS 視域分析），需要網路。</p>
       <div class="fld"><label for="hsName">名稱</label><input type="text" id="hsName" placeholder="例如：中華電信 某某基地台"></div>
       ${atField()}
       <div class="fld"><label for="hsStation">基地台座標</label><input type="text" id="hsStation" placeholder="緯度, 經度 或 TWD97"></div>
       <div class="fld"><label for="hsOh">觀測者高度（m）</label><input type="number" id="hsOh" value="${d.observerHeight}" min="0" step="any"></div>
       <div class="fld"><label for="hsTh">目標高度（m）</label><input type="number" id="hsTh" value="${d.targetHeight}" min="0" step="any"></div>
-      <div class="fld"><label for="hsMd">最大距離（km）</label><input type="number" id="hsMd" value="${d.maxDistance / 1000}" min="0.1" step="any"></div>
-      <div class="fld"><button class="btn" id="hsDem">選擇 DEM 檔</button> <span class="small" id="hsDemName">尚未選擇（內政部 20 m DEM，TWD97 GeoTIFF）</span></div>
+      <div class="fld"><label for="hsMd">最大距離（km）</label><input type="number" id="hsMd" value="${d.maxDistance / 1000}" min="0.1" max="${MAX_DISTANCE / 1000}" step="any"></div>
+      <p class="muted small">地形資料：Mapzen（SRTM 30 m）。比內政部 20 m DEM 粗，山頂和稜線被磨平，山區算出來的範圍通常比 QGIS 大；要精確請用 QGIS 算好再匯入 TIFF。</p>
       <p class="small" id="hsMsg"></p>
       <div class="btn-row" style="margin-top:12px"><button class="btn primary" id="hsRun">${icon('cloud')}計算並上傳</button></div>`);
-    s.querySelector('#hsDem').onclick = async () => {
-      const f = await pickFile('.tif,.tiff,image/tiff');
-      if (!f) return;
-      dem = f;
-      s.querySelector('#hsDemName').textContent = `${f.name}（${Math.round(f.size / 1048576)} MB）`;
-    };
     s.querySelector('#hsRun').onclick = async () => {
       const name = s.querySelector('#hsName').value.trim() || '握手範圍';
       const station = readStation(s.querySelector('#hsStation').value);
       if (!station) return toast(station === null ? '請輸入基地台座標' : '座標格式看不懂');
-      if (!dem) return toast('請先選擇 DEM 檔');
       const at = readAt(s);
       if (at === undefined) return;
       const params = { observerHeight: +s.querySelector('#hsOh').value, targetHeight: +s.querySelector('#hsTh').value, maxDistance: +s.querySelector('#hsMd').value * 1000 };
       if (!(params.observerHeight >= 0 && params.targetHeight >= 0 && params.maxDistance > 0)) return toast('高度與距離請填正數');
+      if (params.maxDistance > MAX_DISTANCE) return toast(`最大距離不能超過 ${MAX_DISTANCE / 1000} km`);
+      if (!navigator.onLine) return toast('計算需要網路（要下載地形資料），請連上網路再試');
       const run = s.querySelector('#hsRun');
       const msg = s.querySelector('#hsMsg');
       run.disabled = true;
       try {
-        const r = await computeFromDem(dem, station, params, (text) => (msg.textContent = text));
+        const r = await computeViewshed(station, params, (text) => (msg.textContent = text));
         if (!s.isConnected) return;
         msg.textContent = '上傳中…';
         if (await saveHandshake({ name, at, source: 'compute', station: { lat: station.lat, lng: station.lng }, params, grid: r.grid, bits: r.bits })) return;
