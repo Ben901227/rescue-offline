@@ -566,8 +566,9 @@ footer { margin-top: 40px; color: var(--muted); font-size: .9rem; text-align: ce
       <p><b>加入握手範圍</b>（在同一個「握手範圍」區塊，成員都可以）</p>
       <ol class="do">
         <li><b>已經用 QGIS 算好</b>：按 <span class="btnlike plain">匯入 TIFF</span>，選算好的 TIFF 檔。基地台座標會自動填 TIFF 的中心點，<b>連線時間</b>填手機實際連上這座基地台的時間（可以先不填），確認後按 <span class="btnlike">儲存並上傳</span>。</li>
-        <li><b>沒有 GIS 軟體</b>：在<b>電腦</b>上按 <span class="btnlike plain">計算</span>，輸入基地台座標（經緯度或 TWD97 都可以）和連線時間（可以先不填），按 <span class="btnlike plain">選擇 DEM 檔</span> 選內政部 20 m DEM（TWD97 的 GeoTIFF 檔，約 750 MB），再按 <span class="btnlike">計算並上傳</span>。約幾秒鐘就算好。</li>
-        <li>高度和距離預設是觀測者 1 m、目標 1 m、最大 30 km，和 QGIS 的做法一樣，一般不用改。</li>
+        <li><b>沒有 GIS 軟體</b>：在<b>有網路</b>的地方按 <span class="btnlike plain">計算</span>，輸入基地台座標（經緯度或 TWD97 都可以）和連線時間（可以先不填），再按 <span class="btnlike">計算並上傳</span>。App 會自動下載那一帶的地形資料（30 km 約 4 MB），大約十秒內算好，手機也可以用。</li>
+        <li>「計算」用的地形資料是 <b>Mapzen（SRTM 30 m）</b>，比內政部 20 m DEM 粗，山頂和稜線被磨平，<b>山區算出來的範圍通常比 QGIS 大一些</b>。座標落在海上會擋下來，請檢查經緯度有沒有對調。需要精確結果時，請用 QGIS 加內政部 DEM 算好，再用 <span class="btnlike plain">匯入 TIFF</span>。</li>
+        <li>高度和距離預設是觀測者 1 m、目標 1 m、最大 30 km（最多 40 km），和 QGIS 的做法一樣，一般不用改。<b>觀測者高度</b>是基地台天線離地面多高，<b>目標高度</b>是失聯者手機離地面多高，都不是海拔。</li>
         <li><b>事後補或改連線時間</b>：按那一筆旁邊的 <span class="btnlike plain">時間</span>，填好按 <span class="btnlike">儲存</span>（成員都可以；名稱和範圍本身不能改）。清單會依連線時間重新排序、編號；<b>沒填時間的排在最後</b>。以前加入、沒有連線時間的資料照常顯示，也可以這樣補上。</li>
       </ol>
       <p class="muted">算好或匯入後全隊會自動收到。要刪除某一筆，請管理員按那一筆旁邊的 <b>刪除</b>。</p>

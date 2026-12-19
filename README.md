@@ -27,7 +27,7 @@
 - 可通訊／訊號點以金黃色方形記號顯示。
 - 畫搜救路線（可離線），指定隊伍與顏色，上傳全隊共享，可匯出 GPX。
 - 匯入 GPX／KML 航跡（可一次多檔，自動精簡到 1 萬點內，分享給全隊），可改顏色、標隊伍與日期，依日期或隊伍篩選、整組顯示或隱藏。
-- 握手範圍（基地台視域）：匯入 QGIS 算好的 TIFF，或用 DEM 在瀏覽器裡計算；每筆有連線時間，依時間排序、各自上色與開關，也可切換成全部聯集。
+- 握手範圍（基地台視域）：匯入 QGIS 算好的 TIFF，或用線上地形資料（Mapzen）在瀏覽器裡計算；每筆有連線時間，依時間排序、各自上色與開關，也可切換成全部聯集。
 
 **定位**
 - GPS 座標（經緯度、TWD97、精度、高度），一鍵複製回報貼到 LINE。
@@ -84,9 +84,9 @@ npx firebase deploy --only firestore:rules
 失聯者手機的握手紀錄 → 基地台看得到的範圍，在地圖上以半透明紅色顯示，多筆取聯集。只有雲端案件可用。
 
 - **匯入**：成員在地圖「航跡與標記」→「握手範圍」→「匯入 TIFF」，選 QGIS（GDAL Viewshed）算好的 GeoTIFF。必須是 TWD97 TM2（EPSG:3826）；RGBA 匯出版看 alpha > 0，單波段看值 > 0。基地台座標預填 TIFF 中心點。
-- **計算**：同一處按「計算」，在電腦上選本機的內政部 20 m DEM（`TW20m_*_twd97.tif`，約 750 MB），輸入基地台座標。演算法照 GDAL viewshed（[js/lib/viewshed.js](js/lib/viewshed.js)），預設觀測者 1 m、目標 1 m、最大 30 km、曲率係數 0.85714。只讀基地台周圍需要的範圍，約 1 秒算完。讀檔與計算在 [js/handshakeWorker.js](js/handshakeWorker.js) 背景執行緒，用 [vendor/geotiff](vendor/geotiff/README.txt)。
+- **計算**：同一處按「計算」，輸入基地台座標（需要網路）。高程用 Mapzen Terrarium 圖磚（AWS Open Data，`elevation-tiles-prod/terrarium`，台灣是 SRTM 30 m），抓 z12、半徑 30 km 約 49–64 張 / 4 MB（失敗重試一次；海上的負高程當 0 m，基地台在海上就擋下），雙線性取樣到以基地台為中心的 TWD97 20 m 格網（[js/lib/terrarium.js](js/lib/terrarium.js)），半徑上限 40 km（50 km 計算時要約 400 MB 記憶體）。演算法照 GDAL viewshed（[js/lib/viewshed.js](js/lib/viewshed.js)），預設觀測者 1 m、目標 1 m、最大 30 km、曲率係數 0.85714。下載與計算在 [js/handshakeWorker.js](js/handshakeWorker.js) 背景執行緒。和內政部 20 m DEM 比：SRTM 平均高約 15 m、山頂稜線被磨平，山區看得到的範圍大 15–25%，重疊率（交集／聯集）約 65–76%；要精確請用 QGIS 算好匯入。
 - **儲存**：遮罩裁到最小外框後壓縮存成 Bytes（30 km 範圍約 6 KB），格式見 [js/lib/mask.js](js/lib/mask.js)。
-- **和 QGIS 比對**（DEM 與握手資料含案件位置，只放自己電腦）：
+- **演算法和 QGIS 比對**（用內政部 DEM；DEM 與握手資料含案件位置，只放自己電腦）：
 
 ```bash
 node tools/compare-viewshed.mjs <DEM.tif> <QGIS結果.tif> <緯度> <經度>

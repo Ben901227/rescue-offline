@@ -76,7 +76,7 @@ export async function readTiff(file, onProgress) {
   return { grid, bits, center: twd97ToWgs84(center.x, center.y) };
 }
 
-export async function computeFromDem(file, station, params, onProgress) {
-  const { grid, bits } = await run({ type: 'compute', file, station: wgs84ToTwd97(station.lat, station.lng), params }, onProgress);
+export async function computeViewshed(station, params, onProgress) {
+  const { grid, bits } = await run({ type: 'compute', station: wgs84ToTwd97(station.lat, station.lng), params }, onProgress);
   return { grid, bits };
 }
