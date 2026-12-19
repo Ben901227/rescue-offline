@@ -5,7 +5,7 @@ import * as log from '../log.js';
 import { esc, toast, downloadFile, pickFile, sheet, closeSheet } from '../ui.js';
 import { icon } from '../icons.js';
 import { db } from '../db.js';
-import { isAdmin, state as cloud } from '../cloud.js';
+import { isAdmin, inPractice, state as cloud } from '../cloud.js';
 import { exportCase, exportAll, openBackupFile, importBackup, MAX_CASE_BYTES } from '../caseBackup.js';
 import { validateBackup, parseBackup, contentsLines, missingParts, PART_LABEL, PRIVACY_NOTICE, NEVER_INCLUDED } from '../lib/caseBackup.js';
 
@@ -160,6 +160,8 @@ function brief(data) {
 // 「匯入案件 JSON」：舊格式的案件 JSON、單一案件備份、全部案件備份 zip 都能選。
 // 大檔不能整包放在記憶體：先一個一個讀出來看內容（只留摘要），確認後再一個一個讀出來匯入。
 export async function runImport(app) {
+  // 備份檔多半是正式案件（含個資），練習模式下匯入會變成學員看得到的練習資料
+  if (cloud.user && inPractice()) return toast('練習模式下不能匯入案件備份。請先到「案件」頁關掉練習模式', 6000);
   const file = await pickFile('.json,.zip,application/json,application/zip');
   if (!file) return;
   let entries;

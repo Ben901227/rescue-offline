@@ -2,12 +2,22 @@
 // 真正的權限檢查在 firestore.rules；這裡只是不讓非管理員看到操作介面。
 import { esc, toast, copyText, pickFile, sheet, closeSheet, confirmBox } from '../ui.js';
 import { icon } from '../icons.js';
-import { state, isAdmin, listMembers, setMember, removeMember, addMembers, listLogs } from '../cloud.js';
+import { state, isAdmin, listMembers, setMember, removeMember, addMembers, listLogs, clearPractice } from '../cloud.js';
 import { parseMemberText, planImport, decodeMemberFile, MAX_BATCH } from '../lib/memberImport.js';
 import { runImport } from './backup.js';
 import { fmtStamp } from '../lib/logFormat.js';
 
-const ROLE = { admin: '管理員', member: '隊員' };
+const ROLE = { admin: '管理員', member: '隊員', trainee: '學員' };
+const pad = (n) => String(n).padStart(2, '0');
+const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+// 學員到期日：預設 7 天後；到期日當天 23:59 前都還能用
+const defaultExpiry = () => ymd(new Date(Date.now() + 7 * 86400000));
+const endOfDay = (s) => new Date(`${s}T23:59:59`);
+const expiryText = (m) => {
+  const t = m.expiresAt?.toDate?.();
+  if (!t) return '不會到期';
+  return t < new Date() ? `已到期（${ymd(t)}）` : `到 ${ymd(t)}`;
+};
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export async function render(el, app) {
@@ -29,11 +39,19 @@ export async function render(el, app) {
         <div class="seg" role="group" aria-label="角色">
           <button type="button" class="btn small" data-role="member" aria-pressed="true">隊員</button>
           <button type="button" class="btn small" data-role="admin" aria-pressed="false">管理員</button>
+          <button type="button" class="btn small" data-role="trainee" aria-pressed="false">學員</button>
         </div>
+        <div class="fld" id="expiryFld" hidden><label for="mExpiry">學員可以用到哪一天</label><input type="date" id="mExpiry" min="${ymd(new Date())}"><small>學員只看得到上課用的練習資料，看不到正式案件。過了這天就不能再用</small></div>
         <button type="submit" class="btn primary">${icon('plus', { size: 18 })}加入成員</button>
       </form>
       <div class="btn-row" style="margin-top:10px"><button type="button" class="btn" id="batchBtn">批次加入成員…</button></div>
       <ul class="member-list" id="members" style="margin-top:12px"><li class="muted">讀取中…</li></ul>
+    </section>
+    <section class="card">
+      <h2>練習資料（上課用）</h2>
+      <p class="muted small">學員看到和修改的都是另一份練習資料，和正式案件完全分開。想先準備上課用的範例案件，到「案件」頁打開「練習模式」再新增。上完課可以在這裡一次清空。</p>
+      <div class="btn-row" style="margin-top:10px"><button type="button" class="btn danger" id="clearPractice">清空練習資料…</button></div>
+      <p class="muted small" id="clearMsg" style="margin-top:8px" aria-live="polite"></p>
     </section>
     <section class="card">
       <h2>使用記錄</h2>
@@ -56,6 +74,9 @@ export async function render(el, app) {
     b.onclick = () => {
       role = b.dataset.role;
       root.querySelectorAll('[data-role]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      const fld = root.querySelector('#expiryFld');
+      fld.hidden = role !== 'trainee';
+      if (role === 'trainee' && !root.querySelector('#mExpiry').value) root.querySelector('#mExpiry').value = defaultExpiry();
     };
   });
 
@@ -66,9 +87,9 @@ export async function render(el, app) {
       ul.innerHTML = list
         .map(
           (m) => `<li>
-            <div style="flex:1;min-width:0"><b>${esc(m.name || m.email.split('@')[0])}</b> <span class="chip ${m.role === 'admin' ? 'warn' : 'muted'}">${ROLE[m.role] || m.role}</span>
-              <br><span class="muted small mono">${esc(m.email)}</span></div>
-            ${m.owner ? '<span class="muted small">第一位管理員</span>' : `<button type="button" class="btn small" data-act="role" data-email="${esc(m.email)}" data-role="${m.role}" data-name="${esc(m.name || '')}">${m.role === 'admin' ? '改成隊員' : '設為管理員'}</button>
+            <div style="flex:1;min-width:0"><b>${esc(m.name || m.email.split('@')[0])}</b> <span class="chip ${m.role === 'admin' ? 'warn' : m.role === 'trainee' ? 'practice' : 'muted'}">${ROLE[m.role] || m.role}</span>
+              <br><span class="muted small mono">${esc(m.email)}</span>${m.role === 'trainee' ? `<br><span class="muted small">${esc(expiryText(m))}</span>` : ''}</div>
+            ${m.owner ? '<span class="muted small">第一位管理員</span>' : `${m.role === 'trainee' ? '' : `<button type="button" class="btn small" data-act="role" data-email="${esc(m.email)}" data-role="${m.role}" data-name="${esc(m.name || '')}">${m.role === 'admin' ? '改成隊員' : '設為管理員'}</button>`}
               <button type="button" class="btn small danger" data-act="remove" data-email="${esc(m.email)}" aria-label="移除 ${esc(m.email)}">${icon('x')}</button>`}
           </li>`
         )
@@ -109,8 +130,15 @@ export async function render(el, app) {
     e.preventDefault();
     const mail = root.querySelector('#mEmail').value.trim().toLowerCase();
     if (!EMAIL_RE.test(mail)) return toast('請輸入正確的 email');
+    const exp = root.querySelector('#mExpiry').value;
+    if (role === 'trainee' && exp && endOfDay(exp) < new Date()) return toast('到期日不能是過去的日期');
+    // 已經在名單上的隊員、管理員不能在這裡被降成學員，避免一個手滑就讓人看不到正式案件
+    if (role === 'trainee') {
+      const cur = (await listMembers().catch(() => [])).find((m) => m.email === mail);
+      if (cur && cur.role !== 'trainee') return toast(`${mail} 已經是${ROLE[cur.role]}，要改成學員請先移除再加入`, 5000);
+    }
     try {
-      await setMember(mail, { role, name: root.querySelector('#mName').value.trim() });
+      await setMember(mail, { role, name: root.querySelector('#mName').value.trim(), expiresAt: role === 'trainee' && exp ? endOfDay(exp) : null });
       root.querySelector('#mEmail').value = '';
       root.querySelector('#mName').value = '';
       toast(`已加入 ${mail}`);
@@ -140,6 +168,22 @@ export async function render(el, app) {
   };
 
   root.querySelector('#batchBtn').onclick = () => batchSheet(drawMembers);
+
+  root.querySelector('#clearPractice').onclick = async (e) => {
+    const btn = e.currentTarget;
+    const msg = root.querySelector('#clearMsg');
+    if (!(await confirmBox('清空所有練習資料？練習案件連同路線、照片、航跡、握手範圍都會刪除，無法復原。正式案件不受影響。'))) return;
+    btn.disabled = true;
+    try {
+      const n = await clearPractice((i, total) => (msg.textContent = `刪除中… ${i + 1} / ${total}`));
+      msg.textContent = n ? `已清空 ${n} 個練習案件` : '目前沒有練習資料';
+      toast('已清空練習資料');
+    } catch (err) {
+      msg.textContent = `清空失敗：${err.message}`;
+    } finally {
+      btn.disabled = false;
+    }
+  };
 
   root.querySelector('#importBtn').onclick = () => runImport(app);
 

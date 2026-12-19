@@ -2,7 +2,7 @@
 // 檔案格式與組裝在 js/lib/caseBackup.js（純函式，有測試）；這裡只負責讀寫 Firestore 與本機資料。
 // 入口：js/views/backup.js（只有管理員）。
 import { db as local } from './db.js';
-import { fs, state, email, saveAndUpload } from './cloud.js';
+import { fs, state, email, saveAndUpload, casesRoot } from './cloud.js';
 import * as log from './log.js';
 import { decode } from './lib/fsCodec.js';
 import {
@@ -17,7 +17,7 @@ const byTime = (key) => (a, b) => String(a[key] || '').localeCompare(String(b[ke
 // 讀一個子集合；回傳 { status, list }。離線時拿到的是手機快取，標成 partial（可能不完整）
 async function readSub(caseId, name, toJson, sortKey) {
   try {
-    const snap = await getDocs(collection(fs, 'cases', caseId, name));
+    const snap = await getDocs(collection(fs, casesRoot(), caseId, name));
     const list = snap.docs.map((d) => toJson({ ...d.data(), id: d.id })).sort(byTime(sortKey));
     return { status: snap.metadata.fromCache ? 'partial' : 'included', list };
   } catch (e) {
@@ -149,7 +149,7 @@ async function restoreSub(caseId, name, list, toDoc) {
     if (out.errors.length < 3) out.errors.push(e.code === 'permission-denied' ? '沒有權限或資料超過大小限制' : e.message);
   };
   for (const item of list) {
-    const ref = doc(fs, 'cases', caseId, name, item.id);
+    const ref = doc(fs, casesRoot(), caseId, name, item.id);
     try {
       if ((await getDoc(ref)).exists()) {
         out.skipped++;
@@ -189,7 +189,7 @@ export async function importBackup(data, onProgress) {
   if (r.uploaded && routesComplete && state.user && navigator.onLine) {
     try {
       const keep = new Set(routes.map((x) => x.id));
-      for (const d of (await getDocs(collection(fs, 'cases', caseData.id, 'routes'))).docs) if (!keep.has(d.id)) await deleteDoc(d.ref);
+      for (const d of (await getDocs(collection(fs, casesRoot(), caseData.id, 'routes'))).docs) if (!keep.has(d.id)) await deleteDoc(d.ref);
     } catch (e) {
       log.warn('匯入', `「${name}」清理多餘路線失敗`, e.message);
     }
