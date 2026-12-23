@@ -5,7 +5,7 @@
 - **App 網址**：[https://eastern-rescue.github.io/rescue-offline/](https://eastern-rescue.github.io/rescue-offline/)（手機開啟後「加入主畫面」即可離線使用）
 - **使用教學**：[https://eastern-rescue.github.io/rescue-offline/guide.html](https://eastern-rescue.github.io/rescue-offline/guide.html)（圖文、大字，App 右上角「?」也能打開）
 
-## 目前功能（v0.0.60）
+## 目前功能（v0.0.61）
 
 各功能的操作步驟見[使用教學](https://eastern-rescue.github.io/rescue-offline/guide.html)；新增或改動功能時，這份清單和教學一起更新。
 
@@ -49,6 +49,7 @@
 
 **管理員**
 - 成員名單：單筆加入，或貼上名冊／選 CSV 批次加入（先預覽，既有成員不會被改動，一次最多 500 位）；沒填名字的人登入後顯示 Google 名字。
+- 管理頁的成員名單與使用記錄可搜尋、篩選，名單長時按「顯示更多」分批看。
 - 學員帳號與練習模式：上課用，學員只看得到練習資料，到期後自動失效；隊員和管理員可切換到練習模式準備範例，管理員可清空練習資料。
 - 匯出協勤紀錄（總會範本）或存檔版，Word 或 PDF。
 - 案件備份：單一案件匯出 JSON、全部案件匯出 zip（含路線、航跡、握手範圍、照片），可匯回還原；同一個檔重複匯入不會產生重複資料。
