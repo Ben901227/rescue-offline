@@ -193,6 +193,10 @@ test('照片新格式：原圖那份不在也刪得掉；管理員補原圖後�
   await assertSucceeds(deleteDoc(full(MEMBER)));
   // 換雲端補傳是一份一份送，原圖會先到
   await assertSucceeds(setDoc(doc(as(MEMBER), 'cases', 'c1', 'photoFull', 'n2'), { image: bytes(9), by: MEMBER }));
+  // 照片刪掉後被別人占用同一個 ID：管理員還原時換回備份的原圖
+  await assertSucceeds(setDoc(doc(as(OTHER), 'cases', 'c1', 'photoFull', 'n3'), { image: bytes(9), by: OTHER }));
+  await assertSucceeds(store(ADMIN).put('cases', 'c1', 'n3', await store(ADMIN).missingParts('cases', 'c1', 'n3', { ...data, by: ADMIN }, true)));
+  assert.equal((await getDoc(doc(as(ADMIN), 'cases', 'c1', 'photoFull', 'n3'))).data().image.toUint8Array().length, data.image.toUint8Array().length);
   await assertSucceeds(store(ADMIN).put('cases', 'c1', 'n1', lacking));
   await assertSucceeds((await store(MEMBER).remove('cases', 'c1', p)).done);
 });

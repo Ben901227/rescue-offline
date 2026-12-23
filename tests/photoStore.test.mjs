@@ -107,7 +107,10 @@ test('還原備份：已經有的不動，只有一份的新格式補上缺的',
   assert.deepEqual(await run({ [at.photos]: { image: 'x' } }, true), []);
   assert.deepEqual(await run({ [at.photos]: { split: true }, [at.full]: { image: 'x' } }, false), []);
   assert.deepEqual(await run({ [at.photos]: { split: true } }, false), ['photoFull']);
-  assert.deepEqual(await run({ [at.full]: { image: 'x' } }, true), ['photos']);
+  // 縮圖那份不在、只剩來路不明的原圖：刪掉用備份的重建
+  const orphan = { [at.full]: { image: 'x' } };
+  assert.deepEqual(await run(orphan, true), ['photos', 'photoFull']);
+  assert.deepEqual(orphan, {});
   // 補原圖時上傳者照原本那份
   const parts = await createPhotoStore({ fb: fake({ server: { [at.photos]: { split: true, by: 'b@example.com' } } }).fb }).missingParts('cases', 'c', 'p', photo, false);
   assert.equal(parts.photoFull.by, 'b@example.com');

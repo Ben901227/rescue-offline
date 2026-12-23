@@ -127,7 +127,7 @@ const HASHES = {
   'js/gate.js': '66a121c4779f0e20',
   'js/cloud.js': 'dcc742dcd0bb245f',
   'js/photos.js': '39c39f02753b700e',
-  'js/lib/photoStore.js': 'e34936be3ecb22c5',
+  'js/lib/photoStore.js': '1532de1a7e9e778e',
   'js/handshakes.js': '4b52e637709ba324',
   'js/handshakeWorker.js': '033a033ee557bd13',
   'js/handshakeLayer.js': '031962b3aab2d01e',

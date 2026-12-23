@@ -96,7 +96,12 @@ export function createPhotoStore({ fb, fs, getCarry = async () => null, remember
     const has = cur.exists() ? cur.data() : null;
     if (has && !isSplit(has)) return {};
     if (!has && !split) return toParts(data, false);
-    const hasFull = (await fb.getDoc(ref(root, caseId, FULL, id))).exists();
+    let hasFull = (await fb.getDoc(ref(root, caseId, FULL, id))).exists();
+    if (!has && hasFull) {
+      // 縮圖那份不在、只剩原圖：不知道是誰放的，不能當成這張照片的原圖。刪掉用備份的重建（規則不允許直接改）
+      await fb.deleteDoc(ref(root, caseId, FULL, id));
+      hasFull = false;
+    }
     const parts = has ? {} : { photos: toParts(data, true).photos };
     // 補原圖時上傳者跟著原本那份，之後本人才刪得掉
     if (!hasFull) parts[FULL] = { image: data.image, by: has?.by || data.by };
