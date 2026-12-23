@@ -196,11 +196,10 @@ npm run test:rules
 
 ## 授權
 
-Copyright 2026 Ben901227。程式碼與使用教學採用 [Apache License 2.0](LICENSE)：可以自由使用、修改、散布，但要保留授權與著作權聲明，並標示改過的檔案。軟體依現況提供，不附任何保證。
+Copyright 2026 ben.yi。程式碼與使用教學採用 [Apache License 2.0](LICENSE)：可以自由使用、修改、散布，但要保留授權與著作權聲明，並標示改過的檔案。軟體依現況提供，不附任何保證。
 
 以下不在授權範圍內：
 
-- **案件資料**：任何搜救案件、人員資料與照片（本來就不放在這個 repo）。
 - **名稱與標誌**：東臺灣搜救協會、東搜的名稱與標誌。
 - **地圖與地形資料**：魯地圖、OpenStreetMap、國土測繪中心、Mapzen 等，依各提供者的條款使用。
 - **第三方程式**：`vendor/` 裡的套件與改寫自 GDAL 的視域演算法，依各自的授權，見 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)。
