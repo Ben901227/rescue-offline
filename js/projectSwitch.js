@@ -5,7 +5,7 @@
 import { db, kv } from './db.js';
 import { FIREBASE, useProject } from './config.js';
 import { changedFrom } from './lib/site.js';
-import { pendingUploads, pendingEdits, pendingCase } from './lib/carry.js';
+import { pendingUploads, pendingEdits, pendingCase, pendingTracks } from './lib/carry.js';
 import { decode } from './lib/fsCodec.js';
 import { putCarry } from './carry.js';
 import * as log from './log.js';
@@ -53,6 +53,8 @@ function readPending(project) {
 async function savePending(project) {
   try {
     const rows = await within(readPending(project), 10000);
+    // 只另存一次：待送內容會一直在舊快取裡，使用者刪掉後不要又跑出來
+    const restored = new Set((await kv.get('restored')) || []);
     for (const id of pendingEdits(rows)) {
       const c = await db.get('cases', id);
       if (c && (c._sync?.root || 'cases') === 'cases') {
@@ -62,10 +64,17 @@ async function savePending(project) {
       // 練習模式中，正式案件不在手機的鏡像裡：另存一份，不然會跟著舊快取一起刪掉
       const lost = pendingCase(rows, id);
       const copyId = `${id}-phone`;
-      if (!lost || (await db.get('cases', copyId))) continue;
+      if (!lost || restored.has(copyId) || (await db.get('cases', copyId))) continue;
       const data = decode(lost);
       await db.put('cases', { ...data, id: copyId, meta: { ...data.meta, name: `${data.meta?.name || id}（手機上的版本）` } });
+      restored.add(copyId);
     }
+    for (const t of pendingTracks(rows)) {
+      if (restored.has(t.id) || (await db.get('tracks', t.id))) continue;
+      await db.put('tracks', { ...decode(t), hidden: false });
+      restored.add(t.id);
+    }
+    if (restored.size) await kv.set('restored', [...restored]);
     const list = pendingUploads(rows);
     for (const x of list) await putCarry(x);
     if (list.length) log.info('同步', `有 ${list.length} 筆照片、握手範圍或航跡修改還沒上傳，登入新雲端後補傳`);
@@ -85,10 +94,15 @@ export async function prepareSwitch() {
   return (await savePending(FIREBASE.projectId)) ? 'ready' : 'unread';
 }
 export async function startSwitch() {
-  await kv.set('switchNow', true);
+  await kv.set('switchNow', Date.now());
   history.replaceState(null, '', `${location.pathname}#/cases`);
   location.reload();
 }
+
+// 按了切換、但沒有成功：由 app.js 告訴使用者
+export let switchFailed = false;
+// 只認剛剛按的：沒跳轉成功就關掉的話，不要下次在山上離線打開時才自動換過去
+const justAsked = (at) => !!at && Date.now() - at < 60000;
 
 export async function chooseProject() {
   const project = FIREBASE.projectId;
@@ -103,6 +117,8 @@ export async function chooseProject() {
   } catch (e) {
     // 處理到一半失敗（例如手機空間不足）：沿用舊專案，下次再試。直接連新專案的話，登入後手機資料會被蓋掉
     log.warn('同步', '換雲端的處理失敗，先沿用原本的雲端', e.message);
+    switchFailed = true;
+    await kv.del('switchNow').catch(() => {});
     useProject(prev, true);
   }
 }
@@ -111,7 +127,7 @@ async function moveFrom(prev, project, last) {
   const hadCloud = !!last || (await db.all('cases')).some((c) => c._sync?.source === 'cloud');
   // 沿用時也要先存：之後一連上網，SDK 會把待送的內容送去舊專案，被拒絕就直接丟掉
   await savePending(prev);
-  if (hadCloud && !(await kv.get('switchNow'))) {
+  if (hadCloud && !justAsked(await kv.get('switchNow'))) {
     useProject(prev, true);
     log.info('同步', '雲端已更換，還沒切換，先沿用原本的資料');
     return;

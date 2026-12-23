@@ -7,10 +7,19 @@ import { combine, applyCarried } from './lib/carry.js';
 const PRE = 'carry:';
 const plain = (data) => Object.fromEntries(Object.entries(data).map(([k, v]) => [k, v?.toUint8Array ? v.toUint8Array() : v]));
 
-export async function putCarry({ path, data, merge = false, remove = false }) {
-  if (remove) return kv.set(PRE + path, { remove: true }); // 新雲端可能已經搬到一份，之後要跟著刪
-  await kv.set(PRE + path, combine(await kv.get(PRE + path), { data: plain(data), merge }));
-}
+// 讀了再寫的動作一個一個來，補傳中又修改時才不會互相蓋掉
+let queue = Promise.resolve();
+const serial = (fn) => {
+  const run = queue.then(fn);
+  queue = run.catch(() => {});
+  return run;
+};
+const write = async (path, { data, merge = false, remove = false }) => {
+  // 刪除也要記：新雲端可能已經搬到一份，之後要跟著刪
+  const next = remove ? { remove: true } : combine(await kv.get(PRE + path), { data: plain(data), merge });
+  await kv.set(PRE + path, { ...next, v: Math.random() }); // v：補傳後用來確認中間沒有再改過
+};
+export const putCarry = ({ path, ...x }) => serial(() => write(path, x));
 export async function listCarry() {
   const keys = (await db.keys('kv')).filter((k) => String(k).startsWith(PRE));
   return keys.map((k) => k.slice(PRE.length));
@@ -28,9 +37,20 @@ export async function withCarried(root, caseId, sub, list, toBytes = (v) => v) {
   return mine.length ? applyCarried(list, mine) : list;
 }
 export const getCarry = (path) => kv.get(PRE + path);
-export const dropCarry = (path) => kv.del(PRE + path);
+// 補傳完刪掉。補傳期間又改過就不刪，回傳 false
+export const dropCarry = (path, v) =>
+  serial(async () => {
+    if ((await kv.get(PRE + path))?.v !== v) return false;
+    await kv.del(PRE + path);
+    return true;
+  });
 
-// 沿用舊專案的期間（HELD），新增、修改或刪除的照片、握手範圍、航跡也留一份，之後才帶得到新專案
-export async function remember(path, data, opts = {}) {
-  if (HELD) await putCarry({ path: path.join('/'), data, ...opts });
-}
+// 沿用舊專案的期間（HELD），新增、修改或刪除的照片、握手範圍也留一份，之後才帶得到新專案。
+// 切換後，還沒補傳的那幾筆又被修改或刪除時，也改在這一份。回傳 true：已記在這裡，由 flushCarry 送出
+export const remember = (path, data, opts = {}) =>
+  serial(async () => {
+    const key = path.join('/');
+    if (!HELD && !(await kv.get(PRE + key))) return false;
+    await write(key, { data, ...opts });
+    return !HELD;
+  });

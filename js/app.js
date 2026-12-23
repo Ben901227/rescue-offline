@@ -17,7 +17,7 @@ import * as backup from './views/backup.js';
 import { checkUpdate, applyUpdate } from './update.js';
 import * as cloud from './cloud.js';
 import { HELD } from './config.js';
-import { cloudReachable, prepareSwitch, startSwitch } from './projectSwitch.js';
+import { cloudReachable, prepareSwitch, startSwitch, switchFailed } from './projectSwitch.js';
 import { gated, renderGate } from './gate.js';
 import { startTour, openTourMenu } from './tour.js';
 import { toast, confirmBox } from './ui.js';
@@ -173,6 +173,7 @@ document.getElementById('cloudLater').addEventListener('click', () => {
   cloudBarLater = true;
   showCloudBar();
 });
+if (switchFailed) toast('切換沒有完成，先沿用原本的雲端，資料都還在。請確認手機還有空間，再按一次「切換」', 8000);
 if (HELD) {
   const check = async () => {
     canSwitch = await cloudReachable();

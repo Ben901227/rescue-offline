@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pendingUploads, pendingEdits, pendingCase, applyCarried, combine, hasPhoneEdits } from '../js/lib/carry.js';
+import { pendingUploads, pendingEdits, pendingCase, pendingTracks, applyCarried, combine, hasPhoneEdits } from '../js/lib/carry.js';
 
 const base = 'projects/x/databases/(default)/documents/';
 
@@ -46,17 +46,28 @@ test('練習模式時，正式案件從待送寫入取回', () => {
   assert.equal(pendingCase(rows, 'b'), null);
 });
 
+test('練習模式時，待送的新航跡取回；送出前刪掉的、練習的不算', () => {
+  const s = (v) => ({ stringValue: v });
+  const t = (p, f) => ({ update: { name: base + p, fields: f } });
+  const rows = [{ batchId: 1, mutations: [t('cases/a/tracks/t1', { name: s('一') }), t('cases/a/tracks/t2', { name: s('二') }), t('trainingCases/a/tracks/t3', { name: s('三') }), { ...t('cases/a/tracks/t1', { color: s('#f00') }), updateMask: {} }, { ...t('cases/a/tracks/t4', { color: s('#f00') }), updateMask: {} }, { delete: `${base}cases/a/tracks/t2` }] }];
+  assert.deepEqual(pendingTracks(rows), [{ name: '一', color: '#f00', id: 't1', caseId: 'a' }]);
+});
+
 test('還沒送出的內容疊到清單上', () => {
   const list = [{ id: 'a', x: 1 }, { id: 'b', x: 1 }, { id: 'c', x: 1 }];
   assert.deepEqual(
     applyCarried(list, [['a', { data: { x: 2 }, merge: true }], ['b', { remove: true }], ['c', { data: { x: 9 }, merge: false }], ['d', { data: { x: 4 }, merge: false }], ['e', { data: { x: 5 }, merge: true }]]),
     [{ id: 'a', x: 2 }, { id: 'c', x: 1 }, { id: 'd', x: 4 }]
   );
+  assert.deepEqual(
+    applyCarried([{ id: 'a', x: 1, y: 1 }], [['a', { data: { x: 0, y: 2 }, merge: false, patch: { y: 2 } }]]),
+    [{ id: 'a', x: 1, y: 2 }]
+  );
 });
 
 test('同一份文件的寫入合併', () => {
   assert.deepEqual(combine({ remove: true }, { data: { b: 1 }, merge: true }), { remove: true });
-  assert.deepEqual(combine({ data: { a: 1, b: 1 }, merge: false }, { data: { b: 2 }, merge: true }), { data: { a: 1, b: 2 }, merge: false });
+  assert.deepEqual(combine({ data: { a: 1, b: 1 }, merge: false }, { data: { b: 2 }, merge: true }), { data: { a: 1, b: 2 }, merge: false, patch: { b: 2 } });
   assert.deepEqual(combine(undefined, { data: { b: 2 }, merge: true }), { data: { b: 2 }, merge: true });
   assert.deepEqual(combine({ data: { a: 1 }, merge: true }, { data: { c: 3 }, merge: false }), { data: { c: 3 }, merge: false });
 });

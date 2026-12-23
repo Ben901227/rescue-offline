@@ -541,7 +541,7 @@ export async function render(el, app) {
     const canShare = canShareTracks(c);
     const trackInfo = (t) => (t.cloudId ? `已分享・${esc((t.by || '').split('@')[0])}` : '只在這支手機');
     const trackColor = (t) => trackColorAt(t, tracks.indexOf(t));
-    const canDelete = (t) => !t.cloudId || t.by === email() || isAdmin();
+    const canDelete = (t) => !t.cloudId || (!HELD && (t.by === email() || isAdmin()));
     const s = sheet(`
       <h2>航跡與標記</h2>
       <div id="trackFilter"></div>
@@ -617,7 +617,7 @@ export async function render(el, app) {
           await drawTracks();
           const msg = [`已合併 ${sel.length} 份成「${name}」${r?.uploaded ? '，並分享給全隊' : ''}`];
           if (r && !r.uploaded) msg.push(r.reason);
-          if (kept.length) msg.push(`這些不是你分享的，沒有刪：${kept.join('、')}`);
+          if (kept.length) msg.push(`${HELD ? '雲端已更換，已分享的航跡沒有刪' : '這些不是你分享的，沒有刪'}：${kept.join('、')}`);
           toast(msg.join('；'), msg.length > 1 ? 5000 : 2500);
         } catch (e) {
           log.warn('航跡合併', `${name} 合併失敗`, e.message);

@@ -1,6 +1,6 @@
 // 照片：手機上先壓縮（長邊 1280px、約 300KB 內＋縮圖），存在 Firestore 的 cases/{id}/photos。
 // 看過或同步過的照片留在手機的離線快取，沒網路也能看。
-import { fs, email, state, casesRoot, myName } from './cloud.js';
+import { fs, email, state, casesRoot, myName, flushCarry } from './cloud.js';
 import { personLabel } from './lib/people.js';
 export { personLabel };
 import { esc, pickFiles, toast, ask, sheet, closeSheet } from './ui.js';
@@ -120,7 +120,7 @@ export async function listPhotosForExport(caseId) {
 
 // 標成敏感照片（遺體、傷勢等）：縮圖與大圖都先遮住，要看的人再點一下。只改這個欄位，圖片本身不動。
 export async function setSensitive(caseId, id, on) {
-  await remember([casesRoot(), caseId, 'photos', id], { sensitive: !!on }, { merge: true });
+  if (await remember([casesRoot(), caseId, 'photos', id], { sensitive: !!on }, { merge: true })) return flushCarry();
   const p = setDoc(doc(fs, casesRoot(), caseId, 'photos', id), { sensitive: !!on }, { merge: true });
   if (navigator.onLine && !HELD) await Promise.race([p, new Promise((r) => setTimeout(r, 20000))]);
   else p.catch((e) => log.warn('照片', '敏感標記更新失敗', e.message));
@@ -128,7 +128,7 @@ export async function setSensitive(caseId, id, on) {
 }
 
 export async function deletePhoto(caseId, id) {
-  await remember([casesRoot(), caseId, 'photos', id], null, { remove: true });
+  if (await remember([casesRoot(), caseId, 'photos', id], null, { remove: true })) return flushCarry();
   const p = deleteDoc(doc(fs, casesRoot(), caseId, 'photos', id));
   if (HELD) p.catch((e) => log.warn('照片', '舊雲端沒有刪除，登入新雲端後補刪', e.message));
   else await p;

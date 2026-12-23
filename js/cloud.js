@@ -196,7 +196,7 @@ async function writeMirror(caseId, root) {
   if (HELD && cur?._localEdit) return; // 沿用舊專案時改的內容只在手機，不要被舊雲端蓋掉
   // 路線還沒讀到（弱訊號時可能中斷）先沿用手機上的，不要變成空的
   const routes = entry.routes ? [...entry.routes.values()].sort((a, b) => (a.created || '').localeCompare(b.created || '')) : cur?.routes || [];
-  await local.put('cases', { ...entry.data, routes, _sync: { source: 'cloud', root, updatedAt: entry.data.updatedAt || null } });
+  await local.put('cases', { ...entry.data, routes, _sync: { source: 'cloud', root, project: FIREBASE.projectId, updatedAt: entry.data.updatedAt || null } });
   scheduleRefresh();
 }
 
@@ -400,10 +400,7 @@ async function stashPhone() {
     for (const c of await local.all('cases')) {
       // 存過之後、核對完成前又在未登入時改的，也要換成最新的
       if ((c._sync?.root || 'cases') !== 'cases' || !(first || c._localEdit)) continue;
-      const old = await kv.get(STASH + c.id);
-      // 手機上的那份已經換成新雲端的內容才改的：原本的修改先另存，不要被取代
-      if (old?._localEdit && old._sync?.updatedAt !== c._sync?.updatedAt && hasPhoneEdits(old, c)) await saveCopy(old);
-      await kv.set(STASH + c.id, c);
+      await restash(c);
     }
     if (first) await kv.set('checkMirror', 'stashed');
   }
@@ -417,6 +414,16 @@ async function keepTrack(t) {
 }
 
 const phoneOnly = ({ _sync, _localEdit, _pendingUpload, ...rest }) => rest;
+
+// 換掉備份前：手機上的那份如果已經是新雲端的內容，備份裡原本的手機修改要先另存，不要被取代
+const fromNew = (c) => c?._sync?.project === FIREBASE.projectId;
+async function keepOld(old, c) {
+  if (old && !fromNew(old) && fromNew(c) && hasPhoneEdits(old, c)) await saveCopy(old);
+}
+async function restash(c) {
+  await keepOld(await kv.get(STASH + c.id), c);
+  await kv.set(STASH + c.id, c);
+}
 
 // 手機的版本另存成一個只在這支手機的案件
 async function saveCopy(phone) {
@@ -435,6 +442,7 @@ async function release(id) {
   const cur = await local.get('cases', id);
   // 備份之後又改過的話，用比較新的那份
   const c = cur && (cur._localEdit || String(cur.updatedAt || '') > String(kept?.updatedAt || '')) ? cur : kept;
+  if (c === cur) await keepOld(kept, cur);
   if (c?._sync || c?._localEdit) {
     await local.put('cases', phoneOnly(c));
     log.warn('同步', '新的雲端沒有這個案件，改為只在這支手機', id);
@@ -476,7 +484,7 @@ async function checkPhone(root, ids) {
   for (const id of [...stash]) await reconcile(id, root);
   if (!first) return;
   await finishCheck();
-  sendCarried(root, ids).catch((e) => log.warn('同步', '補傳照片或握手範圍失敗', e.message));
+  flushCarry();
 }
 
 const checking = new Set();
@@ -497,28 +505,47 @@ async function reconcile(id, root) {
 }
 
 // 補傳換專案前還沒上傳的照片、握手範圍與航跡修改。成功才刪手機上的那份
-async function sendCarried(root, ids) {
+let flushing = null;
+let flushAgain = false;
+export function flushCarry() {
+  if (HELD || !casesOk || !listenRoot) return;
+  if (flushing) return void (flushAgain = true);
+  flushing = sendCarried(listenRoot)
+    .catch((e) => log.warn('同步', '補傳照片或握手範圍失敗', e.message))
+    .then(() => {
+      flushing = null;
+      if (!flushAgain) return;
+      flushAgain = false;
+      flushCarry();
+    });
+}
+
+const toBytes = (data) => Object.fromEntries(Object.entries(data).map(([k, v]) => [k, v instanceof Uint8Array ? Bytes.fromUint8Array(v) : v]));
+
+async function sendCarried(root) {
   let sent = 0;
   for (const path of await listCarry()) {
     const [r, caseId, sub, id] = path.split('/');
-    if (r !== root || !ids.has(caseId) || root !== listenRoot) continue;
-    const { data, merge, remove } = await getCarry(path);
+    if (r !== root || !caseCache.has(caseId) || root !== listenRoot) continue;
+    const item = await getCarry(path);
+    if (!item) continue;
+    const { data, merge, remove, patch, v } = item;
     const ref = doc(fs, r, caseId, sub, id);
     try {
       const has = (await getDoc(ref)).exists();
       if (remove) {
         if (has) await deleteDoc(ref);
-        await dropCarry(path);
-        continue;
-      }
-      // 完整的那份新雲端已經有、或只是修改但新雲端沒有原件：不用送
-      if (has === merge) {
-        await setDoc(ref, Object.fromEntries(Object.entries(data).map(([k, v]) => [k, v instanceof Uint8Array ? Bytes.fromUint8Array(v) : v])), { merge });
+      } else if (!has && !merge) {
+        await setDoc(ref, toBytes(data));
+        sent++;
+      } else if (has && (merge || patch)) {
+        await setDoc(ref, toBytes(merge ? data : patch), { merge: true }); // 新雲端已經有整份：只補後來改的欄位
         sent++;
       }
-      await dropCarry(path);
+      // 其餘不用送：整份新雲端已經有，或只是修改但新雲端沒有原件
+      if (!(await dropCarry(path, v))) flushAgain = true; // 送的期間又改過，再送一次
     } catch (e) {
-      if (remove && e.code === 'permission-denied') await dropCarry(path); // 沒有權限刪，再試也一樣
+      if (remove && e.code === 'permission-denied') await dropCarry(path, v); // 沒有權限刪，再試也一樣
       log.warn('同步', '照片、握手範圍或航跡修改補傳失敗', `${path}・${e.message}`);
     }
   }
@@ -701,7 +728,7 @@ export async function saveAndUpload(c) {
   if (unread && (await notChecked())) {
     const mine = { ...c, _sync: prev._sync, _localEdit: true, updatedAt: new Date().toISOString(), updatedBy: email() };
     await local.put('cases', mine);
-    await kv.set(STASH + c.id, mine);
+    await restash(mine);
     stash.add(c.id);
     return { uploaded: false, reason: '還在和新雲端核對，先存在這支手機。核對後如果和雲端不同，會另存一份' };
   }
@@ -727,7 +754,7 @@ export async function saveAndUpload(c) {
   }
   for (const id of prevRoutes.keys()) writes.push(deleteDoc(doc(fs, root, c.id, 'routes', id)));
 
-  await local.put('cases', { ...c, _sync: { source: 'cloud', root, updatedAt: fromCloud ? prev._sync.updatedAt : null } });
+  await local.put('cases', { ...c, _sync: { source: 'cloud', root, project: FIREBASE.projectId, updatedAt: fromCloud ? prev._sync.updatedAt : null } });
   const name = c.meta?.name || c.id;
   if (!writes.length) return { uploaded: true };
   // 離線時 Firestore 會排隊，不等伺服器回應
@@ -781,17 +808,20 @@ export async function shareTrack(t) {
   return r;
 }
 
-// 沿用舊專案時改航跡：先留在手機，登入新雲端後補傳
-async function heldTrack(t, data) {
-  await remember([casesRoot(), t.caseId, 'tracks', t.cloudId], data, { merge: true });
-  return { uploaded: false, reason: '雲端已更換，先存在這支手機，切換並登入後上傳' };
+// 已分享的航跡在沿用舊專案時不能改也不能刪：舊專案不收，留到之後才送又可能動到別人的
+const HELD_TRACK = '雲端已更換，請先切換並登入，再修改或刪除已分享的航跡';
+// 換雲端前就改過、還沒補傳的航跡：改在同一份，不要被舊的蓋回去
+async function carriedTrack(t, data, opts) {
+  if (!(await remember([casesRoot(), t.caseId, 'tracks', t.cloudId], data, opts))) return false;
+  flushCarry();
+  return true;
 }
 
 // 航跡顏色：已分享的改雲端那份（全隊一起換），只在這支手機的改本機
 export async function setTrackColor(t, color) {
+  if (HELD && t.cloudId) return { uploaded: false, reason: HELD_TRACK };
   await local.put('tracks', { ...t, color });
-  if (!t.cloudId) return { uploaded: true };
-  if (HELD) return heldTrack(t, { color });
+  if (!t.cloudId || (await carriedTrack(t, { color }, { merge: true }))) return { uploaded: true };
   const r = await settle(setDoc(doc(fs, casesRoot(), t.caseId, 'tracks', t.cloudId), { color }, { merge: true }), `航跡「${t.name}」顏色`);
   if (r.denied) await local.put('tracks', t);
   return r;
@@ -799,9 +829,9 @@ export async function setTrackColor(t, color) {
 
 // 航跡的隊伍與日期：已分享的改雲端那份（全隊同步），只在這支手機的改本機
 export async function setTrackTags(t, { team, date }) {
+  if (HELD && t.cloudId) return { uploaded: false, reason: HELD_TRACK };
   await local.put('tracks', { ...t, team, date });
-  if (!t.cloudId) return { uploaded: true };
-  if (HELD) return heldTrack(t, { team, date });
+  if (!t.cloudId || (await carriedTrack(t, { team, date }, { merge: true }))) return { uploaded: true };
   const r = await settle(setDoc(doc(fs, casesRoot(), t.caseId, 'tracks', t.cloudId), { team, date }, { merge: true }), `航跡「${t.name}」隊伍與日期`);
   if (r.denied) await local.put('tracks', t);
   return r;
@@ -809,10 +839,8 @@ export async function setTrackTags(t, { team, date }) {
 
 export async function deleteTrack(t) {
   if (!t.cloudId) return local.delete('tracks', t.id);
-  if (HELD) {
-    await remember([casesRoot(), t.caseId, 'tracks', t.cloudId], null, { remove: true });
-    return local.delete('tracks', t.id);
-  }
+  if (HELD) throw new Error(HELD_TRACK);
+  if (await carriedTrack(t, null, { remove: true })) return local.delete('tracks', t.id);
   const write = deleteDoc(doc(fs, casesRoot(), t.caseId, 'tracks', t.cloudId));
   await local.delete('tracks', t.id);
   const r = await settle(write, `刪除航跡「${t.name}」`);

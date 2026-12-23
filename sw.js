@@ -1,5 +1,5 @@
 // 改了任何 App 檔案就把版本號 +1，手機下次連線時會更新快取。
-const VERSION = 'v0.0.65';
+const VERSION = 'v0.0.66';
 const SHELL_CACHE = `shell-${VERSION}`;
 const TILE_CACHE = 'tiles-v1';
 const TILE_HOSTS = ['tile.happyman.idv.tw', 'wmts.nlsc.gov.tw'];
@@ -97,7 +97,8 @@ self.addEventListener('install', (e) => {
   e.waitUntil(
     caches
       .open(SHELL_CACHE)
-      .then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' }))))
+      // 網址帶版號，剛部署時才不會拿到伺服器快取裡的舊檔（讀取時忽略 ?v=）。addAll 少一個檔就整批不存
+      .then((c) => c.addAll(SHELL.map((u) => new Request(`${u}?v=${VERSION}`, { cache: 'reload' }))))
       .then(() => self.skipWaiting())
   );
 });

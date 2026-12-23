@@ -65,20 +65,38 @@ export function pendingCase(rows, id) {
   return Object.keys(data).length || routes.size ? { ...data, id, routes: [...routes.values()] } : null;
 }
 
+// 待送的「新分享航跡」（正式案件）。練習模式時不在手機的鏡像裡，要另外留下來。送出前又刪掉的不算
+export function pendingTracks(rows) {
+  const out = new Map();
+  for (const row of [...rows].sort((a, b) => a.batchId - b.batchId)) {
+    for (const m of row.mutations || []) {
+      const p = (m.update?.name || m.delete || '').split('/documents/')[1]?.split('/') || [];
+      if (p[0] !== 'cases' || p[2] !== 'tracks' || p.length !== 4) continue;
+      const id = p[3];
+      if (m.delete) out.delete(id);
+      else if (!m.updateMask) out.set(id, { ...decodeFields(m.update.fields), id, caseId: p[1] });
+      else if (out.has(id)) out.set(id, { ...out.get(id), ...decodeFields(m.update.fields) });
+    }
+  }
+  return [...out.values()];
+}
+
 // 同一份文件前後兩次寫入合成一次
+// patch：整份新增之後又改的欄位。新雲端已經有這一份時（例如搬資料搬到了），只補這些
 export function combine(old, next) {
   if (next.merge && old?.remove) return old;
   if (!next.merge || !old) return { data: next.data, merge: !!next.merge };
-  return { data: { ...old.data, ...next.data }, merge: old.merge };
+  return { data: { ...old.data, ...next.data }, merge: old.merge, ...(old.merge ? {} : { patch: { ...old.patch, ...next.data } }) };
 }
 
-// 把手機上還沒送到新雲端的內容疊到從雲端讀到的清單。carried：[[id, { data, merge } 或 { remove }]]
+// 把手機上還沒送到新雲端的內容疊到從雲端讀到的清單。carried：[[id, { data, merge, patch } 或 { remove }]]
 export function applyCarried(list, carried) {
   const out = new Map(list.map((x) => [x.id, x]));
   for (const [id, c] of carried) {
     if (c.remove) out.delete(id);
     else if (c.merge) out.has(id) && out.set(id, { ...out.get(id), ...c.data });
     else if (!out.has(id)) out.set(id, { ...c.data, id });
+    else if (c.patch) out.set(id, { ...out.get(id), ...c.patch });
   }
   return [...out.values()];
 }
