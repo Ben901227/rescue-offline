@@ -11,7 +11,7 @@ import { pickPoint, pickBounds } from '../mapPicker.js';
 import { TYPE_LABEL } from '../markers.js';
 import { KEY_POINTS } from '../lib/mapLabels.js';
 import { saveAndUpload, state as cloud } from '../cloud.js';
-import { listPhotos, personLabel, deletePhoto, setSensitive, photoImg, sensLabel, openLightbox, releaseUrls, pickAndUpload } from '../photos.js';
+import { watchPhotos, PARTIAL_TEXT, personLabel, deletePhoto, setSensitive, photoImg, swapHtml, sensLabel, openLightbox, releaseUrls, pickAndUpload } from '../photos.js';
 
 const MARKER_TYPES = ['ipp', 'camp', 'cp', 'poi'];
 const DRAFT_KEY = 'editorDraft';
@@ -228,7 +228,11 @@ function blankRow(path) {
   return row;
 }
 
+let stopPhotos = null;
+let renderToken = 0;
+
 export async function render(el, app) {
+  const token = ++renderToken;
   const params = new URLSearchParams(location.hash.split('?')[1] || '');
   const editId = params.get('id');
   const backTo = params.get('from'); // 從摘要頁哪一區的「編輯」進來，存檔後回到那裡
@@ -310,32 +314,37 @@ export async function render(el, app) {
     drawPhotos();
   };
 
-  let photos = [];
+  let partial = false;
+  let photos = null; // 還沒讀到是 null，畫面留著「讀取中」
   const photoItem = (p) => `<li><button type="button" class="thumb" data-photo-view="${esc(p.id)}" aria-label="放大${sensLabel(p)}">${photoImg(p)}</button>
               <span style="flex:1;min-width:0">${p.sensitive ? '<span class="chip warn">敏感</span> ' : ''}${esc(p.caption || '')}
               <br><span class="muted small">${esc((p.created || '').slice(0, 10))}・${esc(personLabel(p))}</span></span>
               <button type="button" class="btn small" data-photo-sens="${esc(p.id)}" aria-pressed="${p.sensitive ? 'true' : 'false'}" aria-label="${p.sensitive ? '取消敏感標記' : '標為敏感照片'}" title="${p.sensitive ? '取消敏感標記' : '標為敏感照片'}">${icon('eyeOff')}</button>
               <button type="button" class="btn small danger" data-photo-del="${esc(p.id)}" aria-label="刪除照片">${icon('x')}</button></li>`;
 
-  async function drawPhotos() {
-    if (!original || !cloud.user) return;
-    photos = await listPhotos(original.id);
+  // 只換照片清單，不動表單：頁面開著時別人上傳或刪除也會呼叫這裡，正在輸入的內容不受影響
+  function drawPhotos() {
+    if (!photos) return;
     const subj = root.querySelector('#subjectPhotoList');
     if (subj) {
       const list = photos.filter((p) => p.kind === 'subject');
-      subj.innerHTML = list.length ? list.map(photoItem).join('') : '<li class="muted small">還沒有失蹤者照片</li>';
+      swapHtml(subj, list.length ? list.map(photoItem).join('') : `<li class="muted small">${partial ? PARTIAL_TEXT : '還沒有失蹤者照片'}</li>`);
     }
     const ul = root.querySelector('#photoList');
     if (!ul) return;
     const scene = photos.filter((p) => p.kind !== 'subject' && p.kind !== 'route');
-    ul.innerHTML = scene.length
-      ? scene
-          .map(photoItem)
-          .join('')
-      : '<li class="muted small">還沒有現場照片</li>';
+    swapHtml(ul, scene.length ? scene.map(photoItem).join('') : `<li class="muted small">${partial ? PARTIAL_TEXT : '還沒有現場照片'}</li>`);
   }
 
   draw();
+  if (original && token === renderToken) {
+    stopPhotos?.();
+    stopPhotos = watchPhotos(original.id, (list, notYet) => {
+      photos = list;
+      partial = notYet;
+      drawPhotos();
+    });
+  }
   if (wanted.length) {
     requestAnimationFrame(() => {
       const target = wanted[0] === 'photos' ? root.querySelector('#photoCard') : root.querySelector(`details[data-sec="${[...openSections][0]}"]`);
@@ -345,13 +354,14 @@ export async function render(el, app) {
   root.addEventListener('click', async (e) => {
     const pb = e.target.closest('[data-photo-add],[data-photo-view],[data-photo-del],[data-photo-sens]');
     if (!pb) return;
+    const find = (id) => (photos || []).find((x) => x.id === id);
     if (pb.dataset.photoView) {
-      const p = photos.find((x) => x.id === pb.dataset.photoView);
+      const p = find(pb.dataset.photoView);
       const group = (x) => (x.kind === 'subject' ? 'subject' : x.kind === 'route' ? 'route' : 'scene');
       return p && openLightbox(p, photos.filter((x) => group(x) === group(p)));
     }
     if (pb.dataset.photoSens) {
-      const p = photos.find((x) => x.id === pb.dataset.photoSens);
+      const p = find(pb.dataset.photoSens);
       if (!p) return;
       try {
         await setSensitive(original.id, p.id, !p.sensitive);
@@ -359,21 +369,21 @@ export async function render(el, app) {
       } catch (err) {
         return toast(`更新失敗：${err.message}`, 5000);
       }
-      return drawPhotos();
+      return;
     }
     if (pb.dataset.photoDel) {
-      if (!(await confirmBox('刪除這張照片？全隊都會移除。'))) return;
+      const p = find(pb.dataset.photoDel);
+      if (!p || !(await confirmBox('刪除這張照片？全隊都會移除。'))) return;
       try {
-        await deletePhoto(original.id, pb.dataset.photoDel);
+        await deletePhoto(original.id, p);
       } catch (err) {
         return toast(err.code === 'permission-denied' ? '只能刪除自己上傳的照片（管理員可刪全部）' : `刪除失敗：${err.message}`, 5000);
       }
-      return drawPhotos();
+      return;
     }
     pb.disabled = true;
     await pickAndUpload(original.id, pb.dataset.photoAdd);
     pb.disabled = false;
-    drawPhotos();
   });
 
   root.addEventListener('toggle', (e) => {
@@ -512,5 +522,8 @@ export async function render(el, app) {
 }
 
 export function destroy() {
+  renderToken++;
+  stopPhotos?.();
+  stopPhotos = null;
   releaseUrls();
 }

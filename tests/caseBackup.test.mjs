@@ -290,3 +290,15 @@ test('航跡的隊伍與日期、握手的連線時間：備份後還原都留�
   assert.ok(!('team' in mine) && !('date' in mine));
   assert.equal(handshakeDoc(back.handshakes[0], 'a@example.com', (s) => s).at, '2026-10-12T09:30');
 });
+
+test('新格式的照片（原圖另外存）：備份檔和舊格式一樣；讀不到原圖的不放，並標成不完整', () => {
+  const [a, b] = photos();
+  const thumbOnly = { ...b, split: true, imageMissing: true };
+  delete thumbOnly.image;
+  const whole = photoToJson({ ...a, split: true });
+  assert.deepEqual(whole, photoToJson(a));
+  const file = roundTrip(buildCaseBackup(localCase(), { ...fullParts(), photos: { status: 'included', list: [whole, photoToJson(thumbOnly)] } }, info));
+  assert.deepEqual(file._backup.photos.map((p) => p.id), ['p1']);
+  assert.ok(missingParts(file).includes('photos'));
+  assert.ok(contentsLines(file).some((l) => l.startsWith('照片 1 筆') && l.includes('有 1 筆讀不到原圖')));
+});

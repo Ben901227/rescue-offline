@@ -9,7 +9,7 @@ import { icon } from '../icons.js';
 import { db } from '../db.js';
 import { normalizeCase } from '../lib/caseSchema.js';
 import { buildArchive, buildAssistReport } from '../lib/report.js';
-import { toDocx } from '../export/docx.js';
+import { toDocx, THUMB_ONLY } from '../export/docx.js';
 import { renderPdf } from '../export/pdfRender.js';
 import { isAdmin, state as cloud } from '../cloud.js';
 import { listPhotosForExport, photoUrl, releaseUrls } from '../photos.js';
@@ -39,7 +39,8 @@ const fieldsHtml = (rows) => `<table class="kv-table"><tbody>${rows.map(([k, v])
 
 function imgHtml(photo, alt) {
   try {
-    return photo?.image ? `<img src="${photoUrl(photo, 'image')}" alt="${esc(alt || '照片')}">` : '';
+    const which = photo?.image ? 'image' : photo?.imageMissing && photo.thumb ? 'thumb' : null;
+    return which ? `<img src="${photoUrl(photo, which)}" alt="${esc(alt || '照片')}">${which === 'thumb' ? `<p class="muted small">${THUMB_ONLY}</p>` : ''}` : '';
   } catch {
     return '';
   }
@@ -201,7 +202,7 @@ export async function render(el) {
     toast('Word 產生中…');
     try {
       const lib = await import('../../vendor/docx/docx.mjs');
-      const blob = await toDocx(model, lib, (p) => p.image?.toUint8Array?.() ?? null);
+      const blob = await toDocx(model, lib, (p) => (p.image || (p.imageMissing && p.thumb))?.toUint8Array?.() ?? null);
       downloadFile(`${model.fileBase}.docx`, blob, DOCX_TYPE);
       log.info('匯出', `${T.label} Word`, `${c.meta.name}・${Math.round(blob.size / 1024)} KB`);
       toast('已下載 Word');

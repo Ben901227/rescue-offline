@@ -5,7 +5,7 @@ import { icon } from '../icons.js';
 import { db, kv } from '../db.js';
 import { caseStatus } from '../lib/caseSchema.js';
 import { isAdmin, deleteCase, saveAndUpload, state as cloud } from '../cloud.js';
-import { listPhotos, photoImg, releaseUrls } from '../photos.js';
+import { coverPhoto, photoImg, releaseUrls } from '../photos.js';
 
 const FILTERS = [
   ['all', '全部'],
@@ -80,11 +80,14 @@ export async function render(el, app) {
   };
 
   // 有失蹤者照片的案件用照片當封面（只讀手機上的快取或雲端，讀不到就用圖示）
+  let drawn = 0;
   async function loadPhotos(shown) {
+    const mine = ++drawn;
     if (!cloud.user) return;
     for (const c of shown) {
       if (c._sync?.source !== 'cloud') continue;
-      const p = (await listPhotos(c.id)).find((x) => x.kind === 'subject');
+      const p = await coverPhoto(c.id);
+      if (mine !== drawn || !root.isConnected) return; // 又重畫過或離開了，剩下的不用查
       const box = list.querySelector(`[data-photo-for="${CSS.escape(c.id)}"]`);
       if (p && box) box.innerHTML = photoImg(p);
     }

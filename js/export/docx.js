@@ -3,6 +3,7 @@
 
 import { splitLinks } from '../lib/linkify.js';
 
+export const THUMB_ONLY = '（原圖讀取失敗，這是縮圖）';
 const IMG_WIDTH = 450; // 版面寬約 6.3 吋，照片寬 450px
 const BORDER = { style: 'single', size: 4, color: 'BBBBBB' };
 const BORDERS = { top: BORDER, bottom: BORDER, left: BORDER, right: BORDER, insideHorizontal: BORDER, insideVertical: BORDER };
@@ -86,7 +87,8 @@ export async function toDocx(model, lib, readImage) {
     }
     if (!data || !data.length) return new Paragraph({ alignment, children: runs('（照片讀取失敗）', { italics: true, color: '888888' }) });
     const size = jpegSize(data) || { w: 4, h: 3 };
-    return new Paragraph({ alignment, children: [new ImageRun({ type: 'jpg', data, transformation: fitSize(size, width, maxH) })] });
+    const lowRes = photo?.imageMissing ? [new TextRun({ text: THUMB_ONLY, break: 1, italics: true, color: '888888', size: 18 })] : [];
+    return new Paragraph({ alignment, children: [new ImageRun({ type: 'jpg', data, transformation: fitSize(size, width, maxH) }), ...lowRes] });
   }
 
   // 協勤紀錄的圖：兩欄無框表格，一列兩張，圖說「圖 n　說明」置中

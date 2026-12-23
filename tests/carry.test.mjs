@@ -88,3 +88,12 @@ test('手機上的修改：只是比較舊不算，未上傳的修改與路線�
   assert.equal(hasPhoneEdits(p({ ...extra, _localEdit: true }), s), true);
   assert.equal(hasPhoneEdits(p({ routes: [{ id: 'r', points: [9], updated: '2026-01-05' }] }), s), true);
 });
+
+test('新格式照片的縮圖與原圖都會帶到新雲端', () => {
+  const m = (sub) => ({ update: { name: `${base}cases/a/${sub}/p1`, fields: { by: { stringValue: 'x' } } } });
+  assert.deepEqual(pendingUploads([{ batchId: 1, mutations: [m('photos'), m('photoFull'), { delete: `${base}cases/a/photoFull/p2` }] }]), [
+    { path: 'cases/a/photos/p1', data: { by: 'x' }, merge: false },
+    { path: 'cases/a/photoFull/p1', data: { by: 'x' }, merge: false },
+    { path: 'cases/a/photoFull/p2', remove: true },
+  ]);
+});

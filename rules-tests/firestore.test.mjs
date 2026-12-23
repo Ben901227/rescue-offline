@@ -3,13 +3,15 @@ import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
-import { doc, getDoc, getDocs, collection, setDoc, updateDoc, deleteDoc, Bytes, Timestamp } from 'firebase/firestore';
+import { doc, getDoc, getDocs, collection, setDoc, updateDoc, deleteDoc, getDocFromCache, writeBatch, query, where, Bytes, Timestamp } from 'firebase/firestore';
+import { createPhotoStore, toParts } from '../js/lib/photoStore.js';
 import { encode } from '../js/lib/fsCodec.js';
 import { buildCaseBackup, parseBackup, trackToJson, handshakeToJson, photoToJson, trackDoc, handshakeDoc, photoDoc } from '../js/lib/caseBackup.js';
 
 const OWNER = 'ben901227@gmail.com';
 const ADMIN = 'admin2@example.com';
 const MEMBER = 'member@example.com';
+const OTHER = 'other@example.com';
 const STRANGER = 'stranger@example.com';
 const TRAINEE = 'trainee@example.com';
 const EXPIRED = 'expired@example.com';
@@ -32,6 +34,7 @@ beforeEach(async () => {
     const db = ctx.firestore();
     await setDoc(doc(db, 'members', ADMIN), { role: 'admin' });
     await setDoc(doc(db, 'members', MEMBER), { role: 'member' });
+    await setDoc(doc(db, 'members', OTHER), { role: 'member' });
     await setDoc(doc(db, 'members', TRAINEE), { role: 'trainee', expiresAt: Timestamp.fromMillis(Date.now() + 86400000) });
     await setDoc(doc(db, 'members', EXPIRED), { role: 'trainee', expiresAt: Timestamp.fromMillis(Date.now() - 1000) });
     await setDoc(doc(db, 'cases', 'c1'), caseData);
@@ -120,6 +123,78 @@ test('照片大小限制、只能用自己的名義上傳、只能刪自己的',
   await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'members', 'm2@example.com'), { role: 'member' }));
   await assertFails(deleteDoc(doc(as('m2@example.com'), 'cases', 'c1', 'photos', 'p1')));
   await assertSucceeds(deleteDoc(doc(as(MEMBER), 'cases', 'c1', 'photos', 'p1')));
+});
+
+// App 實際用的讀寫程式（js/lib/photoStore.js），接到模擬器
+const store = (who) => createPhotoStore({ fb: { doc, getDoc, getDocFromCache, setDoc, deleteDoc, writeBatch }, fs: as(who) });
+const newPhoto = (by, extra = {}) => ({ kind: 'scene', caption: 'a', sensitive: false, image: bytes(300 * 1024), thumb: bytes(20 * 1024), by, created: 'x', ...extra });
+
+for (const root of ['cases', 'trainingCases']) {
+  for (const split of [false, true]) {
+    test(`照片${split ? '新' : '舊'}格式（${root}）：上傳、讀原圖、標敏感、刪除`, async () => {
+      const id = root === 'cases' ? 'c1' : 't1';
+      const s = store(MEMBER);
+      await assertSucceeds(s.put(root, id, 'p1', toParts(newPhoto(MEMBER), split)));
+      const got = await getDocs(query(collection(as(ADMIN), root, id, 'photos'), where('kind', '==', 'scene')));
+      const p = { id: 'p1', ...got.docs[0].data() };
+      assert.equal('image' in p, !split);
+      assert.equal((await store(ADMIN).full(root, id, p)).toUint8Array().length, 300 * 1024);
+      await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'members', 'm3@example.com'), { role: 'member' }));
+      await assertSucceeds(setDoc(doc(as('m3@example.com'), root, id, 'photos', 'p1'), { sensitive: true }, { merge: true }));
+      // 不是上傳者刪不掉，兩份都還在
+      await assertFails((await store('m3@example.com').remove(root, id, p)).done);
+      await assertSucceeds((await s.remove(root, id, p)).done);
+      assert.ok(!(await getDoc(doc(as(ADMIN), root, id, 'photos', 'p1'))).exists());
+      assert.ok(!(await getDoc(doc(as(ADMIN), root, id, 'photoFull', 'p1'))).exists());
+    });
+  }
+}
+
+test('照片新格式：格式要對，圖片不能事後換掉', async () => {
+  const at = (who, sub, id = 'n1') => doc(as(who), 'cases', 'c1', sub, id);
+  const { photos: small, photoFull: big } = toParts(newPhoto(MEMBER), true);
+  // 縮圖那份：不能同時有 image、不能沒有 split、縮圖大小、上傳者
+  await assertFails(setDoc(at(MEMBER, 'photos'), { ...small, image: bytes(10) }));
+  await assertFails(setDoc(at(MEMBER, 'photos'), { ...small, split: false }));
+  const { split, ...noSplit } = small;
+  await assertFails(setDoc(at(MEMBER, 'photos'), noSplit));
+  await assertFails(setDoc(at(MEMBER, 'photos'), { ...small, thumb: bytes(81 * 1024) }));
+  await assertFails(setDoc(at(MEMBER, 'photos'), { ...small, by: ADMIN }));
+  // 原圖那份：大小、型別、上傳者、不能多帶欄位
+  await assertFails(setDoc(at(MEMBER, 'photoFull'), { ...big, image: bytes(701 * 1024) }));
+  await assertFails(setDoc(at(MEMBER, 'photoFull'), { ...big, image: 'x' }));
+  await assertFails(setDoc(at(MEMBER, 'photoFull'), { ...big, by: ADMIN }));
+  await assertFails(setDoc(at(MEMBER, 'photoFull'), { ...big, note: 'x' }));
+  await assertFails(setDoc(at(STRANGER, 'photoFull'), { ...big, by: STRANGER }));
+  await assertSucceeds(store(MEMBER).put('cases', 'c1', 'n1', { photos: small, photoFull: big }));
+  await assertFails(setDoc(at(MEMBER, 'photos'), { image: bytes(5) }, { merge: true }));
+  await assertFails(setDoc(at(MEMBER, 'photos'), { thumb: bytes(5) }, { merge: true }));
+  await assertFails(setDoc(at(MEMBER, 'photos'), { split: false }, { merge: true }));
+  await assertFails(setDoc(at(ADMIN, 'photoFull'), { image: bytes(5) }, { merge: true }));
+  await assertFails(getDoc(at(STRANGER, 'photoFull')));
+  await assertFails(deleteDoc(at(STRANGER, 'photoFull')));
+  await assertFails(getDocs(collection(as(TRAINEE), 'cases', 'c1', 'photoFull')));
+  await assertFails(getDoc(at(TRAINEE, 'photoFull')));
+});
+
+test('照片新格式：原圖那份不在也刪得掉；管理員補原圖後，原上傳者仍能刪', async () => {
+  const data = newPhoto(MEMBER);
+  const { photos: small } = toParts(data, true);
+  const p = { id: 'n1', ...small };
+  await assertSucceeds(store(MEMBER).put('cases', 'c1', 'n1', { photos: small }));
+  await assertSucceeds((await store(MEMBER).remove('cases', 'c1', p)).done);
+  await assertSucceeds(store(MEMBER).put('cases', 'c1', 'n1', { photos: small }));
+  const lacking = await store(ADMIN).missingParts('cases', 'c1', 'n1', { ...data, by: ADMIN }, false);
+  assert.deepEqual(Object.keys(lacking), ['photoFull']);
+  // 缺原圖時，別的隊員不能放自己的圖進去；上傳者本人可以補
+  const full = (who) => doc(as(who), 'cases', 'c1', 'photoFull', 'n1');
+  await assertFails(setDoc(full(OTHER), { image: bytes(9), by: OTHER }));
+  await assertSucceeds(setDoc(full(MEMBER), { image: bytes(9), by: MEMBER }));
+  await assertSucceeds(deleteDoc(full(MEMBER)));
+  // 換雲端補傳是一份一份送，原圖會先到
+  await assertSucceeds(setDoc(doc(as(MEMBER), 'cases', 'c1', 'photoFull', 'n2'), { image: bytes(9), by: MEMBER }));
+  await assertSucceeds(store(ADMIN).put('cases', 'c1', 'n1', lacking));
+  await assertSucceeds((await store(MEMBER).remove('cases', 'c1', p)).done);
 });
 
 test('照片上傳者名字：上傳時可帶自己的名字；只有管理員能改名字或上傳者', async () => {
