@@ -5,6 +5,7 @@ import { wgs84ToTwd97 } from '../lib/twd97.js';
 import { KEY_POINTS } from '../lib/mapLabels.js';
 import { listPhotos, thumbsHtml, bindThumbs, releaseUrls, photoImg, sensLabel, pickAndUpload } from '../photos.js';
 import { state as cloud } from '../cloud.js';
+import { createFoldState } from '../lib/foldState.js';
 
 const telLink = (phone) => `<a class="btn small primary" href="tel:${esc(phone.replace(/[^\d+]/g, ''))}">撥打</a>`;
 
@@ -13,14 +14,8 @@ function row(label, value) {
 }
 
 // 可摺疊的區塊；開合狀態記在這支手機（localStorage），下次打開維持
-const FOLD_KEY = 'summaryFolds';
-const folds = (() => {
-  try {
-    return JSON.parse(localStorage.getItem(FOLD_KEY)) || {};
-  } catch {
-    return {};
-  }
-})();
+const foldState = createFoldState();
+let folds = {};
 
 // 每個區塊對應到編輯頁要打開的分區
 const EDIT_SEC = {
@@ -303,6 +298,7 @@ export function render(el, app) {
   const c = app.current;
   if (!c) return;
   currentId = c.id;
+  folds = foldState.load(); // 每次畫都重讀，拿到另一個分頁改過的狀態
   el.innerHTML = `
     <div class="stack">
       ${c.meta.notice ? `<div class="banner" role="note">${icon('alert')}<span>${esc(c.meta.notice)}</span></div>` : ''}
@@ -344,20 +340,14 @@ export function render(el, app) {
     'afterbegin',
     `<div class="fold-tools"><button type="button" class="btn small" data-fold-all="open">全部展開</button><button type="button" class="btn small" data-fold-all="close">全部收合</button></div>`
   );
-  const save = () => {
-    try {
-      localStorage.setItem(FOLD_KEY, JSON.stringify(folds));
-    } catch {
-      /* 私密瀏覽時不記 */
-    }
-  };
   wrap.addEventListener(
     'toggle',
     (e) => {
       const key = e.target.dataset?.fold;
-      if (!key) return;
+      // 畫面剛畫好時，展開的區塊也會觸發 toggle；狀態沒變就不存，免得蓋掉另一個分頁的設定
+      if (!key || (folds[key] !== false) === e.target.open) return;
       folds[key] = e.target.open;
-      save();
+      foldState.set(key, e.target.open);
     },
     true
   );

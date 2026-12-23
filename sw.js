@@ -21,6 +21,7 @@ const SHELL = [
   'js/log.js',
   'js/lib/logFormat.js',
   'js/lib/adminLists.js',
+  'js/lib/foldState.js',
   'js/lib/people.js',
   'js/icons.js',
   'js/mapPicker.js',
