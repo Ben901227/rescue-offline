@@ -5,4 +5,7 @@ import { chooseProject } from './projectSwitch.js';
 chooseProject()
   .catch((e) => log.warn('同步', '換雲端專案的處理失敗', e.message))
   .then(() => import('./app.js'))
-  .catch((e) => log.error('程式', 'App 載入失敗', e.message));
+  .catch((e) => {
+    log.error('程式', 'App 載入失敗', e.message);
+    document.getElementById('bootFail').hidden = false;
+  });

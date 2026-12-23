@@ -1,5 +1,5 @@
 // 改了任何 App 檔案就把版本號 +1，手機下次連線時會更新快取。
-const VERSION = 'v0.0.64';
+const VERSION = 'v0.0.65';
 const SHELL_CACHE = `shell-${VERSION}`;
 const TILE_CACHE = 'tiles-v1';
 const TILE_HOSTS = ['tile.happyman.idv.tw', 'wmts.nlsc.gov.tw'];
@@ -125,22 +125,12 @@ async function tile(req) {
   }
 }
 
-// 先回快取（離線也秒開），同時在背景更新，下次開啟就是新版
-async function shell(req, event) {
+// 快取裡有就用快取（離線也秒開）。不逐檔更新：新版一定整批裝好才換，
+// 否則下載到一半斷線時會新舊檔案混在一起，離線就打不開
+async function shell(req) {
   const cache = await caches.open(SHELL_CACHE);
   const hit = await cache.match(req, { ignoreSearch: true });
-  const update = fetch(req)
-    .then((res) => {
-      // 只更新預快取清單內的檔案，其他（例如案件檔）不進快取
-      if (hit && res.ok && !res.redirected) cache.put(req, res.clone());
-      return res;
-    })
-    .catch(() => null);
-  if (hit) {
-    event.waitUntil(update);
-    return hit;
-  }
-  return (await update) || new Response('', { status: 504 });
+  return hit || fetch(req).catch(() => new Response('', { status: 504 }));
 }
 
 self.addEventListener('fetch', (e) => {
@@ -151,5 +141,5 @@ self.addEventListener('fetch', (e) => {
   if (url.origin !== self.location.origin) return;
   // App 本身的網址（/、index.html、#/…）一律回 index.html；其他頁面（例如 guide.html）照常回應
   const isApp = req.mode === 'navigate' && !/\.html?$/.test(url.pathname.replace(/index\.html?$/, ''));
-  return e.respondWith(shell(isApp ? new Request('index.html') : req, e));
+  return e.respondWith(shell(isApp ? new Request('index.html') : req));
 });

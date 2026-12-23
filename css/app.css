@@ -154,6 +154,8 @@ main.full { padding: 0; max-width: none; }
 .card > h2 { margin-bottom: 8px; display: flex; align-items: center; gap: 8px; }
 .card.accent { border-color: var(--accent); }
 .banner { display: flex; gap: 8px; align-items: flex-start; font-size: .9rem; padding: 10px 14px; border-radius: var(--radius); background: var(--warn-soft); color: var(--warn); }
+.banner[hidden] { display: none; }
+#bootFail { margin: calc(var(--topbar-h) + var(--safe-t) + 16px) 16px 0; }
 
 /* 標籤欄最多佔四成，字放大時值（座標）才不會被擠成一長條 */
 dl.kv { display: grid; grid-template-columns: fit-content(40%) 1fr; gap: 6px 14px; margin: 0; }

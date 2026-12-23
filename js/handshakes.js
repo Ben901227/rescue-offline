@@ -7,7 +7,7 @@ import { encodeBits, decodeBits } from './lib/mask.js';
 import { wgs84ToTwd97, twd97ToWgs84 } from './lib/twd97.js';
 import { sortHandshakes } from './lib/handshakeOrder.js';
 import * as log from './log.js';
-import { remember } from './carry.js';
+import { remember, withCarried } from './carry.js';
 import { HELD } from './config.js';
 import { collection, doc, setDoc, deleteDoc, onSnapshot, query, orderBy, Bytes } from '../vendor/firebase/firebase.js';
 
@@ -20,10 +20,10 @@ export function listenHandshakes(caseId, cb) {
     async (snap) => {
       const mine = ++seq;
       const list = await Promise.all(
-        snap.docs.map(async (d) => {
-          const { mask, ...rest } = d.data();
-          return { id: d.id, ...rest, bits: await decodeBits(mask.toUint8Array()) };
-        })
+        (await withCarried(casesRoot(), caseId, 'handshakes', snap.docs.map((d) => ({ ...d.data(), id: d.id })), (v) => Bytes.fromUint8Array(v))).map(async ({ mask, ...rest }) => ({
+          ...rest,
+          bits: await decodeBits(mask.toUint8Array()),
+        }))
       );
       if (mine === seq) cb(sortHandshakes(list));
     },
@@ -58,7 +58,9 @@ export async function setHandshakeAt(caseId, id, at) {
 
 export async function deleteHandshake(caseId, id) {
   await remember([casesRoot(), caseId, 'handshakes', id], null, { remove: true });
-  await deleteDoc(doc(col(caseId), id));
+  const p = deleteDoc(doc(col(caseId), id));
+  if (HELD) p.catch((e) => log.warn('握手範圍', '舊雲端沒有刪除，登入新雲端後補刪', e.message));
+  else await p;
   log.info('握手範圍', '刪除', id);
 }
 

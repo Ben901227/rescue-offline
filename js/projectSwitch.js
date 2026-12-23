@@ -5,7 +5,8 @@
 import { db, kv } from './db.js';
 import { FIREBASE, useProject } from './config.js';
 import { changedFrom } from './lib/site.js';
-import { pendingUploads, pendingEdits } from './lib/carry.js';
+import { pendingUploads, pendingEdits, pendingCase } from './lib/carry.js';
+import { decode } from './lib/fsCodec.js';
 import { putCarry } from './carry.js';
 import * as log from './log.js';
 
@@ -54,15 +55,24 @@ async function savePending(project) {
     const rows = await within(readPending(project), 10000);
     for (const id of pendingEdits(rows)) {
       const c = await db.get('cases', id);
-      if (c && !c._localEdit) await db.put('cases', { ...c, _localEdit: true });
+      if (c && (c._sync?.root || 'cases') === 'cases') {
+        if (!c._localEdit) await db.put('cases', { ...c, _localEdit: true });
+        continue;
+      }
+      // 練習模式中，正式案件不在手機的鏡像裡：另存一份，不然會跟著舊快取一起刪掉
+      const lost = pendingCase(rows, id);
+      const copyId = `${id}-phone`;
+      if (!lost || (await db.get('cases', copyId))) continue;
+      const data = decode(lost);
+      await db.put('cases', { ...data, id: copyId, meta: { ...data.meta, name: `${data.meta?.name || id}（手機上的版本）` } });
     }
     const list = pendingUploads(rows);
     for (const x of list) await putCarry(x);
-    if (list.length) log.info('同步', `有 ${list.length} 筆照片或握手範圍還沒上傳，登入新雲端後補傳`);
+    if (list.length) log.info('同步', `有 ${list.length} 筆照片、握手範圍或航跡修改還沒上傳，登入新雲端後補傳`);
     await kv.del('keepOldCache');
     return true;
   } catch (e) {
-    await kv.set('keepOldCache', true); // 讀不出來就不刪舊快取
+    await kv.set('keepOldCache', true).catch(() => {}); // 讀不出來就不刪舊快取
     log.warn('同步', '讀不到還沒上傳的內容，保留舊雲端的離線快取', e.message);
     return false;
   }
@@ -88,6 +98,16 @@ export async function chooseProject() {
     if (saved !== project) await kv.set('cloudProject', project);
     return;
   }
+  try {
+    await moveFrom(prev, project, last);
+  } catch (e) {
+    // 處理到一半失敗（例如手機空間不足）：沿用舊專案，下次再試。直接連新專案的話，登入後手機資料會被蓋掉
+    log.warn('同步', '換雲端的處理失敗，先沿用原本的雲端', e.message);
+    useProject(prev, true);
+  }
+}
+
+async function moveFrom(prev, project, last) {
   const hadCloud = !!last || (await db.all('cases')).some((c) => c._sync?.source === 'cloud');
   // 沿用時也要先存：之後一連上網，SDK 會把待送的內容送去舊專案，被拒絕就直接丟掉
   await savePending(prev);
@@ -104,7 +124,7 @@ export async function chooseProject() {
   }
   await kv.del('cloudLast'); // 換專案一定要重新登入，不是「登入狀態遺失」
   await kv.set('cloudProject', project); // 最後才寫：中途被關掉的話，下次重做
-  await kv.del('switchNow');
+  await kv.del('switchNow').catch(() => {});
   log.info('同步', '雲端已更換，需要重新登入');
 }
 

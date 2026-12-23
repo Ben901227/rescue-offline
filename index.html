@@ -48,6 +48,7 @@
 
   <section class="site-gate" id="siteGate" hidden></section>
 
+  <p class="banner" id="bootFail" role="alert" hidden>App 沒有載入完成，可能是更新到一半斷線。請到訊號好的地方重新打開，手機上的資料都還在，請不要刪除 App。</p>
   <main id="view" tabindex="-1"></main>
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
@@ -62,6 +63,6 @@
   </nav>
 
   <script src="vendor/leaflet/leaflet.js"></script>
-  <script type="module" src="js/boot.js"></script>
+  <script type="module" src="js/boot.js" onerror="document.getElementById('bootFail').hidden=false"></script>
 </body>
 </html>

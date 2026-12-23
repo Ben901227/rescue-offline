@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pendingUploads, pendingEdits, combine, hasPhoneEdits } from '../js/lib/carry.js';
+import { pendingUploads, pendingEdits, pendingCase, applyCarried, combine, hasPhoneEdits } from '../js/lib/carry.js';
 
 const base = 'projects/x/databases/(default)/documents/';
 
@@ -28,7 +28,34 @@ test('待送的正式案件與路線會標記；練習資料、照片、航跡�
   assert.deepEqual([...r], ['a', 'b', 'c']);
 });
 
+test('航跡只帶改顏色、隊伍、日期與刪除', () => {
+  const name = `${base}cases/a/tracks/t`;
+  assert.deepEqual(
+    pendingUploads([{ batchId: 1, mutations: [{ update: { name, fields: { name: { stringValue: 'x' } } } }, { update: { name, fields: { color: { stringValue: '#f00' } } }, updateMask: { fieldPaths: ['color'] } }, { delete: `${name}2` }] }]),
+    [{ path: 'cases/a/tracks/t', data: { color: '#f00' }, merge: true }, { path: 'cases/a/tracks/t2', remove: true }]
+  );
+});
+
+test('練習模式時，正式案件從待送寫入取回', () => {
+  const s = (v) => ({ stringValue: v });
+  const rows = [
+    { batchId: 2, mutations: [{ update: { name: `${base}cases/a/routes/r1`, fields: { name: s('新') } } }] },
+    { batchId: 1, mutations: [{ update: { name: `${base}cases/a`, fields: { report: s('改') } } }, { update: { name: `${base}cases/a/routes/r1`, fields: { name: s('舊') } } }, { update: { name: `${base}trainingCases/a`, fields: { report: s('練習') } } }] },
+  ];
+  assert.deepEqual(pendingCase(rows, 'a'), { report: '改', id: 'a', routes: [{ name: '新', id: 'r1' }] });
+  assert.equal(pendingCase(rows, 'b'), null);
+});
+
+test('還沒送出的內容疊到清單上', () => {
+  const list = [{ id: 'a', x: 1 }, { id: 'b', x: 1 }, { id: 'c', x: 1 }];
+  assert.deepEqual(
+    applyCarried(list, [['a', { data: { x: 2 }, merge: true }], ['b', { remove: true }], ['c', { data: { x: 9 }, merge: false }], ['d', { data: { x: 4 }, merge: false }], ['e', { data: { x: 5 }, merge: true }]]),
+    [{ id: 'a', x: 2 }, { id: 'c', x: 1 }, { id: 'd', x: 4 }]
+  );
+});
+
 test('同一份文件的寫入合併', () => {
+  assert.deepEqual(combine({ remove: true }, { data: { b: 1 }, merge: true }), { remove: true });
   assert.deepEqual(combine({ data: { a: 1, b: 1 }, merge: false }, { data: { b: 2 }, merge: true }), { data: { a: 1, b: 2 }, merge: false });
   assert.deepEqual(combine(undefined, { data: { b: 2 }, merge: true }), { data: { b: 2 }, merge: true });
   assert.deepEqual(combine({ data: { a: 1 }, merge: true }, { data: { c: 3 }, merge: false }), { data: { c: 3 }, merge: false });
@@ -44,6 +71,9 @@ test('手機上的修改：只是比較舊不算，未上傳的修改與路線�
   assert.equal(hasPhoneEdits(p({ meta: { name: '新' }, updatedAt: '2026-01-01', _sync: undefined }), s), true);
   assert.equal(hasPhoneEdits(p({ _localEdit: true }), s), false);
   assert.equal(hasPhoneEdits(p({ _localEdit: true, routes: [] }), s), true);
-  assert.equal(hasPhoneEdits(p({ routes: [...s.routes, { id: 'r2', points: [2] }] }), s), true);
+  const extra = { routes: [...s.routes, { id: 'r2', points: [2] }] };
+  assert.equal(hasPhoneEdits(p(extra), s), false, '隊友刪掉的路線不算');
+  assert.equal(hasPhoneEdits(p(extra), s, { unsure: true }), true, '待送內容讀不出來時寧可留著');
+  assert.equal(hasPhoneEdits(p({ ...extra, _localEdit: true }), s), true);
   assert.equal(hasPhoneEdits(p({ routes: [{ id: 'r', points: [9], updated: '2026-01-05' }] }), s), true);
 });

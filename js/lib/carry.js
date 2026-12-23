@@ -2,7 +2,7 @@
 // 照片與握手範圍只存在 Firestore 的離線快取，換專案後 SDK 讀不到舊快取，
 // 所以直接讀快取裡「待送寫入」（IndexedDB 的 mutations，內容是 Firestore REST 格式）。
 
-const CARRY_SUBS = ['photos', 'handshakes'];
+const CARRY_SUBS = ['photos', 'handshakes', 'tracks'];
 
 const fromBase64 = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
 
@@ -24,7 +24,8 @@ const subPath = (name) => {
   return p.length === 4 && CARRY_SUBS.includes(p[2]) ? p.join('/') : null;
 };
 
-// 待送寫入 → 依順序的 [{ path, data, merge }] 或 [{ path, remove: true }]；其他集合（案件、路線、航跡）手機上另有一份，不用帶
+// 待送寫入 → 依順序的 [{ path, data, merge }] 或 [{ path, remove: true }]。案件與路線手機上另有一份，不用帶；
+// 航跡本身也有，只帶「改顏色、隊伍、日期」與「刪除」
 export function pendingUploads(rows) {
   const out = [];
   for (const row of [...rows].sort((a, b) => a.batchId - b.batchId)) {
@@ -32,7 +33,7 @@ export function pendingUploads(rows) {
       const path = subPath(m.update?.name || m.delete || '');
       if (!path) continue;
       if (m.delete) out.push({ path, remove: true });
-      else out.push({ path, data: decodeFields(m.update.fields), merge: !!m.updateMask });
+      else if (m.updateMask || !path.includes('/tracks/')) out.push({ path, data: decodeFields(m.update.fields), merge: !!m.updateMask });
     }
   }
   return out;
@@ -49,10 +50,37 @@ export function pendingEdits(rows) {
   return cases;
 }
 
+// 從待送寫入取出某個正式案件的內容：練習模式時正式案件不在手機的鏡像裡，只能靠這個留下來
+export function pendingCase(rows, id) {
+  let data = {};
+  const routes = new Map();
+  for (const row of [...rows].sort((a, b) => a.batchId - b.batchId)) {
+    for (const m of row.mutations || []) {
+      const p = (m.update?.name || '').split('/documents/')[1]?.split('/') || [];
+      if (p[0] !== 'cases' || p[1] !== id) continue;
+      if (p.length === 2) data = { ...data, ...decodeFields(m.update.fields) };
+      else if (p[2] === 'routes') routes.set(p[3], { ...decodeFields(m.update.fields), id: p[3] });
+    }
+  }
+  return Object.keys(data).length || routes.size ? { ...data, id, routes: [...routes.values()] } : null;
+}
+
 // 同一份文件前後兩次寫入合成一次
 export function combine(old, next) {
+  if (next.merge && old?.remove) return old;
   if (!next.merge || !old) return { data: next.data, merge: !!next.merge };
   return { data: { ...old.data, ...next.data }, merge: old.merge };
+}
+
+// 把手機上還沒送到新雲端的內容疊到從雲端讀到的清單。carried：[[id, { data, merge } 或 { remove }]]
+export function applyCarried(list, carried) {
+  const out = new Map(list.map((x) => [x.id, x]));
+  for (const [id, c] of carried) {
+    if (c.remove) out.delete(id);
+    else if (c.merge) out.has(id) && out.set(id, { ...out.get(id), ...c.data });
+    else if (!out.has(id)) out.set(id, { ...c.data, id });
+  }
+  return [...out.values()];
 }
 
 // 欄位順序不影響比對
@@ -63,8 +91,9 @@ const body = ({ _sync, _pendingUpload, _localEdit, routes, updatedAt, updatedBy,
 const routeBody = ({ created, by, ...rest }) => rest;
 const newer = (a, b) => String(a || '') > String(b || '');
 
-// 手機上的案件有沒有新雲端沒有的內容。只是比較舊（別人後來改過）不算
-export function hasPhoneEdits(phone, server) {
+// 手機上的案件有沒有新雲端沒有的內容。只是比較舊（別人後來改過、刪了路線）不算。
+// unsure：待送的內容讀不出來，不知道多出來的路線是不是自己加的，寧可留著
+export function hasPhoneEdits(phone, server, { unsure = false } = {}) {
   const theirs = new Map((server.routes || []).map((r) => [r.id, r]));
   const mine = phone.routes || [];
   const edited = !!phone._localEdit || !phone._sync;
@@ -74,7 +103,7 @@ export function hasPhoneEdits(phone, server) {
   if (edited && mine.length !== theirs.size) return true;
   return mine.some((r) => {
     const s = theirs.get(r.id);
-    if (!s) return true;
+    if (!s) return edited || unsure;
     return !same(routeBody(r), routeBody(s)) && (edited || newer(r.updated || r.created, s.updated || s.created));
   });
 }
