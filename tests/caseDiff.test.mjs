@@ -40,6 +40,12 @@ test('座標：只改到緯度也會連經度一起送', () => {
   assert.deepEqual(paths(changedFields({ ipp: { lat: 1, lng: 2, note: 'x' } }, { ipp: { lat: 3, lng: 2, note: 'x' } })), ['ipp.lat', 'ipp.lng']);
 });
 
+test('座標：緯度、經度只要一個衝突，另一個也算，不會變成一半自己、一半隊友', () => {
+  const was = { ipp: { lat: 1, lng: 2 } };
+  const p = planSave({ base: was, next: { ipp: { lat: 5, lng: 6 } }, current: { ipp: { lat: 1, lng: 9 } } });
+  assert.deepEqual(paths(p.conflicts), ['ipp.lat', 'ipp.lng']);
+});
+
 test('兩人改不同欄位：沒有衝突，合併後兩邊都在', () => {
   const next = edit((x) => (x.subject.age = 41));
   const current = edit((x) => (x.meta.name = '隊友改名'));
@@ -54,7 +60,8 @@ test('兩人改不同欄位：沒有衝突，合併後兩邊都在', () => {
 test('同一欄位都改：列為衝突；改成一樣的不算', () => {
   const next = edit((x) => x.log.push({ date: '我' }));
   assert.deepEqual(paths(planSave({ base, next, current: edit((x) => x.log.push({ date: '隊友' })) }).conflicts), ['log']);
-  assert.deepEqual(planSave({ base, next, current: next }), { changes: [], conflicts: [] });
+  const none = planSave({ base, next, current: next });
+  assert.deepEqual([none.changes, none.conflicts], [[], []]);
 });
 
 test('上一層被隊友清掉時整層一起送，並列為衝突', () => {

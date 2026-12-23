@@ -6,6 +6,8 @@ import { calls, remote, offline, signInAs } from './fixtures/fakeFirebase.mjs';
 import { db, resetDb } from './fixtures/memoryDb.mjs';
 import { encode, decode } from '../js/lib/fsCodec.js';
 
+const config = await import('../js/config.js');
+const { LEGACY_PROJECT } = await import('../js/lib/site.js');
 const cloud = await import('../js/cloud.js');
 const { importBackup } = await import('../js/caseBackup.js');
 cloud.start({ reload: async () => {} });
@@ -225,4 +227,67 @@ test('匯入備份：仍以檔案為準，整份寫入', async () => {
   assert.equal(r.uploaded, true);
   assert.deepEqual(sent().map((c) => c.op), ['set']);
   assert.ok(!('retreatPlan' in server()));
+});
+
+for (const where of ['未登入', '沿用舊專案']) {
+  test(`${where}時改了又改回原樣：手機上也要改回來`, async (t) => {
+    const page = await openPage();
+    if (where === '未登入') {
+      await signInAs(null);
+      await settle();
+      await db.put('cases', page);
+    } else {
+      config.useProject(LEGACY_PROJECT, true);
+      t.after(() => config.useProject(LEGACY_PROJECT, false));
+    }
+    await save(page, (x) => {
+      x.subject.age = 99;
+      x.log.push({ date: '寫錯的' });
+    });
+    assert.equal((await local()).subject.age, 99);
+    await save(await local(), (x) => {
+      x.subject.age = 40;
+      x.log.pop();
+    });
+    assert.deepEqual([(await local()).subject.age, (await local()).log.length], [40, 1]);
+    // 不給 base（距離圈以外剛從手機讀的情況）也一樣
+    const now = await local();
+    await cloud.saveAndUpload({ ...now, ipp: { rings: [5] } });
+    await cloud.saveAndUpload({ ...now, ipp: { rings: [] } });
+    assert.deepEqual((await local()).ipp.rings, []);
+    assert.deepEqual(calls, []);
+  });
+}
+
+test('詢問期間雲端又變了：再問一次，不會用舊的回答蓋掉', async () => {
+  const page = await openPage();
+  await mate((x) => (x.report = '隊友一'), { quiet: true });
+  const asked = [];
+  const r = await save(page, (x) => {
+    x.report = '我的';
+    x.subject.age = 41;
+  }, {
+    ask: async (labels) => {
+      asked.push(labels);
+      if (asked.length === 1) await mate((x) => (x.subject.age = 77), { quiet: true });
+      return 'theirs';
+    },
+  });
+  assert.equal(r.uploaded, true);
+  assert.deepEqual(asked, [['通報事由'], ['失聯者', '通報事由']]);
+  assert.deepEqual([server().report, server().subject.age], ['隊友一', 77]);
+});
+
+test('詢問後讀不到雲端：記得剛才看到的版本，不會當成沒有衝突', async () => {
+  const page = await openPage();
+  await mate((x) => (x.report = '隊友'), { quiet: true });
+  await save(page, (x) => (x.report = '我的'), {
+    ask: async () => {
+      remote.read = async () => {
+        throw new Error('unavailable');
+      };
+      return 'theirs';
+    },
+  });
+  assert.equal(server().report, '隊友');
 });

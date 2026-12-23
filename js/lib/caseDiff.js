@@ -38,7 +38,8 @@ export const baseOf = (rec) => (rec?._localEdit ? rec._base || null : rec);
 // 這次儲存要送哪些欄位。
 //   base：開頁時的版本（null：不知道）；next：表單的內容；current：目前的版本（雲端或手機上的）
 //   norm：表單開啟時對內容做的整理（例如舊格式轉新格式）。base、current 也照樣整理再比，才不會把整理當成修改
-// 回傳 { changes, conflicts }：conflicts 是 changes 裡隊友這段期間也改過、而且改得不一樣的
+// 回傳 { changes, conflicts, seen }：conflicts 是 changes 裡隊友這段期間也改過、而且改得不一樣的；
+//   seen 是衝突欄位目前的內容，用來判斷詢問期間對方有沒有再改
 export function planSave({ base, next, current, norm = (x) => x }) {
   const now = norm(current);
   const was = base && norm(base);
@@ -60,12 +61,17 @@ export function planSave({ base, next, current, norm = (x) => x }) {
   // meta.updated 是自動填的日期：沒有別的修改就不用送
   const auto = (c) => c.path.join('.') === 'meta.updated';
   if (changes.every(auto)) changes = [];
-  const conflicts = changes.filter((c) => {
+  const clash = changes.filter((c) => {
     if (auto(c)) return false;
     const theirs = at(now, c.path);
     return !sameValue(theirs, was ? at(was, c.path) : undefined) && !sameValue(theirs, c.value);
   });
-  return { changes, conflicts };
+  // 座標的緯度、經度算同一欄，才不會保留對方的經度、卻用自己的緯度
+  const isCoord = (c) => ['lat', 'lng'].includes(c.path.at(-1));
+  const group = (c) => (isCoord(c) ? c.path.slice(0, -1) : c.path).join('\n') + (isCoord(c) ? '\n@' : '');
+  const groups = new Set(clash.map(group));
+  const conflicts = changes.filter((c) => groups.has(group(c)));
+  return { changes, conflicts, seen: JSON.stringify(conflicts.map((c) => [c.path, at(now, c.path)])) };
 }
 
 // 把要送的欄位套到 current 上，回傳新的物件（存回手機用）

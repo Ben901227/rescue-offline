@@ -62,21 +62,23 @@ export async function render(el, app) {
       <div class="btn-row"><a class="btn" href="#/list">切換案件</a><a class="btn" href="#/settings">${icon('settings')}一般設定</a></div>
     </div>`;
 
+  let ringBase = await db.get('cases', c.id); // 開頁時的版本，儲存時用來判斷隊友有沒有也改
   const ringBtn = el.querySelector('#saveRings');
   ringBtn.onclick = async () => {
     const p = parseRings(el.querySelector('#ringIn').value);
     if (p.error) return toast(p.error, 4000);
     const b = ringBtn;
     b.disabled = true;
-    const cur = await db.get('cases', c.id);
-    if (!cur) {
+    if (!ringBase) {
       b.disabled = false;
       return toast('找不到這個案件，請點頂部案件名稱重新選擇。');
     }
-    const r = await saveAndUpload({ ...cur, ipp: { ...cur.ipp, rings: p.rings } });
-    await app.reload();
+    const r = await saveAndUpload({ ...ringBase, ipp: { ...ringBase.ipp, rings: p.rings } }, undefined, { base: ringBase });
     b.disabled = false;
-    el.querySelector('#ringIn').value = p.rings.join(', ');
+    if (r.blocked) return toast(r.reason, 6000);
+    ringBase = (await db.get('cases', c.id)) || ringBase;
+    await app.reload();
+    el.querySelector('#ringIn').value = ringsOf(ringBase).join(', ');
     toast(r.uploaded ? '已儲存並上傳，地圖已更新' : r.reason, r.uploaded ? 2400 : 6000);
   };
 
@@ -218,10 +220,9 @@ export async function render(el, app) {
     b.disabled = false;
     if (r.blocked) return toast(r.reason, 6000);
     raw = (await db.get('cases', c.id)) || raw;
-    if (r.keptTheirs) {
-      groups = editable(raw.checklist);
-      draw();
-    }
+    // 畫面換成存好的版本（可能包含隊友的修改），下次才不會把舊的清單當成自己改的
+    groups = editable(raw.checklist);
+    draw();
     await app.reload();
     toast(r.uploaded ? '已儲存並上傳，任務頁已更新' : r.reason, r.uploaded ? 2400 : 6000);
   });

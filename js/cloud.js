@@ -749,7 +749,9 @@ export async function saveAndUpload(c, routeChange, { base, norm, ask = conflict
   const routePlan = () => planRoutes({ current: prev.id ? prev.routes || [] : undefined, next: c.routes, fromCloud, change: routeChange });
   const was = baseOf(base === undefined ? prev : base);
   // 只存手機時：有改的欄位套到手機目前的版本上，並記下改之前的雲端版本，之後上傳才知道改了哪些
-  const mine = { ...(partial ? applyChanges(prev, planSave({ base: was, next: c, current: prev, norm }).changes) : c), routes: routePlan().routes };
+  // （手機上已經有只存手機的修改時，要和表單開啟時的那份比，改回原樣才存得進去）
+  const from = prev._localEdit ? (base === undefined ? prev : base) : was;
+  const mine = { ...(partial ? applyChanges(prev, planSave({ base: from, next: c, current: prev, norm }).changes) : c), routes: routePlan().routes };
   const onPhone = { ...mine, _sync: prev._sync, _localEdit: true, ...(fromCloud ? { _base: prev._localEdit ? prev._base : stripLocal(prev) } : {}) };
   if (!state.user) {
     await local.put('cases', onPhone);
@@ -761,7 +763,7 @@ export async function saveAndUpload(c, routeChange, { base, norm, ask = conflict
     return { uploaded: false, reason: '還在確認帳號權限，已存在手機。連上雲端後請再儲存一次' };
   }
   const errors = validateCase(c);
-  if (errors.length) return { uploaded: false, reason: errors.join('；') };
+  if (errors.length) return { uploaded: false, blocked: true, reason: errors.join('；') };
   // 開頁時還在雲端、現在手機上已經沒有：編輯期間被刪除了，不要整份傳回去
   if (!prev.id && base?._sync?.source === 'cloud') return { uploaded: false, blocked: true, reason: DELETED };
   if (HELD) {
@@ -794,21 +796,26 @@ export async function saveAndUpload(c, routeChange, { base, norm, ask = conflict
   } else {
     // 手機上知道的雲端版本；只存過手機、又不知道改之前的版本時，整份都算有改
     const known = baseOf(prev) || {};
+    let latest = null;
     let changes = planSave({ base: was || {}, next: c, current: known, norm }).changes;
-    let latest;
-    if (changes.length) {
-      latest = await readLatest(ref);
-      if (latest === null) return { uploaded: false, blocked: true, reason: DELETED };
+    let answer = null;
+    let asked = null;
+    while (changes.length) {
+      const read = await readLatest(ref);
+      if (read === null) return { uploaded: false, blocked: true, reason: DELETED };
+      latest = read || latest; // 這次沒讀到就用上次讀到的，不要當成對方沒改
       const plan = planSave({ base: was || (latest ? null : {}), next: c, current: latest || known, norm });
       changes = plan.changes;
-      if (plan.conflicts.length) {
-        const answer = await ask(fieldLabels(plan.conflicts));
-        if (!answer) return { uploaded: false, blocked: true, reason: '還沒儲存，你填的內容還在這一頁' };
-        if (answer === 'theirs') {
-          keptTheirs = true;
-          changes = changes.filter((x) => !plan.conflicts.includes(x));
-        }
+      if (!plan.conflicts.length) break;
+      // 詢問期間對方可能又改了：內容和剛才問的一樣才照回答處理，不一樣就再問
+      if (answer && plan.seen === asked) {
+        keptTheirs = answer === 'theirs';
+        if (keptTheirs) changes = changes.filter((x) => !plan.conflicts.includes(x));
+        break;
       }
+      answer = await ask(fieldLabels(plan.conflicts));
+      if (!answer) return { uploaded: false, blocked: true, reason: '還沒儲存，你填的內容還在這一頁' };
+      asked = plan.seen;
     }
     if (changes.length) {
       const fields = changes.flatMap(({ path, value }) => [new FieldPath(...path), value === undefined ? deleteField() : encode(value)]);
