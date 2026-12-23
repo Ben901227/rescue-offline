@@ -129,6 +129,7 @@ export async function render(el, app) {
         ${c._sync?.source === 'cloud' ? (isAdmin() ? '<button class="btn danger" style="width:100%" id="delCloud">從雲端刪除（全隊都會移除）</button>' : '') : '<button class="btn danger" style="width:100%" id="del">從這支手機刪除</button>'}
       </div>`);
     s.querySelector('#up')?.addEventListener('click', async () => {
+      if (!isLoaded(c, 'routes') && !(await confirmBox(`「${c.meta.name}」的路線可能不完整：當時還沒從雲端下載完。上傳後全隊會以為這就是全部，確定要上傳？`))) return;
       const r = await saveAndUpload({ ...(await db.get('cases', c.id)), _sync: undefined });
       closeSheet();
       toast(r.uploaded ? '已上傳到雲端' : r.reason, 5000);

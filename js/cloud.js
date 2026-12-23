@@ -343,7 +343,7 @@ function listenRoutes(caseId) {
       const entry = caseCache.get(caseId);
       if (!entry || root !== listenRoot) return;
       const cached = snap.metadata.fromCache;
-      entry.routesLive = !cached;
+      if (cached) entry.routesLive = false;
       if (cached && !entry.routes) {
         // 快取可能不完整（例如只有剛在離線時畫的那一條）：先疊在手機原有的上面，等伺服器確認才取代
         if (stash.has(caseId) || !snap.docChanges().length) return;
@@ -355,7 +355,7 @@ function listenRoutes(caseId) {
         entry.routes = new Map(snap.docs.map((d) => [d.id, { ...decode(d.data()), id: d.id }]));
         await writeMirror(caseId, root);
       }
-      if (!cached) entry.routesOk = true;
+      if (!cached) entry.routesOk = entry.routesLive = true; // 手機上的也寫好了才算
       reconcile(caseId, root);
     },
     (err) => log.warn('同步', '路線同步失敗', err.message)
@@ -419,9 +419,12 @@ const stash = new Set(); // 還沒核對的案件 ID
 let casesOk = false; // 伺服器確認過案件清單
 const notChecked = async () => !!(await kv.get('checkMirror')) || (await local.keys('kv')).some((k) => String(k).startsWith(STASH));
 
+// 換專案還沒核對完。只有未登入時改過、等著核對的案件不算：被移出名單、改成學員時照樣要清掉
+const switchPending = async () => (await notChecked()) && !!((await kv.get('checkMirror')) || (await kv.get('staleCloudCache')));
+
 // 手機上還有沒核對過的正式案件（登入到學員帳號時不能清）
 async function hasUnchecked() {
-  if (!(await notChecked())) return false;
+  if (!(await switchPending())) return false;
   const formal = (c) => c?._sync?.source === 'cloud' && (c._sync.root || 'cases') === 'cases'; // 練習資料、只在這支手機的案件不會被清，不用擋
   if ((await local.all('cases')).some(formal)) return true;
   for (const k of await local.keys('kv')) if (String(k).startsWith(STASH) && formal(await kv.get(k))) return true;
@@ -648,9 +651,7 @@ function startCaseListener(root) {
 }
 
 async function handleError(err) {
-  // 只有未登入時改過、等著核對的案件不算「換專案還沒核對完」：被移出名單照樣要清掉
-  const switching = async () => (await notChecked()) && !!((await kv.get('checkMirror')) || (await kv.get('staleCloudCache')));
-  if (err.code === 'permission-denied' && (HELD || (await switching()))) {
+  if (err.code === 'permission-denied' && (HELD || (await switchPending()))) {
     // 換專案還沒核對完：可能只是選錯帳號或名單漏了，手機資料都留著
     const mail = email();
     if (!mail) return; // 已經處理過

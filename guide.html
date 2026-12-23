@@ -666,7 +666,7 @@ footer { margin-top: 40px; color: var(--muted); font-size: .9rem; text-align: ce
       <ol class="do">
         <li><b>備份一個案件</b>：按最下面的 <b class="key">案件</b>，在案件右邊按 <span class="btnlike plain">⋯</span>，再按 <span class="btnlike plain">匯出備份檔（可匯回的 JSON）</span>，然後按 <span class="btnlike">下載備份檔（JSON）</span>。</li>
         <li><b>一次備份全部案件</b>：按右上角 ⚙︎ 設定 → <span class="btnlike plain">管理成員與使用記錄</span> →「匯出案件備份」的 <span class="btnlike plain">匯出全部案件</span>，再按 <span class="btnlike">下載全部案件（zip）</span>。會下載一個壓縮檔，裡面每個案件一個檔，另有一份「說明.txt」寫每個案件放了什麼。</li>
-        <li><b>還原</b>：在同一個「管理」頁的「匯入案件 JSON」按 <span class="btnlike plain">選擇 JSON 或 zip 檔</span>，選剛剛下載的檔（單一案件的 JSON，或全部案件的 zip 都可以），看過清單後按 <span class="btnlike">匯入</span>。</li>
+        <li><b>還原</b>：在同一個「管理」頁的「匯入案件 JSON」按 <span class="btnlike plain">選擇 JSON 或 zip 檔</span>，選剛剛下載的檔（單一案件的 JSON，或全部案件的 zip 都可以），看過清單後按 <span class="btnlike">匯入</span>。還原已經在雲端的案件，要在<b>有網路</b>的地方做。</li>
       </ol>
       <p><b>備份裡有</b>：案件全部資料（失聯者、通報人、行程、分組、搜救紀錄、發現經過…）、搜救路線、航跡、握手範圍、照片。</p>
       <p><b>備份裡沒有</b>：每個人手機上自己的東西（地圖上自己打的點、檢查清單打的勾、別人手機上還沒分享的航跡）、成員名單、使用記錄、離線地圖。</p>
@@ -722,7 +722,7 @@ footer { margin-top: 40px; color: var(--muted); font-size: .9rem; text-align: ce
     <details class="faq"><summary>打開後只看到「此網址只供測試，請改用新網址」？</summary><div><p>你開的是舊網址。按 <span class="btnlike">前往新網址</span>，重新登入，再照「第一次使用」的第 2 步加入主畫面、第 4 步下載離線地圖。</p><p><b>舊的圖示先不要刪</b>：只存在這支手機的案件、標記點、航跡會跟著消失。有需要保留的，請先聯絡管理員。</p></div></details>
     <details class="faq"><summary>畫面上方出現「練習」，怎麼看不到正式案件？</summary><div><p>你的手機在<b>練習模式</b>（上課用）。到 <b>案件</b> →「同步與登入」，把 <b>練習模式</b> 取消勾選就會回來。如果你是學員帳號，就只看得到練習資料，這是正常的。</p></div></details>
     <details class="faq"><summary>學員說「學員帳號已到期」？</summary><div><p>過了管理員設定的日期。請管理員用「加一位」的方式，以同一個 Gmail 再加一次學員、選新的日期就好（批次加入會略過已在名單內的人，不會改到期日）。</p></div></details>
-    <details class="faq"><summary>畫面寫「路線還沒下載」？</summary><div><p>這<b>不代表沒有路線</b>，是這支手機還沒把它下載下來。在有網路的地方打開那個案件，等一下就會自動出現。「航跡還沒下載」「握手範圍還沒下載」也一樣。</p><p>寫「路線<b>可能還沒下載完</b>」時，畫面上看到的可能不是全部，請連上網路後再確認一次。</p><p>沒有網路時也可以先畫新路線，連上網路後會自動傳給全隊，雲端上原本的路線不會不見。</p><p><b>沒登入時</b>畫的路線只存在自己的手機。登入後 App 會和雲端比對，不一樣就另存成「案件名稱（手機上的版本）」，請把要用的路線補回原本的案件。</p><p>寫「這是手機留下的版本」時，表示這份案件在下載完之前就和雲端分開了，請和原本的案件或管理員核對。</p><p class="muted">最近 30 天有更新、還沒結案的案件，有網路時會自動下載。</p></div></details>
+    <details class="faq"><summary>畫面寫「路線還沒下載」？</summary><div><p>這<b>不代表沒有路線</b>，是這支手機還沒把它下載下來。在有網路的地方打開那個案件，等一下就會自動出現。「航跡還沒下載」「握手範圍還沒下載」也一樣。</p><p>寫「路線<b>可能還沒下載完</b>」時，畫面上看到的可能不是全部，請連上網路後再確認一次。</p><p>沒有網路時也可以先畫新路線，連上網路後會自動傳給全隊，雲端上原本的路線不會不見。</p><p><b>沒登入時</b>在正式案件畫的路線只存在自己的手機。用隊員帳號登入後，App 會和雲端比對，不一樣就另存成「案件名稱（手機上的版本）」，請把要用的路線補回原本的案件。</p><p>寫「這是手機留下的版本」時，表示這份案件在下載完之前就和雲端分開了，請和原本的案件或管理員核對。</p><p class="muted">最近 30 天有更新、還沒結案的案件，有網路時會自動下載。</p></div></details>
     <details class="faq"><summary>看不到最新的案件內容？</summary><div><p>有網路時會自動更新；如果還是沒有，到 <b>案件</b> →「同步與登入」按 <b>同步最新資料</b>。</p></div></details>
     <details class="faq"><summary>按「儲存並上傳」後說「已存在手機」？</summary><div><p>代表現在沒網路，資料已經先存在你的手機，不會不見。回到有網路的地方會自動上傳。</p></div></details>
     <details class="faq"><summary>航跡很多，怎麼分辨是哪一隊、哪一天的？</summary><div><p>按地圖右側 <b>圖層</b>，在航跡名稱下面的小按鈕標上隊伍與日期。標好之後，清單最上面可以依日期或隊伍篩選，也能一次把某一天、某一隊的航跡全部顯示或隱藏。</p><p class="muted">在 <b>任務</b> 頁的分組下面按「附軌跡檔」匯入的航跡，會自動標好那一隊。</p></div></details>

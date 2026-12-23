@@ -189,10 +189,11 @@ export async function importBackup(data, onProgress) {
   const hasExtras = tracks.length + handshakes.length + photos.length > 0;
   if (hasExtras && (!state.user || !navigator.onLine)) return { name, uploaded: false, reason: '需要登入並連上網路，才能還原航跡、握手範圍與照片', parts: null };
   onProgress?.(`匯入「${name}」…`);
-  // 路線以檔案為準，會刪掉檔案裡沒有的。手機還沒下載過雲端路線時不知道有哪些要刪，先讀到再匯入
+  // 存檔只送出和手機上不同的路線。沒在同步的案件，手機上的可能是舊的：雲端被改掉、刪掉的路線會看不出來，
+  // 變成顯示已匯入卻沒救回來。所以先讀到雲端現在的內容再匯入
   const here = await local.get('cases', caseData.id);
-  if (routesComplete && state.user && here && !isLoaded(here, 'routes') && here._sync?.source === 'cloud' && !(await freshRoutes(caseData.id))) {
-    return { name, uploaded: false, reason: '這個案件的路線還沒從雲端下載，請連上網路再匯入一次', parts: null };
+  if (!HELD && state.user && here?._sync?.source === 'cloud' && !(await freshRoutes(caseData.id))) {
+    return { name, uploaded: false, reason: '要先讀到這個案件在雲端的路線才能匯入，請到訊號好的地方再試一次', parts: null };
   }
   let routes = (caseData.routes || []).map((x) => ({ ...x, id: x.id || `r${Math.random().toString(36).slice(2, 8)}` }));
   if (!routesComplete) {
