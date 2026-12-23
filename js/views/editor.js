@@ -228,6 +228,28 @@ function blankRow(path) {
   return row;
 }
 
+// 開啟表單時的整理：null 或舊的純文字行後檢討先轉成物件，表單才填得進去；手改的 JSON 可能不是陣列，新增與選點會出錯
+function toForm(rec) {
+  const { _sync, _localEdit, _base, ...data } = structuredClone(rec);
+  data.debrief = debriefForEdit(data.debrief);
+  if (data.area && data.area.signalPoints != null && !Array.isArray(data.area.signalPoints)) data.area.signalPoints = [];
+  return data;
+}
+// 儲存前的整理
+function toSave(form) {
+  const out = tidy(structuredClone(form));
+  out.schemaVersion = 1;
+  out.debrief = debriefForSave(out.debrief);
+  if (out.area?.signalPoints) out.area.signalPoints = tidySignalPoints(out.area.signalPoints);
+  return out;
+}
+// 沒改過的案件經過表單後的樣子，用來判斷使用者真的改了哪些欄位（狀態會依發現座標自動算，見 draw）
+const norm = (rec) => {
+  const form = toForm(rec);
+  form.meta = { ...form.meta, status: caseStatus(form) };
+  return toSave(form);
+};
+
 export async function render(el, app) {
   const params = new URLSearchParams(location.hash.split('?')[1] || '');
   const editId = params.get('id');
@@ -240,12 +262,8 @@ export async function render(el, app) {
   }
   const draftKey = editId || '__new';
   const savedDraft = await kv.get(DRAFT_KEY);
-  let draft = structuredClone(original || blankCase(template));
-  delete draft._sync;
-  // 行後檢討：null 或舊的純文字都先轉成物件，表單才填得進去
-  draft.debrief = debriefForEdit(draft.debrief);
-  // 手改的 JSON 可能不是陣列，新增與選點會出錯
-  if (draft.area && draft.area.signalPoints != null && !Array.isArray(draft.area.signalPoints)) draft.area.signalPoints = [];
+  let draft = toForm(original || blankCase(template));
+  let base = original; // 這份表單是從哪一版開始改的，儲存時只送和它不同的欄位；跟著草稿一起存
   // 從摘要頁的「編輯」按鈕進來時，打開對應的區塊（?sec=subject,clothing），照片則捲到照片區
   const wanted = (params.get('sec') || '').split(',').filter(Boolean);
   const openSections = new Set(wanted.length ? SECTIONS.map((sec, i) => (wanted.includes(sec.key) ? i : -1)).filter((i) => i >= 0) : [0]);
@@ -260,7 +278,7 @@ export async function render(el, app) {
     return p ? [p.lat, p.lng] : null;
   };
 
-  const saveDraft = () => kv.set(DRAFT_KEY, { key: draftKey, data: draft, at: Date.now() });
+  const saveDraft = () => kv.set(DRAFT_KEY, { key: draftKey, data: draft, base, at: Date.now() });
 
   // 監聽器掛在自己的容器上，換頁時隨容器一起丟掉
   const root = document.createElement('div');
@@ -464,6 +482,7 @@ export async function render(el, app) {
 
     if (b.id === 'restore') {
       draft = savedDraft.data;
+      base = savedDraft.base ?? null; // 舊版存的草稿沒有記，儲存時和雲端不同的欄位都會先問
       draft.debrief = debriefForEdit(draft.debrief);
       restoreOffer = false;
       return draw();
@@ -476,10 +495,7 @@ export async function render(el, app) {
 
     if (b.id === 'saveCase') {
       // 先同步檢查表單，有錯就不跳出 Google 登入
-      const out = tidy(structuredClone(draft));
-      out.schemaVersion = 1;
-      out.debrief = debriefForSave(out.debrief);
-      if (out.area?.signalPoints) out.area.signalPoints = tidySignalPoints(out.area.signalPoints);
+      const out = toSave(draft);
       out.meta.updated = new Date().toISOString().slice(0, 10);
       const errors = validateCase({ ...out, id: original ? out.id : 'pending' });
       if (errors.length) {
@@ -500,7 +516,11 @@ export async function render(el, app) {
       if (!original) out.id = await generateId(out.meta.reportDate);
       b.disabled = true;
       b.textContent = '儲存中…';
-      const r = await saveAndUpload({ ...out, routes: original?.routes || [] });
+      const r = await saveAndUpload({ ...out, routes: original?.routes || [] }, undefined, original ? { base, norm } : {});
+      if (r.blocked) {
+        draw(); // 留在這一頁，草稿也還在
+        return toast(r.reason, 8000);
+      }
       await kv.del(DRAFT_KEY);
       await app.select(out.id);
       toast(r.uploaded ? '已儲存並上傳' : r.reason, r.uploaded ? 2400 : 6000);

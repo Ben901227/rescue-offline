@@ -105,7 +105,7 @@ export function applyCarried(list, carried) {
 const canon = (v) =>
   Array.isArray(v) ? v.map(canon) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().filter((k) => v[k] !== undefined).map((k) => [k, canon(v[k])])) : v;
 const same = (a, b) => JSON.stringify(canon(a)) === JSON.stringify(canon(b));
-const body = ({ _sync, _pendingUpload, _localEdit, routes, updatedAt, updatedBy, ...rest }) => rest;
+const body = ({ _sync, _pendingUpload, _localEdit, _base, routes, updatedAt, updatedBy, ...rest }) => rest;
 const routeBody = ({ created, by, ...rest }) => rest;
 const newer = (a, b) => String(a || '') > String(b || '');
 

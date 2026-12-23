@@ -64,7 +64,7 @@ for (const [name, edit] of Object.entries(edits)) {
     await settle();
     assert.deepEqual(cloudRoutes(), both);
     assert.deepEqual(await localRoutes(), both, '同步後的本機資料');
-    assert.ok(calls.some((c) => c.op === 'set' && c.path === `cases/${ID}`), '案件本身有上傳');
+    assert.ok(calls.some((c) => c.op === 'update' && c.path === `cases/${ID}`), '案件本身有上傳');
   });
 
   test(`${name}：編輯期間隊友改過的路線不會改回舊版`, async () => {

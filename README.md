@@ -5,7 +5,7 @@
 - **App 網址**：[https://eastern-rescue.github.io/rescue-offline/](https://eastern-rescue.github.io/rescue-offline/)（手機開啟後「加入主畫面」即可離線使用）
 - **使用教學**：[https://eastern-rescue.github.io/rescue-offline/guide.html](https://eastern-rescue.github.io/rescue-offline/guide.html)（圖文、大字，App 右上角「?」也能打開）
 
-## 目前功能（v0.0.71）
+## 目前功能（v0.0.75）
 
 各功能的操作步驟見[使用教學](https://eastern-rescue.github.io/rescue-offline/guide.html)；新增或改動功能時，這份清單和教學一起更新。
 
@@ -70,7 +70,7 @@
   - 只有管理員能管理名單、刪除案件、看所有人的使用記錄；隊員只能寫自己的使用記錄、只能刪自己上傳的照片；握手範圍成員都能新增，只有管理員能刪除。
 - **管理員**：⚙︎ 設定 →「管理成員與記錄」可加入／移除成員、改角色、看各手機的使用記錄、匯入舊的案件 JSON。
 - **被移出名單**：對方的手機下次連線時就讀不到，並自動清除手機上的雲端案件與離線快取。若手機一直不連線，已下載的資料仍會留著。
-- **即時同步**：有網路時，別人更新的案件、路線、照片會自動出現；離線時的修改由 Firestore 排隊，連線後自動上傳。路線每條分開存，多人同時編輯不會互相覆蓋；案件內容同時編輯時以最後儲存的為準。
+- **即時同步**：有網路時，別人更新的案件、路線、照片會自動出現；離線時的修改由 Firestore 排隊，連線後自動上傳。路線每條分開存，多人同時編輯不會互相覆蓋；案件內容只上傳有改的欄位，兩人改不同欄位都會保留；改到同一欄位時，儲存前會問要留哪一份（離線儲存的沒辦法先問，連線後以最後送達的為準）。
 - **照片**：在手機上壓縮成長邊 1280px、約 300 KB 內（另存約 30 KB 縮圖），直接存在 Firestore（每張上限 700 KB）。免費額度 1 GiB 約可放 3,000 張。手機離線快取不設上限，看過的照片沒網路也能看。
 - **資料結構**：`cases/{id}`（案件）、`cases/{id}/routes/{id}`、`cases/{id}/photos/{id}`、`cases/{id}/handshakes/{id}`（握手範圍）、`logs/{帳號_手機代號}`、`members/{email}`。Firestore 不支援「陣列中的陣列」，寫入時由 [js/lib/fsCodec.js](js/lib/fsCodec.js) 自動轉換。
 

@@ -33,8 +33,13 @@ const write = (path, data) => {
 };
 
 export const remote = {
+  // 讀雲端最新版；測試可以換掉，模擬手機還沒收到隊友修改或讀取失敗
+  read: async (ref) => snapOf(ref.path, store.get(ref.path)),
   set: (path, data) => write(path, data),
   delete: (path) => write(path, undefined),
+  // 雲端已經改了，但這支手機還沒收到通知
+  setQuiet: (path, data) => void store.set(path, structuredClone(data)),
+  deleteQuiet: (path) => void store.delete(path),
   get: (path) => structuredClone(store.get(path)),
   ids: (path) => inCollection(path).map(([p]) => idOf(p)).sort(),
   reset: () => {
@@ -46,16 +51,58 @@ export const remote = {
 let autoId = 0;
 const join = (base, segs) => [base?.path, ...segs].filter(Boolean).join('/');
 export const collection = (base, ...segs) => ({ path: join(base, segs), isDoc: false });
-export const doc = (base, ...segs) => ({ path: join(base, segs.length ? segs : [`auto${++autoId}`]), isDoc: true });
+export const doc = (base, ...segs) => {
+  const path = join(base, segs.length ? segs : [`auto${++autoId}`]);
+  return { path, id: idOf(path), isDoc: true };
+};
 export const query = (ref) => ref;
 export const orderBy = () => null;
 export const getDoc = async (ref) => snapOf(ref.path, store.get(ref.path));
+export const getDocFromServer = async (ref) => remote.read(ref);
 export const getDocs = async (ref) => colSnap(ref.path);
 export const getDocsFromServer = getDocs;
 export async function setDoc(ref, data, { merge = false } = {}) {
   calls.push({ op: 'set', path: ref.path, data: structuredClone(data) });
   write(ref.path, merge ? { ...store.get(ref.path), ...data } : data);
 }
+const DELETE = Symbol('deleteField');
+export const deleteField = () => DELETE;
+export class FieldPath {
+  constructor(...path) {
+    this.path = path;
+  }
+}
+// 和真的一樣：文件不存在時失敗，不會建立；案件規則會先擋下，所以錯誤是 permission-denied（見 rules-tests）
+export async function updateDoc(ref, ...args) {
+  const fields = [];
+  for (let i = 0; i < args.length; i += 2) fields.push([args[i] instanceof FieldPath ? args[i].path : args[i].split('.'), args[i + 1]]);
+  calls.push({ op: 'update', path: ref.path, fields: fields.map(([p]) => p.join('.')) });
+  if (offline.queue) return new Promise((resolve, reject) => offline.queue.push(() => applyUpdate(ref, fields).then(resolve, reject)));
+  return applyUpdate(ref, fields);
+}
+async function applyUpdate(ref, fields) {
+  if (!store.has(ref.path)) throw Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' });
+  const data = structuredClone(store.get(ref.path));
+  for (const [path, value] of fields) {
+    let o = data;
+    for (const k of path.slice(0, -1)) o = o[k] && typeof o[k] === 'object' && !Array.isArray(o[k]) ? o[k] : (o[k] = {});
+    if (value === DELETE) delete o[path.at(-1)];
+    else o[path.at(-1)] = structuredClone(value);
+  }
+  write(ref.path, data);
+}
+// 模擬離線：updateDoc 先排隊，flush 時才送到雲端
+export const offline = {
+  queue: null,
+  start() {
+    this.queue = [];
+  },
+  async flush() {
+    const q = this.queue || [];
+    this.queue = null;
+    for (const send of q) await send();
+  },
+};
 export async function deleteDoc(ref) {
   calls.push({ op: 'delete', path: ref.path });
   write(ref.path, undefined);

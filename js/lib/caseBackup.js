@@ -28,7 +28,7 @@ export const NEVER_INCLUDED = [
   '離線地圖圖磚、計算握手範圍用的 DEM／TIFF 原始檔',
 ];
 
-const LOCAL_KEYS = ['_sync', '_pendingUpload', '_localEdit', '_backup'];
+const LOCAL_KEYS = ['_sync', '_pendingUpload', '_localEdit', '_base', '_backup'];
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
 const clean = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
 

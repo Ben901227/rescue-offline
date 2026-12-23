@@ -3,7 +3,7 @@ import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
-import { doc, getDoc, getDocs, collection, setDoc, updateDoc, deleteDoc, Bytes, Timestamp } from 'firebase/firestore';
+import { doc, getDoc, getDocs, collection, setDoc, updateDoc, deleteDoc, deleteField, FieldPath, disableNetwork, enableNetwork, Bytes, Timestamp } from 'firebase/firestore';
 import { encode } from '../js/lib/fsCodec.js';
 import { buildCaseBackup, parseBackup, trackToJson, handshakeToJson, photoToJson, trackDoc, handshakeDoc, photoDoc } from '../js/lib/caseBackup.js';
 
@@ -342,4 +342,35 @@ test('成員名單：管理員能加學員並設到期時間；案件規則不�
   await assertFails(deleteDoc(doc(as(ADMIN), 'members', OWNER)));
   await assertSucceeds(deleteDoc(doc(as(ADMIN), 'logs', 'member-dev1')));
   await assertFails(deleteDoc(doc(as(MEMBER), 'logs', 'member-dev1')));
+});
+
+// App 儲存案件時只送有改的欄位（js/cloud.js 的 saveAndUpload）
+test('案件部分更新：成員與學員可以只改幾個欄位，案件短名不能清空', async () => {
+  const ref = doc(as(MEMBER), 'cases', 'c1');
+  await assertSucceeds(updateDoc(ref, new FieldPath('subject', 'age'), 41, new FieldPath('report'), 'r', 'updatedBy', MEMBER));
+  await assertSucceeds(updateDoc(ref, new FieldPath('report'), deleteField(), 'updatedBy', MEMBER));
+  assert.deepEqual((await getDoc(ref)).data(), { ...caseData, subject: { age: 41 }, updatedBy: MEMBER });
+  await assertFails(updateDoc(ref, new FieldPath('meta', 'name'), ''));
+  await assertSucceeds(updateDoc(doc(as(TRAINEE), 'trainingCases', 't1'), new FieldPath('subject', 'age'), 41));
+  await assertFails(updateDoc(doc(as(TRAINEE), 'cases', 'c1'), new FieldPath('subject', 'age'), 41));
+});
+
+test('案件部分更新：離線排隊，連線後只改自己的欄位；案件已被刪除時不會重新出現', async () => {
+  const mine = as(MEMBER);
+  const other = as(ADMIN);
+  const ref = doc(mine, 'cases', 'c1');
+  await getDoc(ref);
+  await disableNetwork(mine);
+  const first = updateDoc(ref, new FieldPath('subject', 'age'), 41);
+  await updateDoc(doc(other, 'cases', 'c1'), new FieldPath('subject', 'hair'), '長髮');
+  await enableNetwork(mine);
+  await first;
+  assert.deepEqual((await getDoc(doc(other, 'cases', 'c1'))).data().subject, { age: 41, hair: '長髮' });
+
+  await disableNetwork(mine);
+  const second = updateDoc(ref, new FieldPath('subject', 'age'), 42).then(() => 'ok', (e) => e.code);
+  await deleteDoc(doc(other, 'cases', 'c1'));
+  await enableNetwork(mine);
+  assert.equal(await second, 'permission-denied', '規則先擋下，所以不是 not-found（js/cloud.js 的 gone 會再讀一次確認）');
+  assert.equal((await getDoc(doc(other, 'cases', 'c1'))).exists(), false);
 });

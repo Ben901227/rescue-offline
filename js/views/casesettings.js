@@ -22,6 +22,9 @@ const clean = (groups) =>
     .map((g) => ({ group: g.group.trim(), items: g.items.filter((it) => it.text.trim()).map((it) => ({ id: it.id, text: it.text.trim() })) }))
     .filter((g) => g.group || g.items.length);
 
+// 和開頁時比對有沒有改清單時，兩邊用同樣的格式
+const norm = (x) => ({ ...x, checklist: clean(editable(x.checklist || [])) });
+
 export async function render(el, app) {
   // 從案件列表進來時可以指定案件（#/case?id=…）
   const wantId = new URLSearchParams(location.hash.split('?')[1] || '').get('id');
@@ -83,7 +86,7 @@ export async function render(el, app) {
     return;
   }
 
-  const raw = await db.get('cases', c.id);
+  let raw = await db.get('cases', c.id);
   if (!raw) {
     card.innerHTML = '<h2>裝備清單</h2><p class="muted">找不到這個案件，請點頂部案件名稱重新選擇。</p>';
     return;
@@ -211,10 +214,15 @@ export async function render(el, app) {
     const errors = validateCase(out);
     if (errors.length) return toast(errors.join('；'), 4000);
     b.disabled = true;
-    const r = await saveAndUpload(out);
-    Object.assign(raw, await db.get('cases', c.id));
-    await app.reload();
+    const r = await saveAndUpload(out, undefined, { base: raw, norm });
     b.disabled = false;
+    if (r.blocked) return toast(r.reason, 6000);
+    raw = (await db.get('cases', c.id)) || raw;
+    if (r.keptTheirs) {
+      groups = editable(raw.checklist);
+      draw();
+    }
+    await app.reload();
     toast(r.uploaded ? '已儲存並上傳，任務頁已更新' : r.reason, r.uploaded ? 2400 : 6000);
   });
 }

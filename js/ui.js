@@ -248,3 +248,27 @@ export function confirmBox(message, { ok, cancel = '取消' } = {}) {
     setTimeout(() => s.querySelector('#cfCancel').focus(), 50);
   });
 }
+
+// 儲存時發現別人也改了同樣的欄位。回傳 'mine'、'theirs' 或 null（先不存）
+export function conflictBox(labels) {
+  return new Promise((resolve) => {
+    const s = sheet(`
+      <h2>有人也改了同樣的內容</h2>
+      <p>你編輯的這段期間，別人也改了：<b>${esc(labels.join('、'))}</b>。要留下哪一份？</p>
+      <div class="stack" style="margin-top:14px">
+        <button type="button" class="btn" style="width:100%" data-pick="">先不存，回去看</button>
+        <button type="button" class="btn" style="width:100%" data-pick="theirs">保留對方的，我改的其他欄位照存</button>
+        <button type="button" class="btn danger" style="width:100%" data-pick="mine">用我的，蓋掉對方的</button>
+      </div>`);
+    let done = false;
+    const finish = (v) => {
+      if (done) return;
+      done = true;
+      closeSheet();
+      resolve(v || null);
+    };
+    s.querySelectorAll('[data-pick]').forEach((b) => (b.onclick = () => finish(b.dataset.pick)));
+    document.querySelector('.sheet-backdrop')?.addEventListener('click', () => finish(null));
+    setTimeout(() => s.querySelector('[data-pick=""]').focus(), 50);
+  });
+}
