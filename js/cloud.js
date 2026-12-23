@@ -93,6 +93,8 @@ const clearPending = () => {
 // 這次開啟是不是從 Google 登入頁跳回來的。模組載入時就處理，避免 token 留在網址上、
 // 也避免路由把 #access_token=… 當成頁面。
 export let loginMsg = '';
+// 擋頁上的登入按鈕名稱不同，提示要跟畫面一致
+const LOGIN_BTN = TESTERS_ONLY ? '測試人員登入' : '以 Google 登入';
 const redirectResult = (() => {
   const h = location.hash.slice(1);
   if (!/(^|&)(access_token|error)=/.test(h)) return null;
@@ -100,7 +102,7 @@ const redirectResult = (() => {
   const pending = readPending();
   clearPending();
   history.replaceState(null, '', location.pathname + location.search + (pending?.back || '#/cases'));
-  if (!pending || p.get('state') !== pending.state) return { error: '登入資料不符，請再按一次「以 Google 登入」' };
+  if (!pending || p.get('state') !== pending.state) return { error: `登入資料不符，請再按一次「${LOGIN_BTN}」` };
   if (p.get('error')) return { error: p.get('error') === 'access_denied' ? '已取消登入' : `Google 登入失敗：${p.get('error')}` };
   return { token: p.get('access_token'), took: Date.now() - pending.at };
 })();
@@ -637,7 +639,7 @@ export function start(appState) {
     if (!e.persisted || !readPending()) return;
     const pending = readPending();
     clearPending();
-    loginMsg = '登入沒有完成，請再按一次「以 Google 登入」';
+    loginMsg = `登入沒有完成，請再按一次「${LOGIN_BTN}」`;
     log.warn('登入', '登入沒有完成（從 Google 頁返回）', `${Math.round((Date.now() - pending.at) / 1000)} 秒前按登入・${loginEnv()}`);
     emit();
   });

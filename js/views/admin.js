@@ -137,7 +137,7 @@ export async function render(el, app) {
   const memState = { list: null, q: '', role: 'all', page: 1, error: '' };
   const MEM_FILTERS = [['all', '全部'], ['admin', '管理員'], ['member', '隊員'], ['trainee', '學員']];
   const memberRow = (m) => `<li>
-            <div style="flex:1;min-width:0"><b>${esc(m.name || m.googleName || m.email.split('@')[0])}</b>${!m.name && m.googleName ? ' <span class="muted small" style="white-space:nowrap">（Google 名字）</span>' : ''} <span class="chip ${m.role === 'admin' ? 'warn' : m.role === 'trainee' ? 'practice' : 'muted'}">${ROLE[m.role] || m.role}</span>
+            <div style="flex:1;min-width:0"><b>${esc(m.name || m.googleName || m.email.split('@')[0])}</b>${!m.name && m.googleName ? ' <span class="muted small" style="white-space:nowrap">（Google 名字）</span>' : ''} <span class="chip ${m.role === 'admin' ? 'warn' : m.role === 'trainee' ? 'practice' : 'muted'}">${ROLE[m.role] || m.role}</span>${m.tester ? ' <span class="chip">測試人員</span>' : ''}
               <br><span class="muted small mono">${esc(m.email)}</span>${m.role === 'trainee' ? `<br><span class="muted small">${esc(expiryText(m))}</span>` : ''}</div>
             ${m.owner ? '<span class="muted small">第一位管理員</span>' : `${m.role === 'trainee' ? '' : `<button type="button" class="btn small" data-act="role" data-email="${esc(m.email)}" data-role="${m.role}" data-name="${esc(m.name || '')}" data-gname="${esc(m.googleName || '')}" data-tester="${m.tester ? 1 : ''}">${m.role === 'admin' ? '改成隊員' : '設為管理員'}</button>`}
               <button type="button" class="btn small danger" data-act="remove" data-email="${esc(m.email)}" aria-label="移除 ${esc(m.email)}">${icon('x')}</button>`}
