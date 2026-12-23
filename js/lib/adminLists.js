@@ -1,7 +1,14 @@
 // 管理頁的成員名單、使用記錄：搜尋、篩選、計數（純函式，方便測試）
 
-export const MEMBER_PAGE = 20;
-export const LOG_PAGE = 10;
+export const PAGE_SIZE = 10;
+
+// 分頁：page 從 1 開始；超出範圍（例如刪掉最後一頁唯一的一位）時退回最近的一頁
+export function paginate(list, page = 1, size = PAGE_SIZE) {
+  const total = list.length;
+  const pages = Math.max(1, Math.ceil(total / size));
+  const p = Math.min(Math.max(1, Math.trunc(page) || 1), pages);
+  return { items: list.slice((p - 1) * size, p * size), page: p, pages, total };
+}
 
 const norm = (s) => (typeof s === 'string' ? s.trim().toLowerCase() : '');
 
