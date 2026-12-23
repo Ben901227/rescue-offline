@@ -256,9 +256,9 @@ export function conflictBox(labels) {
       <h2>有人也改了同樣的內容</h2>
       <p>你編輯的這段期間，別人也改了：<b>${esc(labels.join('、'))}</b>。要留下哪一份？</p>
       <div class="stack" style="margin-top:14px">
-        <button type="button" class="btn" style="width:100%" data-pick="">先不存，回去看</button>
-        <button type="button" class="btn" style="width:100%" data-pick="theirs">保留對方的，我改的其他欄位照存</button>
-        <button type="button" class="btn danger" style="width:100%" data-pick="mine">用我的，蓋掉對方的</button>
+        <button type="button" class="btn" style="width:100%" data-keep="">先不存，回去看</button>
+        <button type="button" class="btn" style="width:100%" data-keep="theirs">保留對方的，我改的其他欄位照存</button>
+        <button type="button" class="btn danger" style="width:100%" data-keep="mine">用我的，蓋掉對方的</button>
       </div>`);
     let done = false;
     const finish = (v) => {
@@ -267,8 +267,8 @@ export function conflictBox(labels) {
       closeSheet();
       resolve(v || null);
     };
-    s.querySelectorAll('[data-pick]').forEach((b) => (b.onclick = () => finish(b.dataset.pick)));
+    s.querySelectorAll('[data-keep]').forEach((b) => (b.onclick = () => finish(b.dataset.keep)));
     document.querySelector('.sheet-backdrop')?.addEventListener('click', () => finish(null));
-    setTimeout(() => s.querySelector('[data-pick=""]').focus(), 50);
+    setTimeout(() => s.querySelector('[data-keep=""]').focus(), 50);
   });
 }

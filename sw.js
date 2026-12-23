@@ -104,7 +104,7 @@ const HASHES = {
   'js/boot.js': '214e5945dff582ca',
   'js/app.js': 'd15525c210bafce6',
   'js/db.js': '98b7ddb520f53e43',
-  'js/ui.js': 'b11a64c76282b512',
+  'js/ui.js': '6d0a8fd81854507e',
   'js/geo.js': '8747a487943fd124',
   'js/markers.js': '47697f15a7bc6778',
   'js/tiles.js': '0206c2d296d3938b',
