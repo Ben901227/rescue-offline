@@ -1,5 +1,5 @@
-// 改了任何 App 檔案就把版本號 +1，手機下次連線時會更新快取。
-const VERSION = 'v0.0.62';
+// 改了任何 App 檔案就把版本號 +1，再執行 npm run hashes。手機下次連線時會更新快取。
+const VERSION = 'v0.0.70';
 const SHELL_CACHE = `shell-${VERSION}`;
 const TILE_CACHE = 'tiles-v1';
 const TILE_HOSTS = ['tile.happyman.idv.tw', 'wmts.nlsc.gov.tw'];
@@ -10,6 +10,7 @@ const SHELL = [
   'guide.html',
   'manifest.webmanifest',
   'css/app.css',
+  'js/boot.js',
   'js/app.js',
   'js/db.js',
   'js/ui.js',
@@ -28,6 +29,11 @@ const SHELL = [
   'js/lib/path.js',
   'js/lib/route.js',
   'js/config.js',
+  'js/lib/site.js',
+  'js/projectSwitch.js',
+  'js/carry.js',
+  'js/lib/carry.js',
+  'js/gate.js',
   'js/cloud.js',
   'js/photos.js',
   'js/handshakes.js',
@@ -87,12 +93,116 @@ const SHELL = [
   'cases/schema.md',
 ];
 
+// HASHES 開始（npm run hashes 自動產生，不要手改）
+const HASHES = {
+  './': '3e656ae4dfd61792',
+  'index.html': '3e656ae4dfd61792',
+  'guide.html': '60521b81b461d3f9',
+  'manifest.webmanifest': '226050f8eb992580',
+  'css/app.css': '90ce17de85652878',
+  'js/boot.js': '214e5945dff582ca',
+  'js/app.js': 'd15525c210bafce6',
+  'js/db.js': '98b7ddb520f53e43',
+  'js/ui.js': '1fd67f3d650e432a',
+  'js/geo.js': '8747a487943fd124',
+  'js/markers.js': '47697f15a7bc6778',
+  'js/tiles.js': '0206c2d296d3938b',
+  'js/version.js': '6a695baf98f6aaeb',
+  'js/update.js': '4ebf442563aec65b',
+  'js/log.js': '06b5659b818f4d7a',
+  'js/lib/logFormat.js': '24f5e9cfd21e178a',
+  'js/lib/adminLists.js': '8782e8864704e657',
+  'js/lib/foldState.js': '225255c659afa3f7',
+  'js/lib/people.js': '4e571d2d01d35c14',
+  'js/icons.js': '3bb268592ef33970',
+  'js/mapPicker.js': '35c4c1bdf544f3e6',
+  'js/lib/path.js': '55395d8ca5eed3c0',
+  'js/lib/route.js': 'bad6c0b2d13fe9e6',
+  'js/config.js': '3c880e4609c8c885',
+  'js/lib/site.js': '0f493051d33bcaa3',
+  'js/projectSwitch.js': 'e90116a819dab387',
+  'js/carry.js': '7165e9edc35b7636',
+  'js/lib/carry.js': '34810db43be73343',
+  'js/gate.js': '66a121c4779f0e20',
+  'js/cloud.js': '9bced37c97524d09',
+  'js/photos.js': '354483ba4941d047',
+  'js/handshakes.js': '4b52e637709ba324',
+  'js/handshakeWorker.js': '033a033ee557bd13',
+  'js/handshakeLayer.js': '031962b3aab2d01e',
+  'js/lib/handshakeOrder.js': 'b3ee4e6359de2d8b',
+  'js/tour.js': '6d593f9ff4191581',
+  'js/lib/tours.js': '7c070ce0719a19ab',
+  'js/lib/viewshed.js': '99717fd3a78688d7',
+  'js/lib/terrarium.js': 'a8672524fae38160',
+  'js/lib/mask.js': '1cfb75f8757426ad',
+  'vendor/geotiff/geotiff.js': 'cb5c9731bfee1f8b',
+  'js/lib/fsCodec.js': '512802d814e19eb4',
+  'js/views/admin.js': '2c6864a825c91283',
+  'js/lib/memberImport.js': '0e6164af737ad857',
+  'vendor/firebase/firebase.js': '18a180207ab6cc64',
+  'js/lib/twd97.js': '4b6ab963ae578469',
+  'js/lib/mapLabels.js': '61cc01e684a6720b',
+  'js/lib/gpx.js': '36646bbe8603e09f',
+  'js/lib/trackTags.js': 'ffa330dba32b74ac',
+  'js/tracks.js': '53d574bd95eebd1b',
+  'js/lib/caseSchema.js': '21f468857fd6a5df',
+  'js/views/summary.js': '306a2e312c8805a9',
+  'js/views/map.js': 'db92907b8b680dca',
+  'js/views/gps.js': '152fe80fe51890a5',
+  'js/views/tasks.js': 'ac6b78e66b0f48f1',
+  'js/views/cases.js': 'bb98b109a4bf3c2d',
+  'js/views/settings.js': '07db21f14fdd53ca',
+  'js/views/casesettings.js': '141e1261f4c0b0e3',
+  'js/views/directory.js': 'ef83f8411c78f919',
+  'js/views/editor.js': '0bb95b5ae4f0263d',
+  'js/views/report.js': 'cfecec2339ae2a69',
+  'js/views/backup.js': 'b2704554778f1e75',
+  'js/caseBackup.js': 'e5040c20cef7b889',
+  'js/lib/caseBackup.js': 'fb249857eb1edd4e',
+  'js/lib/zip.js': 'e31042348464528d',
+  'js/lib/report.js': '1a77f5b69038e7ee',
+  'js/lib/linkify.js': 'ee83bf787b4e9e42',
+  'js/export/docx.js': '547180358bd79032',
+  'js/export/pdf.js': 'fac636c9d77ce636',
+  'js/export/pdfRender.js': 'a1dfe49b608b6333',
+  'vendor/docx/docx.mjs': '4918ead5ce87babd',
+  'vendor/html2canvas/html2canvas.esm.js': 'ae499501922f717b',
+  'vendor/driver/driver.js.mjs': '60352de861ce5cbf',
+  'vendor/driver/driver.css': '9b47907a54c76290',
+  'vendor/leaflet/leaflet.js': 'db49d009c841f5ca',
+  'vendor/leaflet/leaflet.css': 'a783710282418482',
+  'vendor/leaflet/images/layers.png': '1dbbe9d028e292f3',
+  'vendor/leaflet/images/layers-2x.png': '066daca850d8ffbe',
+  'vendor/leaflet/images/marker-icon.png': '574c3a5cca85f411',
+  'vendor/leaflet/images/marker-icon-2x.png': '00179c4c1ee830d3',
+  'vendor/leaflet/images/marker-shadow.png': '264f5c640339f042',
+  'icons/icon-180.png': 'c788da6515bc0ecc',
+  'icons/icon-192.png': '4b651011d68ff778',
+  'icons/icon-512.png': 'ee465ae60f0e62d5',
+  'cases/template.json': 'e6083b53fc2e85b2',
+  'cases/schema.md': '4681597ea436e99f',
+};
+// HASHES 結束
+
+// 剛部署的幾分鐘內，伺服器可能還給舊檔：內容和這一版的雜湊不同就算失敗
+async function download(u) {
+  const res = await fetch(u, { cache: 'reload' });
+  if (!res.ok) throw new Error(`${u} ${res.status}`);
+  const buf = await res.arrayBuffer();
+  const sum = [...new Uint8Array(await crypto.subtle.digest('SHA-256', buf))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  if (!sum.startsWith(HASHES[u])) throw new Error(`${u} 不是這一版的內容`);
+  return [u, new Response(buf, { headers: { 'Content-Type': res.headers.get('Content-Type') || '' } })];
+}
+
+// 全部下載並核對完才存、才換版；有一個不對就維持舊版，下次打開 App 再試
 self.addEventListener('install', (e) => {
   e.waitUntil(
-    caches
-      .open(SHELL_CACHE)
-      .then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' }))))
-      .then(() => self.skipWaiting())
+    (async () => {
+      const files = await Promise.all(SHELL.map(download));
+      const cache = await caches.open(SHELL_CACHE);
+      await Promise.all(files.map(([u, res]) => cache.put(u, res)));
+      await self.skipWaiting();
+    })()
   );
 });
 
@@ -119,22 +229,12 @@ async function tile(req) {
   }
 }
 
-// 先回快取（離線也秒開），同時在背景更新，下次開啟就是新版
-async function shell(req, event) {
+// 快取裡有就用快取（離線也秒開）。不逐檔更新：新版一定整批裝好才換，
+// 否則下載到一半斷線時會新舊檔案混在一起，離線就打不開
+async function shell(req) {
   const cache = await caches.open(SHELL_CACHE);
   const hit = await cache.match(req, { ignoreSearch: true });
-  const update = fetch(req)
-    .then((res) => {
-      // 只更新預快取清單內的檔案，其他（例如案件檔）不進快取
-      if (hit && res.ok && !res.redirected) cache.put(req, res.clone());
-      return res;
-    })
-    .catch(() => null);
-  if (hit) {
-    event.waitUntil(update);
-    return hit;
-  }
-  return (await update) || new Response('', { status: 504 });
+  return hit || fetch(req).catch(() => new Response('', { status: 504 }));
 }
 
 self.addEventListener('fetch', (e) => {
@@ -145,5 +245,5 @@ self.addEventListener('fetch', (e) => {
   if (url.origin !== self.location.origin) return;
   // App 本身的網址（/、index.html、#/…）一律回 index.html；其他頁面（例如 guide.html）照常回應
   const isApp = req.mode === 'navigate' && !/\.html?$/.test(url.pathname.replace(/index\.html?$/, ''));
-  return e.respondWith(shell(isApp ? new Request('index.html') : req, e));
+  return e.respondWith(shell(isApp ? new Request('index.html') : req));
 });

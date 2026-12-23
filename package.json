@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "test": "node --test \"tests/*.test.mjs\"",
+    "hashes": "node tools/shell-hashes.mjs",
     "serve": "python3 -m http.server 5173",
     "test:rules": "firebase emulators:exec --only firestore --project demo-rescue \"node --test rules-tests/*.test.mjs\""
   },

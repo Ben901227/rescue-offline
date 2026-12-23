@@ -2,10 +2,16 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { APP_VERSION } from '../js/version.js';
+import { hashedSw } from '../tools/shell-hashes.mjs';
 
 test('js/version.js 與 sw.js 的版本一致', () => {
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
   assert.equal(sw.match(/VERSION\s*=\s*'([^']+)'/)[1], APP_VERSION);
+});
+
+test('sw.js 的檔案雜湊是最新的（不對的話手機裝不了新版：執行 npm run hashes）', () => {
+  const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
+  assert.ok(sw === hashedSw(sw), '請執行 npm run hashes');
 });
 
 test('sw.js 的預快取清單包含所有 js 檔', () => {

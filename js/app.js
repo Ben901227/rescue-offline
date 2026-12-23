@@ -16,8 +16,11 @@ import * as report from './views/report.js';
 import * as backup from './views/backup.js';
 import { checkUpdate, applyUpdate } from './update.js';
 import * as cloud from './cloud.js';
+import { HELD } from './config.js';
+import { cloudReachable, prepareSwitch, startSwitch, switchFailed } from './projectSwitch.js';
+import { gated, renderGate } from './gate.js';
 import { startTour, openTourMenu } from './tour.js';
-import { toast } from './ui.js';
+import { toast, confirmBox } from './ui.js';
 
 const views = { summary, map, gps, tasks, cases, settings, edit, admin, case: casesettings, list: directory, report, backup };
 const viewEl = document.getElementById('view');
@@ -57,6 +60,7 @@ function renderHeader() {
 }
 
 async function route({ keepScroll = false } = {}) {
+  if (gated()) return; // 測試站的擋頁還在，確認是測試人員後才畫
   const y = window.scrollY; // 要在清空畫面前記下，清空後高度變小會被歸零
   const tab = (location.hash.match(/^#\/(\w+)/) || [])[1];
   const name = views[tab] ? tab : 'summary';
@@ -142,9 +146,60 @@ let currentTab = () => (location.hash.match(/^#\/(\w+)/) || [])[1] || 'summary';
 const SAFE_RERENDER = ['summary', 'tasks', 'cases', 'list'];
 // 背景更新時保持捲動位置，不要把正在看的人跳回頂端
 window.addEventListener('cloud-data', () => SAFE_RERENDER.includes(currentTab()) && route({ keepScroll: true }));
+// 換過雲端專案、還沒重新登入：上方一直提示（同步頁本身就有登入按鈕，不用再提示）
+// 離線沿用舊專案（HELD）時，等真的連得上網路才提示切換
+let cloudBarLater = false;
+let canSwitch = false;
+async function showCloudBar() {
+  const relogin = !!(await kv.get('needRelogin').catch(() => false)) && cloud.state.authKnown && !cloud.state.user && currentTab() !== 'cases';
+  const show = !cloudBarLater && (HELD ? canSwitch : relogin);
+  document.getElementById('cloudText').textContent = HELD ? '雲端已更換，請切換後重新登入' : '雲端已更換，請先重新登入再編輯';
+  document.getElementById('cloudGo').textContent = HELD ? '切換' : '去登入';
+  document.getElementById('cloudBar').hidden = !show;
+  document.body.classList.toggle('has-cloudbar', show);
+}
+window.addEventListener('hashchange', showCloudBar);
+// 換到新雲端專案。還沒上傳的內容讀不出來時，先說清楚再讓使用者決定
+async function switchCloud() {
+  toast('準備切換中…', 15000);
+  const r = await prepareSwitch();
+  if (r === 'offline') return toast('現在連不上網路，請到訊號好的地方再切換', 5000);
+  if (r === 'unread' && !(await confirmBox('手機上可能有還沒上傳的照片或握手範圍讀不出來，切換後會看不到，也不會自動補傳。建議先聯絡管理員。仍要切換？', { ok: '仍要切換' }))) return;
+  await startSwitch();
+}
+window.addEventListener('switch-cloud', switchCloud); // 沿用舊專案時按「以 Google 登入」
+document.getElementById('cloudGo').addEventListener('click', () => (HELD ? switchCloud() : app.go('cases')));
+document.getElementById('cloudLater').addEventListener('click', () => {
+  cloudBarLater = true;
+  showCloudBar();
+});
+if (switchFailed) toast('切換沒有完成，先沿用原本的雲端，資料都還在。請確認手機還有空間，再按一次「切換」', 8000);
+if (HELD) {
+  const check = async () => {
+    canSwitch = await cloudReachable();
+    showCloudBar();
+  };
+  check();
+  window.addEventListener('online', check);
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && check());
+}
+let introDone = false;
+const updateGate = () => renderGate({
+  onOpen: () => route().then(intro),
+  // 擋頁下面不留案件內容，也停掉地圖、定位
+  onClose: () => {
+    active?.destroy?.();
+    active = null;
+    viewEl.innerHTML = '';
+  },
+});
+window.addEventListener('online', updateGate);
+window.addEventListener('offline', updateGate);
 let lastCloud = '';
 let lastRole = cloud.state.role;
 cloud.onChange((s) => {
+  updateGate();
+  showCloudBar();
   // 練習模式（學員、或隊員打開練習模式）：上方一直顯示「練習」
   document.getElementById('practiceChip').hidden = !(s.user && s.role && cloud.inPractice());
   const key = `${s.user?.email}|${s.role}|${s.status}|${s.practice}|${cloud.loginMsg}`;
@@ -155,6 +210,7 @@ cloud.onChange((s) => {
   lastRole = s.role;
   if (currentTab() === 'cases' || (roleChanged && ['report', 'admin', 'backup', 'settings'].includes(currentTab()))) route({ keepScroll: true });
 });
+updateGate();
 cloud.start(app);
 
 // 診斷：從主畫面開啟時，畫面比螢幕矮很多（iOS 下方出現空白）就記一筆，方便之後找原因
@@ -187,12 +243,18 @@ if (!app.current && !/^#\/(cases|list)/.test(location.hash)) app.go(app.cases.le
 else await route();
 
 // 從教學網頁的「在 App 裡帶我看一次」進來（./?tour=route#/map）：開始那段導覽，並把參數從網址拿掉
-const tourParam = new URLSearchParams(location.search).get('tour');
-if (tourParam) {
-  history.replaceState(null, '', location.pathname + location.hash);
-  startTour(tourParam, app, { fromLink: true });
-} else if (!(await kv.get('tourHint').catch(() => true))) {
-  // 第一次打開：只提示一次右上角 ? 可以看導覽
-  kv.set('tourHint', 1).catch(() => {});
-  setTimeout(() => toast('第一次用嗎？按右上角的 ? ，App 會帶你看每個功能怎麼用', 7000), 1200);
+// 測試站的擋頁還在時先不開，等確認是測試人員、進了 App 再開
+async function intro() {
+  if (introDone || gated()) return;
+  introDone = true;
+  const tourParam = new URLSearchParams(location.search).get('tour');
+  if (tourParam) {
+    history.replaceState(null, '', location.pathname + location.hash);
+    startTour(tourParam, app, { fromLink: true });
+  } else if (!(await kv.get('tourHint').catch(() => true))) {
+    // 第一次打開：只提示一次右上角 ? 可以看導覽
+    kv.set('tourHint', 1).catch(() => {});
+    setTimeout(() => toast('第一次用嗎？按右上角的 ? ，App 會帶你看每個功能怎麼用', 7000), 1200);
+  }
 }
+await intro();

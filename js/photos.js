@@ -1,14 +1,17 @@
 // 照片：手機上先壓縮（長邊 1280px、約 300KB 內＋縮圖），存在 Firestore 的 cases/{id}/photos。
 // 看過或同步過的照片留在手機的離線快取，沒網路也能看。
-import { fs, email, state, casesRoot, myName } from './cloud.js';
+import { fs, email, state, casesRoot, myName, flushCarry } from './cloud.js';
 import { personLabel } from './lib/people.js';
 export { personLabel };
 import { esc, pickFiles, toast, ask, sheet, closeSheet } from './ui.js';
 import { icon } from './icons.js';
 import * as log from './log.js';
+import { remember, withCarried } from './carry.js';
+import { HELD } from './config.js';
 import { collection, doc, getDocs, setDoc, deleteDoc, query, orderBy, Bytes } from '../vendor/firebase/firebase.js';
 
 export const KIND_LABEL = { subject: '失聯者', scene: '現場', route: '路線圖' };
+const LATER = HELD ? '切換雲端並登入後上傳' : '連線後上傳';
 const MAX_EDGE = 1280;
 const MAX_BYTES = 300 * 1024;
 const THUMB_EDGE = 320;
@@ -80,9 +83,10 @@ export async function addPhoto(caseId, file, { kind = 'scene', caption = '', lat
     ...(myName() ? { byName: myName() } : {}),
     created: new Date().toISOString(),
   };
+  await remember([casesRoot(), caseId, 'photos', id], data);
   // 離線時 Firestore 會排隊，連線後送出
   const p = setDoc(doc(fs, casesRoot(), caseId, 'photos', id), data);
-  if (navigator.onLine) {
+  if (navigator.onLine && !HELD) {
     await Promise.race([p, new Promise((r) => setTimeout(r, 20000))]);
   } else {
     p.catch((e) => log.warn('照片', '照片上傳失敗', e.message));
@@ -91,33 +95,43 @@ export async function addPhoto(caseId, file, { kind = 'scene', caption = '', lat
   return id;
 }
 
+// 換雲端前後還沒送出的照片、敏感標記、刪除，從手機上留的那份疊上去
+async function addCarried(caseId, list) {
+  const all = await withCarried(casesRoot(), caseId, 'photos', list, (v) => Bytes.fromUint8Array(v));
+  return all.sort((a, b) => String(a.created).localeCompare(String(b.created)));
+}
+
 export async function listPhotos(caseId) {
   if (!state.user) return [];
   try {
     const snap = await getDocs(query(collection(fs, casesRoot(), caseId, 'photos'), orderBy('created')));
-    return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    return await addCarried(caseId, snap.docs.map((d) => ({ id: d.id, ...d.data() })));
   } catch (e) {
     log.warn('照片', '讀取照片失敗', e.message);
-    return [];
+    return addCarried(caseId, []).catch(() => []);
   }
 }
 
 // 匯出存檔用：讀不到就丟出錯誤（不像 listPhotos 回傳空陣列），並告訴呼叫端是不是離線快取（可能不完整）
 export async function listPhotosForExport(caseId) {
   const snap = await getDocs(query(collection(fs, casesRoot(), caseId, 'photos'), orderBy('created')));
-  return { list: snap.docs.map((d) => ({ id: d.id, ...d.data() })), fromCache: snap.metadata.fromCache };
+  return { list: await addCarried(caseId, snap.docs.map((d) => ({ id: d.id, ...d.data() }))), fromCache: snap.metadata.fromCache };
 }
 
 // 標成敏感照片（遺體、傷勢等）：縮圖與大圖都先遮住，要看的人再點一下。只改這個欄位，圖片本身不動。
 export async function setSensitive(caseId, id, on) {
+  if (await remember([casesRoot(), caseId, 'photos', id], { sensitive: !!on }, { merge: true })) return flushCarry();
   const p = setDoc(doc(fs, casesRoot(), caseId, 'photos', id), { sensitive: !!on }, { merge: true });
-  if (navigator.onLine) await Promise.race([p, new Promise((r) => setTimeout(r, 20000))]);
+  if (navigator.onLine && !HELD) await Promise.race([p, new Promise((r) => setTimeout(r, 20000))]);
   else p.catch((e) => log.warn('照片', '敏感標記更新失敗', e.message));
   log.info('照片', on ? '標為敏感照片' : '取消敏感標記', id);
 }
 
 export async function deletePhoto(caseId, id) {
-  await deleteDoc(doc(fs, casesRoot(), caseId, 'photos', id));
+  if (await remember([casesRoot(), caseId, 'photos', id], null, { remove: true })) return flushCarry();
+  const p = deleteDoc(doc(fs, casesRoot(), caseId, 'photos', id));
+  if (HELD) p.catch((e) => log.warn('照片', '舊雲端沒有刪除，登入新雲端後補刪', e.message));
+  else await p;
   log.info('照片', '刪除照片', id);
 }
 
@@ -381,7 +395,7 @@ async function uploadBatch(caseId, kind, items, { lat = null, lng = null } = {})
     }
   }
   if (failed.length) toast(`${ok} 張已上傳，${failed.length} 張失敗（${failed.join('；')}）`, 6000);
-  else toast(navigator.onLine ? `${ok} 張照片已上傳` : `${ok} 張照片已存在手機，連線後上傳`);
+  else toast(navigator.onLine && !HELD ? `${ok} 張照片已上傳` : `${ok} 張照片已存在手機，${LATER}`);
   return ok;
 }
 
@@ -427,7 +441,7 @@ export async function pickAndUpload(caseId, kind, { caption, lat = null, lng = n
   toast('壓縮並上傳中…', 4000);
   try {
     await addPhoto(caseId, file, { kind, caption: text, lat, lng, sensitive });
-    toast(navigator.onLine ? '照片已上傳' : '照片已存在手機，連線後上傳');
+    toast(navigator.onLine && !HELD ? '照片已上傳' : `照片已存在手機，${LATER}`);
     return true;
   } catch (err) {
     toast(`照片上傳失敗：${err.message}`, 5000);

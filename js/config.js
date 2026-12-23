@@ -1,18 +1,50 @@
 // 雲端設定。這些值不是機密：能讀寫什麼，完全由 firestore.rules 與成員名單決定。
-// 隊員端不需要也不能修改。
+// 隊員端不需要也不能修改。連哪個專案看網址，規則在 js/lib/site.js。
+import { siteFor, PROD_PROJECT, LEGACY_PROJECT } from './lib/site.js';
 
-// Google 登入用的 OAuth 用戶端 ID（只要求 email 與基本資料）
-export const GOOGLE_CLIENT_ID = '654601285785-9fop2ge46r1uisumpa2grbupsu2d30is.apps.googleusercontent.com';
-
-// Firebase 網頁應用程式設定（Firebase 主控台 → 專案設定 → 你的應用程式）
-export const FIREBASE = {
-  apiKey: 'AIzaSyBGXLZgs5dZ7BKYkF1dGrBDcToD50TGi5k',
-  authDomain: 'escue-offline-test.firebaseapp.com',
-  projectId: 'escue-offline-test',
-  storageBucket: 'escue-offline-test.firebasestorage.app',
-  messagingSenderId: '654601285785',
-  appId: '1:654601285785:web:d45faa958bb4e2fa0e8808',
+// clientId：Google 登入用的 OAuth 用戶端 ID（只要求 email 與基本資料）
+// firebase：網頁應用程式設定（Firebase 主控台 → 專案設定 → 你的應用程式）
+const PROJECTS = {
+  // 正式資料
+  [PROD_PROJECT]: {
+    clientId: '457847199728-f7o49d49kkrh1h9cpclamjbg0gnposbd.apps.googleusercontent.com',
+    firebase: {
+      apiKey: 'AIzaSyDq3CZ7DfU1gykLfEWCEvJu31eMiv-Qm6Q',
+      authDomain: 'eastern-rescue.firebaseapp.com',
+      projectId: 'eastern-rescue',
+      storageBucket: 'eastern-rescue.firebasestorage.app',
+      messagingSenderId: '457847199728',
+      appId: '1:457847199728:web:49f8acd57f320d4662af35',
+    },
+  },
+  // 舊專案：備份＋測試站
+  [LEGACY_PROJECT]: {
+    clientId: '654601285785-9fop2ge46r1uisumpa2grbupsu2d30is.apps.googleusercontent.com',
+    firebase: {
+      apiKey: 'AIzaSyBGXLZgs5dZ7BKYkF1dGrBDcToD50TGi5k',
+      authDomain: 'escue-offline-test.firebaseapp.com',
+      projectId: 'escue-offline-test',
+      storageBucket: 'escue-offline-test.firebasestorage.app',
+      messagingSenderId: '654601285785',
+      appId: '1:654601285785:web:d45faa958bb4e2fa0e8808',
+    },
+  },
 };
+
+export const settingsFor = (hostname) => PROJECTS[siteFor(hostname).project];
+
+const host = globalThis.location?.hostname;
+export let GOOGLE_CLIENT_ID = settingsFor(host).clientId;
+export let FIREBASE = settingsFor(host).firebase;
+// 專案已更換、使用者還沒按「切換」，這次先沿用上一個專案（js/projectSwitch.js）
+export let HELD = false;
+export function useProject(project, held) {
+  GOOGLE_CLIENT_ID = PROJECTS[project].clientId;
+  FIREBASE = PROJECTS[project].firebase;
+  HELD = held;
+}
+// 舊網址只給測試人員用
+export const TESTERS_ONLY = siteFor(host).testersOnly;
 
 // 第一位管理員（與 firestore.rules 的 OWNER 相同）
 export const OWNER_EMAIL = 'ben901227@gmail.com';

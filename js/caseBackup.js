@@ -3,6 +3,8 @@
 // 入口：js/views/backup.js（只有管理員）。
 import { db as local } from './db.js';
 import { fs, state, email, saveAndUpload, casesRoot } from './cloud.js';
+import { withCarried } from './carry.js';
+import { HELD } from './config.js';
 import * as log from './log.js';
 import { decode } from './lib/fsCodec.js';
 import {
@@ -18,7 +20,9 @@ const byTime = (key) => (a, b) => String(a[key] || '').localeCompare(String(b[ke
 async function readSub(caseId, name, toJson, sortKey) {
   try {
     const snap = await getDocs(collection(fs, casesRoot(), caseId, name));
-    const list = snap.docs.map((d) => toJson({ ...d.data(), id: d.id })).sort(byTime(sortKey));
+    // 換雲端前後還沒送出的也要匯出
+    const docs = await withCarried(casesRoot(), caseId, name, snap.docs.map((d) => ({ ...d.data(), id: d.id })), (v) => Bytes.fromUint8Array(v));
+    const list = docs.map(toJson).sort(byTime(sortKey));
     return { status: snap.metadata.fromCache ? 'partial' : 'included', list };
   } catch (e) {
     log.warn('匯出', `讀取${name}失敗`, e.message);
@@ -37,9 +41,10 @@ export async function gatherCase(id, { withPhotos = true } = {}) {
     const cloud = await readSub(id, 'tracks', (t) => trackToJson({ ...decode(t), cloudId: t.id }), 'added');
     // 雲端讀不到時退回手機上同步過的那幾份
     const shared = cloud.list || mine.filter((t) => t.cloudId).map(trackToJson);
-    parts.tracks = { status: cloud.list ? cloud.status : 'partial', list: [...shared, ...mine.filter((t) => !t.cloudId).map(trackToJson)] };
+    parts.tracks = { status: cloud.list ? cloud.status : 'partial', list: [...shared, ...mine.filter((t) => !t.cloudId || (HELD && cloud.list && !cloud.list.some((x) => x.id === t.cloudId))).map(trackToJson)] };
     // 路線也直接向雲端讀：剛登入時手機上的那份可能還沒同步到，不能當成完整
-    const routes = await readSub(id, 'routes', (r) => decode(r), 'created');
+    // （沿用舊專案時改過的案件例外：修改只在手機上）
+    const routes = HELD && raw._localEdit ? { status: 'partial' } : await readSub(id, 'routes', (r) => decode(r), 'created');
     parts.routes = routes.list ? routes : { status: 'partial' };
     parts.handshakes = await readSub(id, 'handshakes', handshakeToJson, 'created');
     parts.photos = withPhotos ? await readSub(id, 'photos', photoToJson, 'created') : { status: 'omitted' };
