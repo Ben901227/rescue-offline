@@ -26,6 +26,9 @@ async function waitFor(sel, ms = 3000) {
   const end = Date.now() + ms;
   for (;;) {
     const e = document.querySelector(sel);
+    // 收起來的區塊（例如管理頁的「加入成員」）裡的東西，先展開才看得到
+    const fold = e?.isConnected && e.parentElement?.closest('details:not([open])');
+    if (fold) fold.open = true;
     if (visible(e)) return e;
     if (Date.now() > end) return null;
     await sleep(80);

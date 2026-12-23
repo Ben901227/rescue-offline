@@ -6,6 +6,7 @@ import { state, isAdmin, listMembers, setMember, removeMember, addMembers, listL
 import { parseMemberText, planImport, decodeMemberFile, MAX_BATCH, NOT_SENT, batchSummary } from '../lib/memberImport.js';
 import { runImport } from './backup.js';
 import { fmtStamp } from '../lib/logFormat.js';
+import { memberMatches, countByRole, logErrorCount, logMatches, countLogs, MEMBER_PAGE, LOG_PAGE } from '../lib/adminLists.js';
 
 const ROLE = { admin: '管理員', member: '隊員', trainee: '學員' };
 const pad = (n) => String(n).padStart(2, '0');
@@ -33,7 +34,10 @@ export async function render(el, app) {
     <section class="card">
       <h2>成員名單</h2>
       <p class="muted small">只有名單上的 Google 帳號能登入看到案件。移除後，對方的手機下次連線時就讀不到，並會清除手機上的雲端資料。</p>
-      <form id="addForm" class="stack" style="margin-top:10px">
+      <details class="fold add-fold" id="addFold">
+        <summary><b>${icon('plus', { size: 18 })}加入成員</b></summary>
+        <div class="fold-body">
+      <form id="addForm" class="stack">
         <div class="fld"><label for="mEmail">Gmail</label><input type="text" id="mEmail" inputmode="email" autocomplete="off" placeholder="example@gmail.com"></div>
         <div class="fld"><label for="mName">名字（選填）</label><input type="text" id="mName" placeholder="例如：王小明"><small>只用來在這份名單上認出是誰，不影響登入與權限</small></div>
         <div class="seg" role="group" aria-label="角色">
@@ -45,7 +49,14 @@ export async function render(el, app) {
         <button type="submit" class="btn primary">${icon('plus', { size: 18 })}加入成員</button>
       </form>
       <div class="btn-row" style="margin-top:10px"><button type="button" class="btn" id="batchBtn">批次加入成員…</button></div>
-      <ul class="member-list" id="members" style="margin-top:12px"><li class="muted">讀取中…</li></ul>
+        </div>
+      </details>
+      <div class="list-tools">
+        <input type="search" id="memSearch" placeholder="搜尋名字或 email" aria-label="搜尋成員">
+        <div class="seg" role="group" aria-label="依角色篩選" id="memFilter"></div>
+      </div>
+      <ul class="member-list" id="members" style="margin-top:4px"><li class="muted">讀取中…</li></ul>
+      <button type="button" class="btn hidden" id="memMore" style="width:100%;margin-top:8px"></button>
     </section>
     <section class="card">
       <h2>練習資料（上課用）</h2>
@@ -56,7 +67,12 @@ export async function render(el, app) {
     <section class="card">
       <h2>使用記錄</h2>
       <p class="muted small">每支手機的記錄，連線時自動上傳（最多每 10 分鐘一次）。</p>
-      <ul class="member-list" id="logs" style="margin-top:8px"><li class="muted">讀取中…</li></ul>
+      <div class="list-tools">
+        <input type="search" id="logSearch" placeholder="搜尋帳號、手機型號或版本" aria-label="搜尋使用記錄">
+        <div class="seg" role="group" aria-label="篩選使用記錄" id="logFilter"></div>
+      </div>
+      <ul class="member-list" id="logs" style="margin-top:4px"><li class="muted">讀取中…</li></ul>
+      <button type="button" class="btn hidden" id="logMore" style="width:100%;margin-top:8px"></button>
     </section>
     <section class="card">
       <h2>匯出案件備份</h2>
@@ -80,50 +96,128 @@ export async function render(el, app) {
     };
   });
 
-  const drawMembers = async () => {
-    const ul = root.querySelector('#members');
-    try {
-      const list = await listMembers();
-      ul.innerHTML = list
-        .map(
-          (m) => `<li>
+  // 成員名單：讀一次，搜尋、篩選、顯示更多都在手機上做
+  const memState = { list: [], q: '', role: 'all', limit: MEMBER_PAGE, error: '' };
+  const MEM_FILTERS = [['all', '全部'], ['admin', '管理員'], ['member', '隊員'], ['trainee', '學員']];
+  const memberRow = (m) => `<li>
             <div style="flex:1;min-width:0"><b>${esc(m.name || m.googleName || m.email.split('@')[0])}</b>${!m.name && m.googleName ? ' <span class="muted small" style="white-space:nowrap">（Google 名字）</span>' : ''} <span class="chip ${m.role === 'admin' ? 'warn' : m.role === 'trainee' ? 'practice' : 'muted'}">${ROLE[m.role] || m.role}</span>
               <br><span class="muted small mono">${esc(m.email)}</span>${m.role === 'trainee' ? `<br><span class="muted small">${esc(expiryText(m))}</span>` : ''}</div>
             ${m.owner ? '<span class="muted small">第一位管理員</span>' : `${m.role === 'trainee' ? '' : `<button type="button" class="btn small" data-act="role" data-email="${esc(m.email)}" data-role="${m.role}" data-name="${esc(m.name || '')}" data-gname="${esc(m.googleName || '')}">${m.role === 'admin' ? '改成隊員' : '設為管理員'}</button>`}
               <button type="button" class="btn small danger" data-act="remove" data-email="${esc(m.email)}" aria-label="移除 ${esc(m.email)}">${icon('x')}</button>`}
-          </li>`
-        )
-        .join('');
-    } catch (e) {
-      ul.innerHTML = `<li class="muted">讀不到成員名單：${esc(e.message)}</li>`;
+          </li>`;
+  const renderMembers = () => {
+    const ul = root.querySelector('#members');
+    const more = root.querySelector('#memMore');
+    const counts = countByRole(memState.list.filter((m) => memberMatches(m, { q: memState.q })));
+    root.querySelector('#memFilter').innerHTML = MEM_FILTERS.map(
+      ([k, label]) => `<button type="button" class="btn small" data-mrole="${k}" aria-pressed="${k === memState.role}">${label} ${counts[k]}</button>`
+    ).join('');
+    root.querySelector('#memSearch').closest('.list-tools').hidden = !!memState.error;
+    if (memState.error) {
+      ul.innerHTML = `<li class="muted">讀不到成員名單：${esc(memState.error)}</li>`;
+      more.classList.add('hidden');
+      return;
     }
+    const matched = memState.list.filter((m) => memberMatches(m, memState));
+    const shown = matched.slice(0, memState.limit);
+    const rest = matched.length - shown.length;
+    ul.innerHTML = shown.length
+      ? shown.map(memberRow).join('') + (matched.length > MEMBER_PAGE ? `<li class="muted small list-count">顯示 ${shown.length} / ${matched.length} 位</li>` : '')
+      : `<li class="muted">${memState.list.length ? '沒有符合的成員' : '名單是空的'}</li>`;
+    more.classList.toggle('hidden', rest <= 0);
+    more.textContent = `顯示更多（還有 ${rest} 位）`;
+  };
+  const drawMembers = async () => {
+    try {
+      memState.list = await listMembers();
+      memState.error = '';
+    } catch (e) {
+      memState.error = e.message;
+    }
+    renderMembers();
+  };
+  root.querySelector('#memSearch').addEventListener('input', (e) => {
+    memState.q = e.target.value;
+    memState.limit = MEMBER_PAGE;
+    renderMembers();
+  });
+  root.querySelector('#memFilter').onclick = (e) => {
+    const k = e.target.closest('[data-mrole]')?.dataset.mrole;
+    if (!k) return;
+    memState.role = k;
+    memState.limit = MEMBER_PAGE;
+    renderMembers();
+  };
+  root.querySelector('#memMore').onclick = () => {
+    memState.limit += MEMBER_PAGE;
+    renderMembers();
   };
 
-  const drawLogs = async () => {
+  // 使用記錄：同樣讀一次，搜尋、篩選（有錯誤、7 天內）、顯示更多
+  const logState = { logs: [], q: '', filter: 'all', limit: LOG_PAGE, error: '' };
+  const LOG_FILTERS = [['all', '全部'], ['errors', '有錯誤'], ['week', '7 天內']];
+  const renderLogs = () => {
     const ul = root.querySelector('#logs');
+    const more = root.querySelector('#logMore');
+    const counts = countLogs(logState.logs.filter((l) => logMatches(l, { q: logState.q })));
+    root.querySelector('#logFilter').innerHTML = LOG_FILTERS.map(
+      ([k, label]) => `<button type="button" class="btn small" data-lfilter="${k}" aria-pressed="${k === logState.filter}">${label} ${counts[k]}</button>`
+    ).join('');
+    root.querySelector('#logSearch').closest('.list-tools').hidden = !!logState.error;
+    if (logState.error) {
+      ul.innerHTML = `<li class="muted">讀不到使用記錄：${esc(logState.error)}</li>`;
+      more.classList.add('hidden');
+      return;
+    }
+    const matched = logState.logs.filter((l) => logMatches(l, logState));
+    const shown = matched.slice(0, logState.limit);
+    const rest = matched.length - shown.length;
+    ul.innerHTML = shown.length
+      ? shown
+          .map((l) => {
+            const n = logErrorCount(l.text);
+            return `<li><div style="flex:1;min-width:0"><b>${esc((l.account || '').split('@')[0])}</b> <span class="muted small">${esc(l.device || '')}</span>
+                <br><span class="muted small">${esc(l.version || '')}・${l.updatedAt ? fmtStamp(l.updatedAt) : ''}・</span><span class="small nowrap ${n ? 'log-err-count' : 'muted'}">${n} 個錯誤</span></div>
+                <button type="button" class="btn small" data-log="${esc(l.id)}">查看</button></li>`;
+          })
+          .join('') + (matched.length > LOG_PAGE ? `<li class="muted small list-count">顯示 ${shown.length} / ${matched.length} 筆</li>` : '')
+      : `<li class="muted">${logState.logs.length ? '沒有符合的記錄' : '還沒有任何手機上傳記錄'}</li>`;
+    more.classList.toggle('hidden', rest <= 0);
+    more.textContent = `顯示更多（還有 ${rest} 筆）`;
+  };
+  const drawLogs = async () => {
     try {
-      const logs = await listLogs();
-      ul.innerHTML = logs.length
-        ? logs
-            .map(
-              (l) => `<li><div style="flex:1;min-width:0"><b>${esc(l.account.split('@')[0])}</b> <span class="muted small">${esc(l.device || '')}</span>
-                <br><span class="muted small">${esc(l.version || '')}・${l.updatedAt ? fmtStamp(l.updatedAt) : ''}・${(l.text.match(/\[錯誤\]/g) || []).length} 個錯誤</span></div>
-                <button type="button" class="btn small" data-log="${esc(l.id)}">查看</button></li>`
-            )
-            .join('')
-        : '<li class="muted">還沒有任何手機上傳記錄</li>';
-      ul.onclick = (e) => {
-        const id = e.target.closest('[data-log]')?.dataset.log;
-        const l = logs.find((x) => x.id === id);
-        if (!l) return;
-        const s = sheet(`<h2>${esc(l.account)}</h2><p class="muted small">${esc(l.device)}・${esc(l.version)}</p>
+      logState.logs = await listLogs();
+      logState.error = '';
+    } catch (e) {
+      logState.error = e.message;
+    }
+    renderLogs();
+  };
+  root.querySelector('#logs').onclick = (e) => {
+    const id = e.target.closest('[data-log]')?.dataset.log;
+    const l = logState.logs.find((x) => x.id === id);
+    if (!l) return;
+    const s = sheet(`<h2>${esc(l.account)}</h2><p class="muted small">${esc(l.device)}・${esc(l.version)}</p>
           <pre class="log-text">${esc(l.text)}</pre>
           <div class="btn-row" style="margin-top:10px"><button class="btn primary" id="cpLog">複製</button></div>`);
-        s.querySelector('#cpLog').onclick = () => copyText(l.text);
-      };
-    } catch (e) {
-      ul.innerHTML = `<li class="muted">讀不到使用記錄：${esc(e.message)}</li>`;
-    }
+    s.querySelector('#cpLog').onclick = () => copyText(l.text);
+  };
+  root.querySelector('#logSearch').addEventListener('input', (e) => {
+    logState.q = e.target.value;
+    logState.limit = LOG_PAGE;
+    renderLogs();
+  });
+  root.querySelector('#logFilter').onclick = (e) => {
+    const k = e.target.closest('[data-lfilter]')?.dataset.lfilter;
+    if (!k) return;
+    logState.filter = k;
+    logState.limit = LOG_PAGE;
+    renderLogs();
+  };
+  root.querySelector('#logMore').onclick = () => {
+    logState.limit += LOG_PAGE;
+    renderLogs();
   };
 
   root.querySelector('#addForm').onsubmit = async (e) => {
