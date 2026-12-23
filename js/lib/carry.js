@@ -114,11 +114,12 @@ const newer = (a, b) => String(a || '') > String(b || '');
 export function hasPhoneEdits(phone, server, { unsure = false } = {}) {
   const theirs = new Map((server.routes || []).map((r) => [r.id, r]));
   const mine = phone.routes || [];
-  const edited = !!phone._localEdit || !phone._sync;
+  const edited = !!phone._localEdit || !phone._sync || phone._sync.source === 'phone';
   if (edited || newer(phone.updatedAt, server.updatedAt)) {
     if (!same(body(phone), body(server))) return true;
   }
-  if (edited && mine.length !== theirs.size) return true;
+  // 手機上的路線從沒下載完整過，條數不同不代表自己改過
+  if (edited && phone._sync?.loaded?.routes !== false && mine.length !== theirs.size) return true;
   return mine.some((r) => {
     const s = theirs.get(r.id);
     if (!s) return edited || unsure;

@@ -389,3 +389,10 @@ test('debrief written as a bare list is kept as lessons', () => {
   assert.deepEqual(sec.blocks.at(-1).items, ['結伴同行', '帶頭燈']);
   assert.deepEqual(debriefForSave(debriefForEdit(c.debrief)).lessons, ['結伴同行', '帶頭燈']);
 });
+
+test('存檔版：路線沒讀到最新的要註明，沒有路線時也看得到', () => {
+  const c = normalizeCase({ id: 'x', meta: { name: '示範' } });
+  const notes = (m) => m.sections.flatMap((s) => s.blocks).filter((b) => b.type === 'note').map((b) => b.text).join();
+  assert.match(notes(buildArchive(c, [], { ...opts, routesPartial: true })), /最新的路線/);
+  assert.doesNotMatch(notes(buildArchive(c, [], opts)), /最新的路線/);
+});

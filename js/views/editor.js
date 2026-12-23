@@ -500,7 +500,7 @@ export async function render(el, app) {
       if (!original) out.id = await generateId(out.meta.reportDate);
       b.disabled = true;
       b.textContent = '儲存中…';
-      const r = await saveAndUpload({ ...out, routes: original?.routes || [] });
+      const r = await saveAndUpload({ ...out, routes: original?.routes || [], _sync: original?._sync });
       await kv.del(DRAFT_KEY);
       await app.select(out.id);
       toast(r.uploaded ? '已儲存並上傳' : r.reason, r.uploaded ? 2400 : 6000);

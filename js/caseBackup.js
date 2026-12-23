@@ -2,10 +2,11 @@
 // 檔案格式與組裝在 js/lib/caseBackup.js（純函式，有測試）；這裡只負責讀寫 Firestore 與本機資料。
 // 入口：js/views/backup.js（只有管理員）。
 import { db as local } from './db.js';
-import { fs, state, email, saveAndUpload, casesRoot } from './cloud.js';
+import { fs, state, email, saveAndUpload, casesRoot, freshRoutes } from './cloud.js';
 import { withCarried } from './carry.js';
 import { HELD } from './config.js';
 import * as log from './log.js';
+import { isLoaded } from './lib/liveCase.js';
 import { decode } from './lib/fsCodec.js';
 import {
   buildCaseBackup, parseBackup, contentsLines, missingParts, trackToJson, handshakeToJson, photoToJson, backupFileName, allBackupFileName, zipEntryName, readmeText, trackDoc, handshakeDoc, photoDoc, backupJsonParts,
@@ -41,15 +42,20 @@ export async function gatherCase(id, { withPhotos = true } = {}) {
     const cloud = await readSub(id, 'tracks', (t) => trackToJson({ ...decode(t), cloudId: t.id }), 'added');
     // 雲端讀不到時退回手機上同步過的那幾份
     const shared = cloud.list || mine.filter((t) => t.cloudId).map(trackToJson);
-    parts.tracks = { status: cloud.list ? cloud.status : 'partial', list: [...shared, ...mine.filter((t) => !t.cloudId || (HELD && cloud.list && !cloud.list.some((x) => x.id === t.cloudId))).map(trackToJson)] };
+    parts.tracks = { status: cloud.list ? cloud.status : 'partial', list: [...shared, ...mine.filter((t) => !t.cloudId || ((HELD || cloud.status === 'partial') && cloud.list && !cloud.list.some((x) => x.id === t.cloudId))).map(trackToJson)] };
     // 路線也直接向雲端讀：剛登入時手機上的那份可能還沒同步到，不能當成完整
     // （沿用舊專案時改過的案件例外：修改只在手機上）
     const routes = HELD && raw._localEdit ? { status: 'partial' } : await readSub(id, 'routes', (r) => decode(r), 'created');
+    // 只拿到手機快取時可能不完整：手機上原有的路線也要放進去，不能漏掉
+    const have = new Set((routes.list || []).map((r) => r.id));
+    if (routes.status === 'partial' && routes.list) routes.list.push(...(raw.routes || []).filter((r) => !have.has(r.id)));
     parts.routes = routes.list ? routes : { status: 'partial' };
     parts.handshakes = await readSub(id, 'handshakes', handshakeToJson, 'created');
     parts.photos = withPhotos ? await readSub(id, 'photos', photoToJson, 'created') : { status: 'omitted' };
   } else {
-    parts.tracks = { status: 'included', list: mine.map(trackToJson) };
+    // 沒登入，或當初沒下載完就改成只在這支手機的，不能當成完整
+    if (!isLoaded(raw, 'routes')) parts.routes = { status: 'partial' };
+    parts.tracks = { status: isLoaded(raw, 'tracks') ? 'included' : 'partial', list: mine.map(trackToJson) };
     parts.handshakes = { status: 'local' };
     parts.photos = { status: 'local' };
   }
@@ -183,6 +189,11 @@ export async function importBackup(data, onProgress) {
   const hasExtras = tracks.length + handshakes.length + photos.length > 0;
   if (hasExtras && (!state.user || !navigator.onLine)) return { name, uploaded: false, reason: '需要登入並連上網路，才能還原航跡、握手範圍與照片', parts: null };
   onProgress?.(`匯入「${name}」…`);
+  // 路線以檔案為準，會刪掉檔案裡沒有的。手機還沒下載過雲端路線時不知道有哪些要刪，先讀到再匯入
+  const here = await local.get('cases', caseData.id);
+  if (routesComplete && state.user && here && !isLoaded(here, 'routes') && here._sync?.source === 'cloud' && !(await freshRoutes(caseData.id))) {
+    return { name, uploaded: false, reason: '這個案件的路線還沒從雲端下載，請連上網路再匯入一次', parts: null };
+  }
   let routes = (caseData.routes || []).map((x) => ({ ...x, id: x.id || `r${Math.random().toString(36).slice(2, 8)}` }));
   if (!routesComplete) {
     // 備份時路線沒讀完整：只補上、更新檔案裡有的，現有的其他路線留著不刪

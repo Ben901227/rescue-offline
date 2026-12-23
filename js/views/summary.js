@@ -5,6 +5,7 @@ import { wgs84ToTwd97 } from '../lib/twd97.js';
 import { KEY_POINTS } from '../lib/mapLabels.js';
 import { listPhotos, thumbsHtml, bindThumbs, releaseUrls, photoImg, sensLabel, pickAndUpload } from '../photos.js';
 import { state as cloud } from '../cloud.js';
+import { isLoaded } from '../lib/liveCase.js';
 import { createFoldState } from '../lib/foldState.js';
 
 const telLink = (phone) => `<a class="btn small primary" href="tel:${esc(phone.replace(/[^\d+]/g, ''))}">撥打</a>`;
@@ -284,13 +285,14 @@ function debriefCard(c) {
 
 // 當前任務：最後一個日期的分組（任務頁預設展開的那天），點進任務頁看全部
 function taskCard(c) {
-  if (!c.teams.length && !c.routes.length) return '';
+  const noRoutesYet = !c.routes.length && !isLoaded(c, 'routes');
+  if (!c.teams.length && !c.routes.length && !noRoutesYet) return '';
   const last = c.teams.at(-1)?.date || '';
   const teams = c.teams.filter((t) => (t.date || '') === last);
   return `<a class="card task-summary" href="#/tasks">
       <h2>當前任務${last ? `　<span class="muted small">${esc(last)}</span>` : ''}<span style="margin-left:auto">${icon('tasks')}</span></h2>
       ${teams.map((t) => `<div class="team"><b>${esc(t.name)}</b>${t.channel ? ` <span class="chip muted">${esc(t.channel)}</span>` : ''}${t.members ? `<div class="who">${esc(t.members)}</div>` : ''}${t.area ? `<div class="small">負責：${esc(t.area)}</div>` : ''}</div>`).join('')}
-      <p class="muted small" style="margin-top:6px">${c.routes.length ? `搜救路線 ${c.routes.length} 條・` : ''}點此看任務頁</p>
+      <p class="muted small" style="margin-top:6px">${c.routes.length ? `搜救路線 ${c.routes.length} 條・` : noRoutesYet ? '搜救路線還沒下載・' : ''}點此看任務頁</p>
     </a>`;
 }
 
