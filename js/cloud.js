@@ -196,7 +196,7 @@ async function writeMirror(caseId, root) {
   if (HELD && cur?._localEdit) return; // 沿用舊專案時改的內容只在手機，不要被舊雲端蓋掉
   // 路線還沒讀到（弱訊號時可能中斷）先沿用手機上的，不要變成空的
   const routes = entry.routes ? [...entry.routes.values()].sort((a, b) => (a.created || '').localeCompare(b.created || '')) : cur?.routes || [];
-  await local.put('cases', { ...entry.data, routes, _sync: { source: 'cloud', root, project: FIREBASE.projectId, updatedAt: entry.data.updatedAt || null } });
+  await local.put('cases', { ...entry.data, routes, _sync: { source: 'cloud', root, updatedAt: entry.data.updatedAt || null, stamp: Date.now() } });
   scheduleRefresh();
 }
 
@@ -415,10 +415,10 @@ async function keepTrack(t) {
 
 const phoneOnly = ({ _sync, _localEdit, _pendingUpload, ...rest }) => rest;
 
-// 換掉備份前：手機上的那份如果已經是新雲端的內容，備份裡原本的手機修改要先另存，不要被取代
-const fromNew = (c) => c?._sync?.project === FIREBASE.projectId;
+// 換掉備份前：手機上的那份如果已經被雲端的內容重寫過（stamp 不同），備份裡原本的手機修改要先另存，不要被取代。
+// stamp 相同代表是在備份那份上繼續改的，新的已經包含舊的
 async function keepOld(old, c) {
-  if (old && !fromNew(old) && fromNew(c) && hasPhoneEdits(old, c)) await saveCopy(old);
+  if (old && old._sync?.stamp !== c?._sync?.stamp && hasPhoneEdits(old, c)) await saveCopy(old);
 }
 async function restash(c) {
   await keepOld(await kv.get(STASH + c.id), c);
@@ -482,9 +482,8 @@ async function checkPhone(root, ids) {
     await kv.del('checkMirror');
   }
   for (const id of [...stash]) await reconcile(id, root);
-  if (!first) return;
-  await finishCheck();
-  flushCarry();
+  if (first) await finishCheck();
+  flushCarry(); // 每次都試：上次可能剛好斷線沒送成
 }
 
 const checking = new Set();
@@ -684,6 +683,7 @@ export function start(appState) {
     else stopListeners();
   });
   window.addEventListener('online', () => {
+    flushCarry();
     if (state.user) maybeUploadLogs(true);
   });
   finishRedirect();
@@ -754,7 +754,7 @@ export async function saveAndUpload(c) {
   }
   for (const id of prevRoutes.keys()) writes.push(deleteDoc(doc(fs, root, c.id, 'routes', id)));
 
-  await local.put('cases', { ...c, _sync: { source: 'cloud', root, project: FIREBASE.projectId, updatedAt: fromCloud ? prev._sync.updatedAt : null } });
+  await local.put('cases', { ...c, _sync: { source: 'cloud', root, updatedAt: fromCloud ? prev._sync.updatedAt : null, stamp: prev._sync?.stamp } });
   const name = c.meta?.name || c.id;
   if (!writes.length) return { uploaded: true };
   // 離線時 Firestore 會排隊，不等伺服器回應

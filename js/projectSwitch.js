@@ -61,13 +61,20 @@ async function savePending(project) {
         if (!c._localEdit) await db.put('cases', { ...c, _localEdit: true });
         continue;
       }
-      // 練習模式中，正式案件不在手機的鏡像裡：另存一份，不然會跟著舊快取一起刪掉
+      // 練習模式中，正式案件不在手機的鏡像裡：存回來，不然會跟著舊快取一起刪掉。
+      // 用原本的代號，照片和航跡才對得上；登入後和其他案件一樣核對。代號被練習案件占用時才另存
       const lost = pendingCase(rows, id);
-      const copyId = `${id}-phone`;
-      if (!lost || restored.has(copyId) || (await db.get('cases', copyId))) continue;
+      const newId = c ? `${id}-phone` : id;
+      if (!lost || restored.has(newId) || (c && (await db.get('cases', newId)))) continue;
       const data = decode(lost);
-      await db.put('cases', { ...data, id: copyId, meta: { ...data.meta, name: `${data.meta?.name || id}（手機上的版本）` } });
-      restored.add(copyId);
+      const name = data.meta?.name || id;
+      await db.put('cases', {
+        ...data,
+        id: newId,
+        meta: { ...data.meta, name: c ? `${name}（手機上的版本）` : name },
+        ...(c ? {} : { _localEdit: true, _sync: { source: 'cloud', root: 'cases', updatedAt: null } }),
+      });
+      restored.add(newId);
     }
     for (const t of pendingTracks(rows)) {
       if (restored.has(t.id) || (await db.get('tracks', t.id))) continue;
