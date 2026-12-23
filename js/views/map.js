@@ -413,22 +413,26 @@ export async function render(el, app) {
         points: drawing.points,
         updated: new Date().toISOString(),
       };
-      await saveRoute({ set: route });
+      if (!(await saveRoute({ set: route }))) return; // 沒存成，畫好的路線留著
       closeSheet();
       stopDrawing();
     };
   };
 
-  // change：{ set: 路線 } 或 { remove: id }，只上傳這一條
+  // change：{ set: 路線 } 或 { remove: id }，只上傳這一條。回傳有沒有存（只存在手機也算）
   async function saveRoute(change) {
     const raw = await db.get('cases', c.id);
     const next = { ...raw, routes: applyRouteChange(raw.routes || [], change) };
     const errors = validateCase(next);
-    if (errors.length) return toast(errors.join('；'), 5000);
+    if (errors.length) {
+      toast(errors.join('；'), 5000);
+      return false;
+    }
     const r = await saveAndUpload(next, change);
     await app.reload();
     c = app.current;
     toast(r.uploaded ? '路線已儲存並上傳' : r.reason, r.uploaded ? 2400 : 6000);
+    return !r.blocked;
   }
 
   // 彈出視窗內的按鈕

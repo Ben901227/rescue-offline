@@ -73,8 +73,12 @@ export async function render(el, app) {
       b.disabled = false;
       return toast('找不到這個案件，請點頂部案件名稱重新選擇。');
     }
-    const r = await saveAndUpload({ ...ringBase, ipp: { ...ringBase.ipp, rings: p.rings } }, undefined, { base: ringBase });
-    b.disabled = false;
+    const ringCard = el.querySelector('#ringCard');
+    ringCard.inert = true; // 存完會換成存好的值，儲存中先不讓人改
+    const r = await saveAndUpload({ ...ringBase, ipp: { ...ringBase.ipp, rings: p.rings } }, undefined, { base: ringBase }).finally(() => {
+      ringCard.inert = false;
+      b.disabled = false;
+    });
     if (r.blocked) return toast(r.reason, 6000);
     ringBase = (await db.get('cases', c.id)) || ringBase;
     await app.reload();
@@ -216,8 +220,11 @@ export async function render(el, app) {
     const errors = validateCase(out);
     if (errors.length) return toast(errors.join('；'), 4000);
     b.disabled = true;
-    const r = await saveAndUpload(out, undefined, { base: raw, norm });
-    b.disabled = false;
+    card.inert = true; // 存完會換成存好的版本，儲存中先不讓人改，免得剛打的字不見
+    const r = await saveAndUpload(out, undefined, { base: raw, norm }).finally(() => {
+      card.inert = false;
+      b.disabled = false;
+    });
     if (r.blocked) return toast(r.reason, 6000);
     raw = (await db.get('cases', c.id)) || raw;
     // 畫面換成存好的版本（可能包含隊友的修改），下次才不會把舊的清單當成自己改的

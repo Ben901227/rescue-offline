@@ -516,7 +516,8 @@ export async function render(el, app) {
       if (!original) out.id = await generateId(out.meta.reportDate);
       b.disabled = true;
       b.textContent = '儲存中…';
-      const r = await saveAndUpload({ ...out, routes: original?.routes || [] }, undefined, original ? { base, norm } : {});
+      root.inert = true; // 存完會離開並清掉草稿，儲存中先不讓人改，免得剛打的字不見
+      const r = await saveAndUpload({ ...out, routes: original?.routes || [] }, undefined, original ? { base, norm } : {}).finally(() => (root.inert = false));
       if (r.blocked) {
         draw(); // 留在這一頁，草稿也還在
         return toast(r.reason, 8000);
