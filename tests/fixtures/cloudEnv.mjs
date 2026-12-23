@@ -21,6 +21,7 @@ for (const k of ['addEventListener', 'removeEventListener', 'dispatchEvent']) de
 define('location', { hash: '', pathname: '/', search: '', origin: 'http://localhost', reload() {}, assign() {} });
 define('localStorage', { getItem: () => null, setItem() {}, removeItem() {} });
 define('navigator', { onLine: true, userAgent: 'node' });
+define('document', { getElementById: () => ({}), querySelector: () => null, querySelectorAll: () => [] }); // toast 會用到
 define('matchMedia', () => ({ matches: false }));
 // saveAndUpload 的 15 秒逾時計時器不要讓測試程序等到它結束
 const realTimeout = globalThis.setTimeout;

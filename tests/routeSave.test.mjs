@@ -263,7 +263,10 @@ test('沿用舊專案時畫的路線：切換後另存成手機上的版本，�
   await settle();
   assert.deepEqual(routeCalls(), [], '核對時不寫路線');
   assert.deepEqual(Object.keys(cloudRoutes()), ['r1', 'r2', 'r4']);
-  const [copy] = await copies();
+  const list = await copies();
+  assert.equal(list.length, 1, '只另存一份');
+  assert.equal(await kv.get(`stash:${ID}`), undefined, '核對完成');
+  const [copy] = list;
   assert.deepEqual(copy.routes.map((x) => x.id), ['r1', 'r2', 'r3']);
   const r = await cloud.saveAndUpload(copy);
   assert.equal(r.uploaded, true);
