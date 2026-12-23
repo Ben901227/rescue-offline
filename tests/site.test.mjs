@@ -8,14 +8,14 @@ const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 
 test('只有正式網址連新專案，只有舊網址擋非測試人員', () => {
   assert.deepEqual(siteFor('eastern-rescue.github.io'), { project: PROD_PROJECT, testersOnly: false });
-  assert.deepEqual(siteFor('ben901227.github.io'), { project: LEGACY_PROJECT, testersOnly: true });
+  assert.deepEqual(siteFor('ben901227.github.io'), { project: PROD_PROJECT, testersOnly: true });
   for (const h of ['localhost', '127.0.0.1', 'eastern-rescue.github.io.example.com', '', undefined]) {
     assert.deepEqual(siteFor(h), { project: LEGACY_PROJECT, testersOnly: false });
   }
 });
 
 test('兩組設定的各個值都屬於同一個專案', () => {
-  for (const [host, project] of [['eastern-rescue.github.io', PROD_PROJECT], ['ben901227.github.io', LEGACY_PROJECT]]) {
+  for (const [host, project] of [['eastern-rescue.github.io', PROD_PROJECT], ['ben901227.github.io', PROD_PROJECT]]) {
     const { clientId, firebase } = settingsFor(host);
     assert.equal(firebase.projectId, project);
     assert.equal(firebase.authDomain, `${project}.firebaseapp.com`);

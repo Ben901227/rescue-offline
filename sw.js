@@ -1,5 +1,5 @@
 // 改了任何 App 檔案就把版本號 +1，再執行 npm run hashes。手機下次連線時會更新快取。
-const VERSION = 'v0.0.68';
+const VERSION = 'v0.0.69';
 const SHELL_CACHE = `shell-${VERSION}`;
 const TILE_CACHE = 'tiles-v1';
 const TILE_HOSTS = ['tile.happyman.idv.tw', 'wmts.nlsc.gov.tw'];
@@ -107,7 +107,7 @@ const HASHES = {
   'js/geo.js': '8747a487943fd124',
   'js/markers.js': '47697f15a7bc6778',
   'js/tiles.js': '0206c2d296d3938b',
-  'js/version.js': '017b199c18aea333',
+  'js/version.js': '20b8d4ca4b979085',
   'js/update.js': '4ebf442563aec65b',
   'js/log.js': '06b5659b818f4d7a',
   'js/lib/logFormat.js': '24f5e9cfd21e178a',
@@ -119,7 +119,7 @@ const HASHES = {
   'js/lib/path.js': '55395d8ca5eed3c0',
   'js/lib/route.js': 'bad6c0b2d13fe9e6',
   'js/config.js': '3c880e4609c8c885',
-  'js/lib/site.js': '0f493051d33bcaa3',
+  'js/lib/site.js': 'ae9d23f0315c4537',
   'js/projectSwitch.js': 'e90116a819dab387',
   'js/carry.js': '7165e9edc35b7636',
   'js/lib/carry.js': '34810db43be73343',

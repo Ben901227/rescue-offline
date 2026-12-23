@@ -1,6 +1,6 @@
 // 依網址決定連哪個 Firebase 專案、要不要擋非測試人員。純邏輯，測試在 tests/site.test.mjs。
 //   正式網址             → 新專案 eastern-rescue
-//   舊網址（測試站）     → 舊專案（備份＋測試），只有測試人員能用
+//   舊網址（測試站）     → 【A15b 暫時】新專案，只有測試人員能用。這個分支不合併
 //   其他（localhost 等） → 舊專案，不擋，方便本機開發
 
 export const PROD_HOST = 'eastern-rescue.github.io';
@@ -11,7 +11,7 @@ export const LEGACY_PROJECT = 'escue-offline-test';
 
 export function siteFor(hostname) {
   return {
-    project: hostname === PROD_HOST ? PROD_PROJECT : LEGACY_PROJECT,
+    project: hostname === PROD_HOST || hostname === TEST_HOST ? PROD_PROJECT : LEGACY_PROJECT,
     testersOnly: hostname === TEST_HOST,
   };
 }
