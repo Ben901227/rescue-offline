@@ -5,6 +5,7 @@ import { HELD } from './config.js';
 import { combine, applyCarried } from './lib/carry.js';
 
 const PRE = 'carry:';
+export const STASH = 'stash:'; // 換雲端後待核對的案件備份（kv 'stash:<id>'，由 cloud.js 處理）
 const plain = (data) => Object.fromEntries(Object.entries(data).map(([k, v]) => [k, v?.toUint8Array ? v.toUint8Array() : v]));
 
 // 讀了再寫的動作一個一個來，補傳中又修改時才不會互相蓋掉

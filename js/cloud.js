@@ -16,7 +16,7 @@ import { esc, toast } from './ui.js';
 import { validateCase } from './lib/caseSchema.js';
 import { encode, decode } from './lib/fsCodec.js';
 import { hasPhoneEdits } from './lib/carry.js';
-import { listCarry, getCarry, dropCarry, withCarried, remember } from './carry.js';
+import { listCarry, getCarry, dropCarry, withCarried, remember, STASH } from './carry.js';
 import { dropOldCache } from './projectSwitch.js';
 import { slimTracks, pointCount } from './lib/gpx.js';
 import { planImport, writeEach, MAX_BATCH } from './lib/memberImport.js';
@@ -291,7 +291,7 @@ async function doSwitchRoot() {
 // 隊員、管理員在這支手機切換練習模式（學員固定是練習資料，不能關）
 export async function setPractice(on) {
   if (isTrainee()) return;
-  if (HELD || (await notChecked())) throw new Error(HELD ? '雲端已更換，請先切換並重新登入' : '還在核對手機上的案件，同步完成後再切換練習模式');
+  if (HELD || (on && (await notChecked()))) throw new Error(HELD ? '雲端已更換，請先切換並重新登入' : '還在核對手機上的案件，同步完成後再切換練習模式');
   await kv.set('practice', !!on);
   setState({ practice: !!on });
   await switchRoot();
@@ -370,7 +370,6 @@ function listenTracks(caseId) {
 //   手機上有新雲端沒有的修改 → 手機的版本另存成一個案件
 //   新雲端沒有的航跡 → 改成只在這支手機
 // 核對完才刪那一份。中途斷線或關掉 App，下次接著做。
-const STASH = 'stash:';
 const stash = new Set(); // 還沒核對的案件 ID
 let casesOk = false; // 伺服器確認過案件清單
 const notChecked = async () => !!(await kv.get('checkMirror')) || (await local.keys('kv')).some((k) => String(k).startsWith(STASH));
@@ -472,6 +471,7 @@ async function checkPhone(root, ids) {
     for (const id of [...stash]) if (!ids.has(id)) await release(id);
   }
   if (await notChecked()) {
+    if (root !== 'cases' && !isTrainee()) return; // 隊員還在練習模式：正式案件的備份留著，關掉練習模式後再核對
     if (root !== 'cases') {
       // 學員：練習資料不用保留，只收掉新雲端沒有的；只在這支手機的案件本來就不動，備份可以刪
       for (const id of [...stash]) await kv.del(STASH + id);
@@ -519,6 +519,8 @@ export function flushCarry() {
     });
 }
 
+const refused = new Set(); // 被拒絕的這次開 App 不再試（照片重傳很耗流量）；內容改過或換帳號才再試
+
 const toBytes = (data) => Object.fromEntries(Object.entries(data).map(([k, v]) => [k, v instanceof Uint8Array ? Bytes.fromUint8Array(v) : v]));
 
 async function sendCarried(root) {
@@ -529,6 +531,8 @@ async function sendCarried(root) {
     const item = await getCarry(path);
     if (!item) continue;
     const { data, merge, remove, patch, v } = item;
+    const key = `${email()} ${path} ${v}`;
+    if (refused.has(key)) continue;
     const ref = doc(fs, r, caseId, sub, id);
     try {
       const has = (await getDoc(ref)).exists();
@@ -544,6 +548,7 @@ async function sendCarried(root) {
       // 其餘不用送：整份新雲端已經有，或只是修改但新雲端沒有原件
       if (!(await dropCarry(path, v))) flushAgain = true; // 送的期間又改過，再送一次
     } catch (e) {
+      if (e.code === 'permission-denied') refused.add(key);
       if (remove && e.code === 'permission-denied') await dropCarry(path, v); // 沒有權限刪，再試也一樣
       log.warn('同步', '照片、握手範圍或航跡修改補傳失敗', `${path}・${e.message}`);
     }

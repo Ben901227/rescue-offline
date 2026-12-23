@@ -7,7 +7,7 @@ import { FIREBASE, useProject } from './config.js';
 import { changedFrom } from './lib/site.js';
 import { pendingUploads, pendingEdits, pendingCase, pendingTracks } from './lib/carry.js';
 import { decode } from './lib/fsCodec.js';
-import { putCarry } from './carry.js';
+import { putCarry, STASH } from './carry.js';
 import * as log from './log.js';
 
 const cacheName = (project) => `firestore/[DEFAULT]/${project}/main`;
@@ -53,29 +53,21 @@ function readPending(project) {
 async function savePending(project) {
   try {
     const rows = await within(readPending(project), 10000);
-    // 只另存一次：待送內容會一直在舊快取裡，使用者刪掉後不要又跑出來
-    const restored = new Set((await kv.get('restored')) || []);
     for (const id of pendingEdits(rows)) {
       const c = await db.get('cases', id);
       if (c && (c._sync?.root || 'cases') === 'cases') {
         if (!c._localEdit) await db.put('cases', { ...c, _localEdit: true });
         continue;
       }
-      // 練習模式中，正式案件不在手機的鏡像裡：存回來，不然會跟著舊快取一起刪掉。
-      // 用原本的代號，照片和航跡才對得上；登入後和其他案件一樣核對。代號被練習案件占用時才另存
+      // 練習模式中，正式案件不在手機的鏡像裡：放進待核對的備份（cloud.js 的 stash），不然會跟著舊快取一起刪掉。
+      // 不放回案件清單：沿用舊雲端時還在練習模式，會被當成練習案件或清掉。登入新雲端後由 checkPhone 核對、還原
       const lost = pendingCase(rows, id);
-      const newId = c ? `${id}-phone` : id;
-      if (!lost || restored.has(newId) || (c && (await db.get('cases', newId)))) continue;
+      if (!lost || (await kv.get(STASH + id))) continue;
       const data = decode(lost);
-      const name = data.meta?.name || id;
-      await db.put('cases', {
-        ...data,
-        id: newId,
-        meta: { ...data.meta, name: c ? `${name}（手機上的版本）` : name },
-        ...(c ? {} : { _localEdit: true, _sync: { source: 'cloud', root: 'cases', updatedAt: null } }),
-      });
-      restored.add(newId);
+      await kv.set(STASH + id, { ...data, meta: { ...data.meta, name: data.meta?.name || id }, _localEdit: true, _sync: { source: 'cloud', root: 'cases', updatedAt: null } });
     }
+    // 航跡只救回一次：待送內容會一直在舊快取裡，使用者刪掉後不要又跑出來
+    const restored = new Set((await kv.get('restored')) || []);
     for (const t of pendingTracks(rows)) {
       if (restored.has(t.id) || (await db.get('tracks', t.id))) continue;
       await db.put('tracks', { ...decode(t), hidden: false });
@@ -131,9 +123,11 @@ export async function chooseProject() {
 }
 
 async function moveFrom(prev, project, last) {
-  const hadCloud = !!last || (await db.all('cases')).some((c) => c._sync?.source === 'cloud');
   // 沿用時也要先存：之後一連上網，SDK 會把待送的內容送去舊專案，被拒絕就直接丟掉
   await savePending(prev);
+  // 存完才判斷：練習模式又遺失登入狀態的手機，可能只剩剛救回的內容
+  const hadCloud =
+    !!last || (await db.all('cases')).some((c) => c._sync?.source === 'cloud') || (await db.keys('kv')).some((k) => /^(stash|carry):/.test(k));
   if (hadCloud && !justAsked(await kv.get('switchNow'))) {
     useProject(prev, true);
     log.info('同步', '雲端已更換，還沒切換，先沿用原本的資料');
