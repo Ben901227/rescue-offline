@@ -1,0 +1,436 @@
+// 照片：手機上先壓縮（長邊 1280px、約 300KB 內＋縮圖），存在 Firestore 的 cases/{id}/photos。
+// 看過或同步過的照片留在手機的離線快取，沒網路也能看。
+import { fs, email, state, casesRoot, myName } from './cloud.js';
+import { personLabel } from './lib/people.js';
+export { personLabel };
+import { esc, pickFiles, toast, ask, sheet, closeSheet } from './ui.js';
+import { icon } from './icons.js';
+import * as log from './log.js';
+import { collection, doc, getDocs, setDoc, deleteDoc, query, orderBy, Bytes } from '../vendor/firebase/firebase.js';
+
+export const KIND_LABEL = { subject: '失聯者', scene: '現場', route: '路線圖' };
+const MAX_EDGE = 1280;
+const MAX_BYTES = 300 * 1024;
+const THUMB_EDGE = 320;
+
+async function loadImage(file) {
+  // createImageBitmap 會依 EXIF 轉正手機直拍的照片
+  if ('createImageBitmap' in window) {
+    try {
+      return await createImageBitmap(file, { imageOrientation: 'from-image' });
+    } catch {
+      /* 舊瀏覽器改用 <img> */
+    }
+  }
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    return img;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function toBlob(canvas, quality) {
+  return new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
+}
+
+async function resize(src, maxEdge, maxBytes) {
+  const w0 = src.width;
+  const h0 = src.height;
+  const scale = Math.min(1, maxEdge / Math.max(w0, h0));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(w0 * scale);
+  canvas.height = Math.round(h0 * scale);
+  canvas.getContext('2d').drawImage(src, 0, 0, canvas.width, canvas.height);
+  let q = 0.8;
+  let blob = await toBlob(canvas, q);
+  while (blob.size > maxBytes && q > 0.35) {
+    q -= 0.1;
+    blob = await toBlob(canvas, q);
+  }
+  return { bytes: new Uint8Array(await blob.arrayBuffer()), w: canvas.width, h: canvas.height };
+}
+
+export async function compress(file) {
+  const img = await loadImage(file);
+  const big = await resize(img, MAX_EDGE, MAX_BYTES);
+  const thumb = await resize(img, THUMB_EDGE, 40 * 1024);
+  img.close?.();
+  return { big, thumb };
+}
+
+export async function addPhoto(caseId, file, { kind = 'scene', caption = '', lat = null, lng = null, sensitive = false } = {}) {
+  if (!state.user) throw new Error('請先登入才能上傳照片');
+  const { big, thumb } = await compress(file);
+  const id = `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+  const data = {
+    kind,
+    caption,
+    lat,
+    lng,
+    sensitive: !!sensitive,
+    w: big.w,
+    h: big.h,
+    image: Bytes.fromUint8Array(big.bytes),
+    thumb: Bytes.fromUint8Array(thumb.bytes),
+    by: email(),
+    ...(myName() ? { byName: myName() } : {}),
+    created: new Date().toISOString(),
+  };
+  // 離線時 Firestore 會排隊，連線後送出
+  const p = setDoc(doc(fs, casesRoot(), caseId, 'photos', id), data);
+  if (navigator.onLine) {
+    await Promise.race([p, new Promise((r) => setTimeout(r, 20000))]);
+  } else {
+    p.catch((e) => log.warn('照片', '照片上傳失敗', e.message));
+  }
+  log.info('照片', `新增${KIND_LABEL[kind] || ''}照片 ${Math.round(big.bytes.length / 1024)} KB${sensitive ? '（敏感）' : ''}`, caption);
+  return id;
+}
+
+export async function listPhotos(caseId) {
+  if (!state.user) return [];
+  try {
+    const snap = await getDocs(query(collection(fs, casesRoot(), caseId, 'photos'), orderBy('created')));
+    return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  } catch (e) {
+    log.warn('照片', '讀取照片失敗', e.message);
+    return [];
+  }
+}
+
+// 匯出存檔用：讀不到就丟出錯誤（不像 listPhotos 回傳空陣列），並告訴呼叫端是不是離線快取（可能不完整）
+export async function listPhotosForExport(caseId) {
+  const snap = await getDocs(query(collection(fs, casesRoot(), caseId, 'photos'), orderBy('created')));
+  return { list: snap.docs.map((d) => ({ id: d.id, ...d.data() })), fromCache: snap.metadata.fromCache };
+}
+
+// 標成敏感照片（遺體、傷勢等）：縮圖與大圖都先遮住，要看的人再點一下。只改這個欄位，圖片本身不動。
+export async function setSensitive(caseId, id, on) {
+  const p = setDoc(doc(fs, casesRoot(), caseId, 'photos', id), { sensitive: !!on }, { merge: true });
+  if (navigator.onLine) await Promise.race([p, new Promise((r) => setTimeout(r, 20000))]);
+  else p.catch((e) => log.warn('照片', '敏感標記更新失敗', e.message));
+  log.info('照片', on ? '標為敏感照片' : '取消敏感標記', id);
+}
+
+export async function deletePhoto(caseId, id) {
+  await deleteDoc(doc(fs, casesRoot(), caseId, 'photos', id));
+  log.info('照片', '刪除照片', id);
+}
+
+// Bytes → 可顯示的網址（同一張重複使用，換頁時釋放）
+const urls = new Map();
+export function photoUrl(p, which = 'thumb') {
+  const key = `${p.id}:${which}`;
+  if (!urls.has(key)) urls.set(key, URL.createObjectURL(new Blob([p[which].toUint8Array()], { type: 'image/jpeg' })));
+  return urls.get(key);
+}
+export function releaseUrls() {
+  urls.forEach((u) => URL.revokeObjectURL(u));
+  urls.clear();
+}
+
+// 縮圖或大圖的 <img>；敏感照片不放圖，改放遮蓋（點開看圖器後再按一次才顯示）。
+export function photoImg(p, { which = 'thumb', alt = '' } = {}) {
+  if (p.sensitive) return `<span class="sens-cover">${icon('eyeOff', { size: 22 })}<span>敏感照片</span></span>`;
+  return `<img src="${photoUrl(p, which)}" alt="${esc(alt)}" loading="lazy">`;
+}
+export const sensLabel = (p) => (p.sensitive ? '（敏感照片，已遮住）' : '');
+
+export function thumbsHtml(list, { empty = '' } = {}) {
+  if (!list.length) return empty ? `<p class="muted small">${empty}</p>` : '';
+  return `<div class="thumbs">${list
+    .map((p) => `<button type="button" class="thumb" data-photo="${esc(p.id)}" aria-label="放大照片${p.caption ? `：${esc(p.caption)}` : ''}${sensLabel(p)}">${photoImg(p)}</button>`)
+    .join('')}</div>`;
+}
+
+// 全螢幕看照片。list 是同一組的照片（例如全部現場照片），可以左右滑動或按方向鍵看上一張／下一張。
+export function openLightbox(p, list) {
+  if (!p) return;
+  const items = list?.length && list.some((x) => x.id === p.id) ? list : [p];
+  let i = items.findIndex((x) => x.id === p.id);
+  const multi = items.length > 1;
+  const box = document.createElement('div');
+  box.className = 'lightbox';
+  box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-modal', 'true');
+  box.setAttribute('aria-label', '照片');
+  box.innerHTML = `
+    ${multi ? '<p class="lightbox-count small" aria-live="polite"></p>' : ''}
+    <div class="lightbox-stage">
+      <img alt="">
+      <div class="lightbox-cover" hidden>${icon('eyeOff', { size: 40 })}<p><b>敏感照片</b></p><p class="small">可能有遺體、傷勢等畫面。</p><button type="button" class="btn" data-reveal>顯示這張照片</button></div>
+      ${multi ? `<button type="button" class="lightbox-nav prev" aria-label="上一張">‹</button>
+      <button type="button" class="lightbox-nav next" aria-label="下一張">›</button>` : ''}
+    </div>
+    <div class="lightbox-info"></div>
+    <button type="button" class="btn lightbox-close" aria-label="關閉">關閉</button>`;
+  const img = box.querySelector('img');
+  const cover = box.querySelector('.lightbox-cover');
+  // 敏感照片每次打開看圖器都先遮住；這次按過「顯示」的才記在這裡
+  const revealed = new Set();
+  const show = (n) => {
+    i = n;
+    const cur = items[i];
+    const hide = !!cur.sensitive && !revealed.has(cur.id);
+    cover.hidden = !hide;
+    img.hidden = hide;
+    if (hide) img.removeAttribute('src');
+    else img.src = photoUrl(cur, 'image');
+    img.alt = cur.caption || '照片';
+    box.querySelector('.lightbox-info').innerHTML = `
+      ${cur.caption ? `<p><b>${esc(cur.caption)}</b></p>` : ''}
+      <p class="small">${esc(KIND_LABEL[cur.kind] || '')}照片・${esc((cur.created || '').replace('T', ' ').slice(0, 16))}・${esc(personLabel(cur))}</p>`;
+    if (!multi) return;
+    box.querySelector('.lightbox-count').textContent = `${i + 1} / ${items.length}`;
+    box.querySelector('.prev').disabled = i === 0;
+    box.querySelector('.next').disabled = i === items.length - 1;
+    // 先準備前後一張，滑過去不用等
+    [items[i - 1], items[i + 1]].forEach((x) => x && !x.sensitive && (new Image().src = photoUrl(x, 'image')));
+  };
+  const go = (d) => {
+    const n = i + d;
+    if (n < 0 || n >= items.length) return false;
+    show(n);
+    return true;
+  };
+  const scrollY0 = window.scrollY;
+  // 電腦用滑鼠滾輪時，後面的頁面也不要跟著捲
+  box.addEventListener('wheel', (e) => e.preventDefault(), { passive: false });
+  const close = () => {
+    box.remove();
+    document.removeEventListener('keydown', onKey);
+    // 關掉後回到原本看的位置（保險：萬一瀏覽器在看照片時捲動了頁面）
+    if (Math.abs(window.scrollY - scrollY0) > 1) window.scrollTo(window.scrollX, scrollY0);
+  };
+  const onKey = (e) => {
+    if (e.key === 'Escape') close();
+    else if (e.key === 'ArrowLeft') go(-1);
+    else if (e.key === 'ArrowRight') go(1);
+  };
+  box.addEventListener('click', (e) => {
+    if (e.target.closest('[data-reveal]')) {
+      revealed.add(items[i].id);
+      show(i);
+      return box.querySelector('.lightbox-close').focus();
+    }
+    if (e.target.closest('.prev')) return go(-1);
+    if (e.target.closest('.next')) return go(1);
+    if (e.target === box || e.target.closest('.lightbox-close')) close();
+  });
+
+  // 單指拖動不讓後面的頁面跟著捲（iOS 會穿過全螢幕的遮罩捲動底下的文字）。
+  // 手指只是輕點時會有幾 px 的抖動，那時不能擋，否則瀏覽器不會送出點擊，「關閉」會按不動。
+  // 兩指縮放、或已經放大要移動畫面時照常交給瀏覽器。
+  const zoomed = () => (window.visualViewport?.scale || 1) > 1.01;
+  let tx = 0;
+  let ty = 0;
+  box.addEventListener('touchstart', (e) => {
+    tx = e.touches[0].clientX;
+    ty = e.touches[0].clientY;
+  }, { passive: true });
+  box.addEventListener('touchmove', (e) => {
+    if (e.touches.length !== 1 || zoomed() || !e.cancelable) return;
+    const moved = Math.abs(e.touches[0].clientX - tx) + Math.abs(e.touches[0].clientY - ty);
+    if (moved > 10) e.preventDefault();
+  }, { passive: false });
+
+  // 手機左右滑動：圖片跟著手指移動，放開時滑得夠遠就換張；到第一張／最後一張只會拉一點點再彈回。
+  // 兩指縮放或畫面已放大時不切換，避免跟縮放打架。
+  if (multi) {
+    let sx = 0;
+    let sy = 0;
+    let dx = 0;
+    let tracking = false;
+    let horizontal = null;
+    const reset = () => {
+      img.style.transition = 'transform .2s ease, opacity .2s ease';
+      img.style.transform = '';
+      img.style.opacity = '';
+    };
+    box.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 1 || zoomed()) {
+        if (tracking) reset();
+        tracking = false;
+        return;
+      }
+      tracking = true;
+      horizontal = null;
+      sx = e.touches[0].clientX;
+      sy = e.touches[0].clientY;
+      dx = 0;
+      img.style.transition = 'none';
+    }, { passive: true });
+    box.addEventListener('touchmove', (e) => {
+      if (!tracking) return;
+      if (e.touches.length !== 1) {
+        tracking = false;
+        return reset();
+      }
+      dx = e.touches[0].clientX - sx;
+      const dy = e.touches[0].clientY - sy;
+      if (horizontal === null && Math.abs(dx) + Math.abs(dy) > 8) horizontal = Math.abs(dx) > Math.abs(dy);
+      if (!horizontal) return;
+      const atEdge = (dx > 0 && i === 0) || (dx < 0 && i === items.length - 1);
+      const shift = atEdge ? dx / 4 : dx;
+      img.style.transform = `translateX(${shift}px)`;
+      img.style.opacity = String(1 - Math.min(Math.abs(shift) / window.innerWidth, 0.5));
+    }, { passive: true });
+    const end = () => {
+      if (!tracking) return;
+      tracking = false;
+      const far = horizontal && Math.abs(dx) > Math.min(60, window.innerWidth * 0.15);
+      if (far && go(dx < 0 ? 1 : -1)) {
+        // 新照片從滑動的方向進來
+        img.style.transition = 'none';
+        img.style.transform = `translateX(${dx < 0 ? 40 : -40}px)`;
+        img.style.opacity = '0.4';
+        requestAnimationFrame(() => requestAnimationFrame(reset));
+      } else reset();
+    };
+    box.addEventListener('touchend', end);
+    box.addEventListener('touchcancel', end);
+  }
+
+  show(i);
+  document.addEventListener('keydown', onKey);
+  document.body.append(box);
+  box.querySelector('.lightbox-close').focus();
+}
+
+// 讓一個容器裡的縮圖可以點開
+export function bindThumbs(container, list) {
+  container.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-photo]');
+    if (!b) return;
+    const p = list.find((x) => x.id === b.dataset.photo);
+    if (p) openLightbox(p, list);
+  });
+}
+
+// 一次選多張：每張一列，縮圖＋說明＋敏感勾選。回傳 [{ file, caption, sensitive }]，取消回傳 null
+function batchSheet(files, { kind, caption = '', placeholder }) {
+  const canMark = kind !== 'route';
+  const thumbs = files.map((f) => URL.createObjectURL(f));
+  return new Promise((resolve) => {
+    const s = sheet(`
+      <h2>上傳 ${files.length} 張${KIND_LABEL[kind] || ''}照片</h2>
+      <p class="muted small">每張可以寫自己的說明${canMark ? '；遺體、傷勢等照片請勾「敏感照片」，全隊看到時會先遮住' : ''}。</p>
+      <form id="batchForm">
+        <div class="fld"><label for="batchAll">全部套用同一個說明（可留空）</label>
+          <div class="cl-row"><input type="text" id="batchAll" placeholder="${esc(placeholder)}" autocomplete="off">
+          <button type="button" class="btn small" id="batchApply">套用</button></div></div>
+        ${files
+          .map(
+            (f, i) => `<div class="batch-row">
+              <img src="${thumbs[i]}" alt="第 ${i + 1} 張">
+              <div class="batch-fields">
+                <label for="batchCap${i}" class="small muted">第 ${i + 1} 張・${esc(f.name)}</label>
+                <input type="text" id="batchCap${i}" data-cap="${i}" value="${esc(caption)}" placeholder="${esc(placeholder)}" autocomplete="off">
+                ${canMark ? `<label class="check batch-sens"><input type="checkbox" data-sens="${i}"><span>敏感照片</span></label>` : ''}
+              </div>
+            </div>`
+          )
+          .join('')}
+        <div class="btn-row" style="margin-top:12px">
+          <button type="submit" class="btn primary">上傳 ${files.length} 張</button>
+          <button type="button" class="btn" id="batchCancel">取消</button>
+        </div>
+      </form>`);
+    let done = false;
+    const finish = (v) => {
+      if (done) return;
+      done = true;
+      closeSheet();
+      thumbs.forEach((u) => URL.revokeObjectURL(u));
+      resolve(v);
+    };
+    s.querySelector('#batchApply').onclick = () => {
+      const v = s.querySelector('#batchAll').value;
+      s.querySelectorAll('[data-cap]').forEach((inp) => (inp.value = v));
+    };
+    s.querySelector('#batchForm').onsubmit = (e) => {
+      e.preventDefault();
+      finish(
+        files.map((file, i) => ({
+          file,
+          caption: s.querySelector(`[data-cap="${i}"]`).value.trim(),
+          sensitive: !!s.querySelector(`[data-sens="${i}"]`)?.checked,
+        }))
+      );
+    };
+    s.querySelector('#batchCancel').onclick = () => finish(null);
+    document.querySelector('.sheet-backdrop')?.addEventListener('click', () => finish(null));
+  });
+}
+
+// 依序上傳多張，顯示進度；回傳成功張數
+async function uploadBatch(caseId, kind, items, { lat = null, lng = null } = {}) {
+  let ok = 0;
+  const failed = [];
+  for (const [i, it] of items.entries()) {
+    toast(`壓縮並上傳中… ${i + 1}／${items.length}`, 20000);
+    try {
+      await addPhoto(caseId, it.file, { kind, caption: it.caption, lat, lng, sensitive: it.sensitive });
+      ok++;
+    } catch (err) {
+      failed.push(`第 ${i + 1} 張：${err.message}`);
+    }
+  }
+  if (failed.length) toast(`${ok} 張已上傳，${failed.length} 張失敗（${failed.join('；')}）`, 6000);
+  else toast(navigator.onLine ? `${ok} 張照片已上傳` : `${ok} 張照片已存在手機，連線後上傳`);
+  return ok;
+}
+
+// 選照片（可一次選多張）或拍照 → 填說明 → 壓縮 → 上傳；回傳是否有上傳
+export async function pickAndUpload(caseId, kind, { caption, lat = null, lng = null, camera = false, placeholder = '例如：發現腳印' } = {}) {
+  if (!state.user) {
+    toast('請先登入才能上傳照片');
+    return false;
+  }
+  let file;
+  if (camera) {
+    file = await new Promise((resolve) => {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = 'image/*';
+      input.setAttribute('capture', 'environment');
+      input.onchange = () => resolve(input.files[0] || null);
+      input.click();
+    });
+  } else {
+    const files = await pickFiles('image/*');
+    if (!files.length) return false;
+    if (files.length > 1) {
+      const items = await batchSheet(files, { kind, caption: caption ?? (kind === 'subject' ? '失聯者照片' : ''), placeholder });
+      if (!items) return false;
+      return (await uploadBatch(caseId, kind, items, { lat, lng })) > 0;
+    }
+    file = files[0];
+  }
+  if (!file) return false;
+  // 路線圖不會是敏感內容，不問
+  const canMark = kind !== 'route';
+  const ans = await ask('照片說明（可留空）', {
+    value: caption ?? (kind === 'subject' ? '失聯者照片' : ''),
+    placeholder,
+    ok: '上傳',
+    check: canMark ? '這是敏感照片（遺體、傷勢等）' : '',
+    checkHint: '會先遮住，要看的人再點一下才顯示。',
+  });
+  if (ans === null) return false;
+  const text = canMark ? ans.value : ans;
+  const sensitive = canMark && ans.checked;
+  toast('壓縮並上傳中…', 4000);
+  try {
+    await addPhoto(caseId, file, { kind, caption: text, lat, lng, sensitive });
+    toast(navigator.onLine ? '照片已上傳' : '照片已存在手機，連線後上傳');
+    return true;
+  } catch (err) {
+    toast(`照片上傳失敗：${err.message}`, 5000);
+    return false;
+  }
+}

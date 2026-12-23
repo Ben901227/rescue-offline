@@ -1,0 +1,345 @@
+// Firestore 權限規則測試：npm run test:rules（需要 Java，會啟動本機模擬器）
+import { test, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
+import { doc, getDoc, getDocs, collection, setDoc, updateDoc, deleteDoc, Bytes, Timestamp } from 'firebase/firestore';
+import { encode } from '../js/lib/fsCodec.js';
+import { buildCaseBackup, parseBackup, trackToJson, handshakeToJson, photoToJson, trackDoc, handshakeDoc, photoDoc } from '../js/lib/caseBackup.js';
+
+const OWNER = 'ben901227@gmail.com';
+const ADMIN = 'admin2@example.com';
+const MEMBER = 'member@example.com';
+const STRANGER = 'stranger@example.com';
+const TRAINEE = 'trainee@example.com';
+const EXPIRED = 'expired@example.com';
+
+let env;
+const as = (email, verified = true) => env.authenticatedContext(email, { email, email_verified: verified }).firestore();
+const caseData = { id: 'c1', meta: { name: '測試案' } };
+const bytes = (n) => Bytes.fromUint8Array(new Uint8Array(n));
+
+before(async () => {
+  env = await initializeTestEnvironment({
+    projectId: 'demo-rescue',
+    firestore: { rules: readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8'), host: '127.0.0.1', port: 8085 },
+  });
+});
+after(() => env.cleanup());
+beforeEach(async () => {
+  await env.clearFirestore();
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, 'members', ADMIN), { role: 'admin' });
+    await setDoc(doc(db, 'members', MEMBER), { role: 'member' });
+    await setDoc(doc(db, 'members', TRAINEE), { role: 'trainee', expiresAt: Timestamp.fromMillis(Date.now() + 86400000) });
+    await setDoc(doc(db, 'members', EXPIRED), { role: 'trainee', expiresAt: Timestamp.fromMillis(Date.now() - 1000) });
+    await setDoc(doc(db, 'cases', 'c1'), caseData);
+    await setDoc(doc(db, 'trainingCases', 't1'), { id: 't1', meta: { name: '練習案' } });
+    await setDoc(doc(db, 'logs', 'member-dev1'), { account: MEMBER, text: 'x' });
+  });
+});
+
+test('未登入、非成員、email 未驗證都讀不到案件', async () => {
+  await assertFails(getDoc(doc(env.unauthenticatedContext().firestore(), 'cases', 'c1')));
+  await assertFails(getDoc(doc(as(STRANGER), 'cases', 'c1')));
+  await assertFails(getDoc(doc(as(MEMBER, false), 'cases', 'c1')));
+});
+
+test('成員可讀寫案件，但不能刪除；管理員可刪除', async () => {
+  await assertSucceeds(getDoc(doc(as(MEMBER), 'cases', 'c1')));
+  await assertSucceeds(setDoc(doc(as(MEMBER), 'cases', 'c2'), { id: 'c2', meta: { name: '新案' } }));
+  await assertFails(setDoc(doc(as(MEMBER), 'cases', 'c3'), { id: 'wrong', meta: { name: 'x' } }));
+  await assertFails(deleteDoc(doc(as(MEMBER), 'cases', 'c1')));
+  await assertSucceeds(deleteDoc(doc(as(ADMIN), 'cases', 'c1')));
+});
+
+test('第一位管理員不在名單內也有權限', async () => {
+  await assertSucceeds(getDoc(doc(as(OWNER), 'cases', 'c1')));
+  await assertSucceeds(setDoc(doc(as(OWNER), 'members', 'new@example.com'), { role: 'member' }));
+});
+
+test('只有管理員能改成員名單，且不能動到第一位管理員', async () => {
+  await assertFails(setDoc(doc(as(MEMBER), 'members', STRANGER), { role: 'member' }));
+  await assertFails(setDoc(doc(as(MEMBER), 'members', MEMBER), { role: 'admin' }));
+  await assertSucceeds(setDoc(doc(as(ADMIN), 'members', STRANGER), { role: 'member' }));
+  await assertFails(setDoc(doc(as(ADMIN), 'members', 'x@example.com'), { role: 'boss' }));
+  await assertFails(deleteDoc(doc(as(ADMIN), 'members', OWNER)));
+  await assertSucceeds(getDoc(doc(as(MEMBER), 'members', MEMBER)));
+  await assertFails(getDoc(doc(as(MEMBER), 'members', ADMIN)));
+});
+
+test('批次加入只能建立隊員，不能蓋掉既有成員', async () => {
+  const batch = (name) => ({ role: 'member', name, via: 'batch' });
+  await assertSucceeds(setDoc(doc(as(ADMIN), 'members', 'b1@example.com'), batch('新隊員')));
+  // 已在名單內的（管理員、隊員、剛批次加入的）都不能再被批次寫入
+  await assertFails(setDoc(doc(as(OWNER), 'members', ADMIN), batch('想改名')));
+  await assertFails(setDoc(doc(as(ADMIN), 'members', MEMBER), batch('想改名')));
+  await assertFails(setDoc(doc(as(ADMIN), 'members', 'b1@example.com'), batch('再一次')));
+  // 批次不能直接建立管理員
+  await assertFails(setDoc(doc(as(ADMIN), 'members', 'b2@example.com'), { role: 'admin', via: 'batch' }));
+  // 批次加入的人，之後仍可用一般方式改角色
+  await assertSucceeds(setDoc(doc(as(ADMIN), 'members', 'b1@example.com'), { role: 'admin', name: '新隊員' }));
+  await assertFails(setDoc(doc(as(MEMBER), 'members', 'b3@example.com'), batch('x')));
+});
+
+test('批次加入學員：可以建立並帶到期日，不能蓋掉既有成員（不會把隊員降成學員）', async () => {
+  const stu = { role: 'trainee', name: '學員甲', via: 'batch', expiresAt: Timestamp.fromMillis(Date.now() + 86400000) };
+  await assertSucceeds(setDoc(doc(as(ADMIN), 'members', 's1@example.com'), stu));
+  await assertFails(setDoc(doc(as(ADMIN), 'members', MEMBER), stu));
+  await assertFails(setDoc(doc(as(ADMIN), 'members', 's1@example.com'), stu));
+  await assertFails(setDoc(doc(as(ADMIN), 'members', 's2@example.com'), { ...stu, expiresAt: '2099-01-01' }));
+  // 批次加入的學員一定要有還沒過的到期日
+  const { expiresAt, ...noExp } = stu;
+  await assertFails(setDoc(doc(as(ADMIN), 'members', 's4@example.com'), noExp));
+  await assertFails(setDoc(doc(as(ADMIN), 'members', 's5@example.com'), { ...stu, expiresAt: Timestamp.fromMillis(Date.now() - 1000) }));
+  await assertFails(setDoc(doc(as(TRAINEE), 'members', 's3@example.com'), stu));
+});
+
+test('被移出名單後立刻讀不到', async () => {
+  await assertSucceeds(deleteDoc(doc(as(ADMIN), 'members', MEMBER)));
+  await assertFails(getDoc(doc(as(MEMBER), 'cases', 'c1')));
+});
+
+test('路線至少兩點', async () => {
+  const ref = doc(as(MEMBER), 'cases', 'c1', 'routes', 'r1');
+  await assertSucceeds(setDoc(ref, encode({ name: 'A', points: [[23.9, 121.3], [23.91, 121.31]] })));
+  await assertFails(setDoc(ref, encode({ name: 'A', points: [[23.9, 121.3]] })));
+});
+
+test('照片大小限制、只能用自己的名義上傳、只能刪自己的', async () => {
+  const ref = (who) => doc(as(who), 'cases', 'c1', 'photos', 'p1');
+  await assertFails(setDoc(ref(MEMBER), { image: bytes(800 * 1024), thumb: bytes(10), by: MEMBER }));
+  await assertFails(setDoc(ref(MEMBER), { image: bytes(1000), thumb: bytes(10), by: ADMIN }));
+  await assertSucceeds(setDoc(ref(MEMBER), { image: bytes(300 * 1024), thumb: bytes(20 * 1024), by: MEMBER, caption: 'a' }));
+  // 敏感標記：任何成員都能改（不動圖片）；不能藉機換掉圖片
+  await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'members', 'm3@example.com'), { role: 'member' }));
+  await assertSucceeds(setDoc(ref('m3@example.com'), { sensitive: true }, { merge: true }));
+  await assertFails(setDoc(ref('m3@example.com'), { sensitive: false, image: bytes(5) }, { merge: true }));
+  await assertFails(deleteDoc(doc(as(ADMIN.replace('admin2', 'other')), 'cases', 'c1', 'photos', 'p1')));
+  await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'members', 'm2@example.com'), { role: 'member' }));
+  await assertFails(deleteDoc(doc(as('m2@example.com'), 'cases', 'c1', 'photos', 'p1')));
+  await assertSucceeds(deleteDoc(doc(as(MEMBER), 'cases', 'c1', 'photos', 'p1')));
+});
+
+test('照片上傳者名字：上傳時可帶自己的名字；只有管理員能改名字或上傳者', async () => {
+  const ref = (who, id = 'pn') => doc(as(who), 'cases', 'c1', 'photos', id);
+  const img = { image: bytes(1000), thumb: bytes(10) };
+  await assertFails(setDoc(ref(MEMBER, 'pn0'), { ...img, by: MEMBER, byName: 'x'.repeat(61) }));
+  await assertFails(setDoc(ref(MEMBER, 'pn0'), { ...img, by: MEMBER, byName: 123 }));
+  await assertSucceeds(setDoc(ref(MEMBER), { ...img, by: MEMBER, byName: '小明' }));
+  await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'members', 'm4@example.com'), { role: 'member' }));
+  await assertFails(setDoc(ref('m4@example.com'), { byName: '冒名' }, { merge: true }));
+  await assertFails(setDoc(ref('m4@example.com'), { by: 'm4@example.com' }, { merge: true }));
+  await assertFails(setDoc(ref(MEMBER), { byName: '改名' }, { merge: true }));
+  await assertSucceeds(setDoc(ref('m4@example.com'), { caption: '說明' }, { merge: true }));
+  await assertSucceeds(setDoc(ref(ADMIN), { byName: '王小明' }, { merge: true }));
+  await assertFails(setDoc(ref(ADMIN), { byName: 'y'.repeat(61) }, { merge: true }));
+});
+
+test('握手範圍：成員可讀、可新增，只有管理員能刪除，不能整份覆蓋', async () => {
+  const data = (by, n = 10) => ({ name: '台A', source: 'import', grid: { x0: 0, y0: 0, cell: 20, w: 1, h: 1 }, mask: bytes(n), by, created: 'x' });
+  const ref = (who, id = 'h1') => doc(as(who), 'cases', 'c1', 'handshakes', id);
+  await assertSucceeds(setDoc(ref(MEMBER, 'hm'), data(MEMBER)));
+  await assertFails(setDoc(ref(STRANGER, 'hs'), data(STRANGER)));
+  await assertSucceeds(setDoc(ref(ADMIN), data(ADMIN)));
+  await assertSucceeds(getDoc(ref(MEMBER)));
+  await assertFails(getDoc(ref(STRANGER)));
+  await assertFails(setDoc(ref(ADMIN, 'h2'), data(MEMBER)));
+  await assertFails(setDoc(ref(ADMIN, 'h3'), data(ADMIN, 701 * 1024)));
+  await assertFails(setDoc(ref(ADMIN), { ...data(ADMIN), name: '改名' }));
+  await assertFails(deleteDoc(ref(MEMBER)));
+  await assertSucceeds(deleteDoc(ref(ADMIN)));
+});
+
+test('握手範圍：連線時間可在建立時填，事後只能改連線時間，名稱、遮罩等不可變', async () => {
+  const data = (by, extra = {}) => ({ name: '台A', source: 'import', station: null, params: null, grid: { x0: 0, y0: 0, cell: 20, w: 1, h: 1 }, mask: bytes(10), by, created: 'x', ...extra });
+  const ref = (who, id = 'h1') => doc(as(who), 'cases', 'c1', 'handshakes', id);
+  // 建立：at 可以沒有、null、或 YYYY-MM-DDTHH:mm
+  await assertSucceeds(setDoc(ref(ADMIN, 'old'), data(ADMIN)));
+  await assertSucceeds(setDoc(ref(ADMIN, 'nul'), data(ADMIN, { at: null })));
+  await assertSucceeds(setDoc(ref(ADMIN), data(ADMIN, { at: '2026-10-19T08:30' })));
+  await assertFails(setDoc(ref(ADMIN, 'bad1'), data(ADMIN, { at: '昨天下午' })));
+  await assertFails(setDoc(ref(ADMIN, 'bad2'), data(ADMIN, { at: 1760000000 })));
+  // 修改：別的成員也能補時間、清空（舊資料沒有 at 欄位也可以補）
+  await assertSucceeds(updateDoc(ref(MEMBER, 'old'), { at: '2026-10-18T22:05' }));
+  await assertSucceeds(updateDoc(ref(MEMBER), { at: null }));
+  // App 實際用的寫法：setDoc merge（vendor 的 Firebase 打包檔沒有 updateDoc）
+  await assertSucceeds(setDoc(ref(MEMBER), { at: '2026-10-20T06:00' }, { merge: true }));
+  await assertSucceeds(setDoc(ref(MEMBER, 'old'), { at: null }, { merge: true }));
+  await assertFails(setDoc(ref(MEMBER), { at: '2026-10-20T06:30', name: '改名' }, { merge: true }));
+  await assertFails(setDoc(ref(MEMBER, 'gone'), { at: '2026-10-20T06:30' }, { merge: true }));
+  await assertSucceeds(updateDoc(ref(MEMBER), { at: '2026-10-20T07:00' }));
+  await assertFails(updateDoc(ref(STRANGER), { at: '2026-10-21T07:00' }));
+  await assertFails(updateDoc(ref(MEMBER), { at: 'abc' }));
+  await assertFails(updateDoc(ref(MEMBER), { at: 20261020 }));
+  // 名稱、遮罩、格網、基地台、來源、參數、上傳者、建立時間都不能動；夾帶別的欄位、整份覆蓋也不行
+  await assertFails(updateDoc(ref(ADMIN), { name: '改名' }));
+  await assertFails(updateDoc(ref(ADMIN), { at: '2026-10-21T07:00', name: '改名' }));
+  await assertFails(updateDoc(ref(ADMIN), { mask: bytes(11) }));
+  await assertFails(updateDoc(ref(ADMIN), { grid: { x0: 1, y0: 0, cell: 20, w: 1, h: 1 } }));
+  await assertFails(updateDoc(ref(ADMIN), { station: { lat: 23.5, lng: 121 } }));
+  await assertFails(updateDoc(ref(ADMIN), { source: 'compute' }));
+  await assertFails(updateDoc(ref(ADMIN), { params: { maxDistance: 1 } }));
+  await assertFails(updateDoc(ref(ADMIN), { by: MEMBER }));
+  await assertFails(updateDoc(ref(ADMIN), { created: 'y' }));
+  await assertFails(updateDoc(ref(ADMIN), { color: '#fff' }));
+  await assertFails(setDoc(ref(ADMIN), { name: '台A', at: null }));
+  const after = (await getDoc(ref(ADMIN))).data();
+  assert.equal(after.name, '台A');
+  assert.equal(after.at, '2026-10-20T07:00');
+  assert.equal(after.by, ADMIN);
+  assert.equal(after.mask.toUint8Array().length, 10);
+});
+
+test('航跡：點數上限、只能用自己的名義上傳、只能改顏色、只能刪自己的', async () => {
+  const ref = (who) => doc(as(who), 'cases', 'c1', 'tracks', 't1');
+  const track = (by, pointCount = 2) => encode({ name: 'D2', data: { tracks: [{ name: '', points: [[23.9, 121.3, null], [23.91, 121.31, 2800]] }], waypoints: [] }, pointCount, by });
+  await assertFails(setDoc(ref(MEMBER), track(ADMIN)));
+  await assertFails(setDoc(ref(MEMBER), track(MEMBER, 10001)));
+  await assertFails(setDoc(ref(STRANGER), track(STRANGER)));
+  await assertSucceeds(setDoc(ref(MEMBER), track(MEMBER)));
+  await assertSucceeds(getDoc(ref(ADMIN)));
+  await assertFails(setDoc(ref(MEMBER), track(MEMBER, 3)));
+  // 顏色：隊員都能改，只能改顏色、格式要對
+  await assertSucceeds(setDoc(ref(MEMBER), { color: '#2563eb' }, { merge: true }));
+  await assertSucceeds(setDoc(ref(ADMIN), { color: '#E11D48' }, { merge: true }));
+  await assertFails(setDoc(ref(MEMBER), { color: 'red' }, { merge: true }));
+  await assertFails(setDoc(ref(MEMBER), { color: '#2563eb', name: '改名' }, { merge: true }));
+  await assertFails(setDoc(ref(STRANGER), { color: '#2563eb' }, { merge: true }));
+  await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'members', 'm2@example.com'), { role: 'member' }));
+  await assertFails(deleteDoc(doc(as('m2@example.com'), 'cases', 'c1', 'tracks', 't1')));
+  await assertSucceeds(deleteDoc(ref(MEMBER)));
+});
+
+test('航跡：隊伍與日期隊員都能改，格式要對，不能順便改別的', async () => {
+  const ref = (who, id = 't1') => doc(as(who), 'cases', 'c1', 'tracks', id);
+  const track = (by, extra = {}) => encode({ name: 'D2', data: { tracks: [{ name: '', points: [[23.9, 121.3, null], [23.91, 121.31, 2800]] }], waypoints: [] }, pointCount: 2, by, ...extra });
+  // 建立時可以帶隊伍與日期，也可以不帶（舊版 App、舊航跡）
+  await assertSucceeds(setDoc(ref(MEMBER), track(MEMBER)));
+  await assertSucceeds(setDoc(ref(MEMBER, 't2'), track(MEMBER, { team: '第一組', date: '2026-10-12' })));
+  await assertFails(setDoc(ref(MEMBER, 't3'), track(MEMBER, { date: '10/12' })));
+  await assertFails(setDoc(ref(MEMBER, 't4'), track(MEMBER, { team: 'x'.repeat(61) })));
+  await assertFails(setDoc(ref(MEMBER, 't5'), track(MEMBER, { team: 5 })));
+  // 顏色在建立時也要是 #rrggbb（清單會把它放進 style）
+  await assertSucceeds(setDoc(ref(MEMBER, 't6'), track(MEMBER, { color: '#16a34a' })));
+  await assertFails(setDoc(ref(MEMBER, 't7'), track(MEMBER, { color: "red' onmouseover='x" })));
+  // 沒有這兩項的舊航跡：別的隊員也能補上、修改、清空
+  await assertSucceeds(setDoc(ref(ADMIN), { team: '第二組', date: '2026-10-13' }, { merge: true }));
+  await assertSucceeds(setDoc(ref(MEMBER), { team: '', date: '' }, { merge: true }));
+  await assertSucceeds(setDoc(ref(MEMBER), { team: '第一組' }, { merge: true }));
+  await assertSucceeds(setDoc(ref(MEMBER), { color: '#2563eb' }, { merge: true }));
+  await assertFails(setDoc(ref(MEMBER), { date: '2026/10/12' }, { merge: true }));
+  await assertFails(setDoc(ref(MEMBER), { date: 20261012 }, { merge: true }));
+  await assertFails(setDoc(ref(MEMBER), { team: 'x'.repeat(61) }, { merge: true }));
+  await assertFails(setDoc(ref(MEMBER), { team: '第一組', name: '改名' }, { merge: true }));
+  await assertFails(setDoc(ref(MEMBER), { team: '第一組', by: ADMIN }, { merge: true }));
+  await assertFails(setDoc(ref(MEMBER), { team: '第一組', pointCount: 1 }, { merge: true }));
+  await assertFails(setDoc(ref(STRANGER), { team: '第一組' }, { merge: true }));
+});
+
+test('使用記錄：只能寫自己的；隊員看不到別人的，管理員看得到全部', async () => {
+  await assertSucceeds(setDoc(doc(as(MEMBER), 'logs', 'member-dev2'), { account: MEMBER, text: 'hi' }));
+  await assertFails(setDoc(doc(as(MEMBER), 'logs', 'fake'), { account: ADMIN, text: 'hi' }));
+  await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'members', 'm2@example.com'), { role: 'member' }));
+  await assertFails(setDoc(doc(as('m2@example.com'), 'logs', 'member-dev1'), { account: 'm2@example.com', text: 'overwrite' }));
+  await assertFails(getDoc(doc(as('m2@example.com'), 'logs', 'member-dev1')));
+  await assertSucceeds(getDoc(doc(as(MEMBER), 'logs', 'member-dev1')));
+  await assertSucceeds(getDoc(doc(as(ADMIN), 'logs', 'member-dev1')));
+});
+
+test('還原備份：管理員照備份檔重建別人上傳的照片、握手範圍、航跡', async () => {
+  const b64 = (n) => bytes(n);
+  const backup = JSON.parse(
+    JSON.stringify(
+      buildCaseBackup(
+        { ...caseData, routes: [{ id: 'r1', name: '稜線', points: [[23.9, 121.5], [23.91, 121.51]] }] },
+        {
+          tracks: { status: 'included', list: [trackToJson({ cloudId: 't1', name: '航跡', data: { waypoints: [], tracks: [{ name: 'a', points: [[23.9, 121.5, 800], [23.91, 121.51, 810]] }] }, pointCount: 2, added: '2026-10-12T00:00:00.000Z', by: MEMBER, color: '#e11d48' })] },
+          handshakes: { status: 'included', list: [handshakeToJson({ id: 'h1', name: '基地台', source: 'compute', station: { lat: 23.9, lng: 121.5 }, params: null, grid: { w: 2, h: 2 }, mask: b64(64), by: MEMBER, created: '2026-10-12T00:00:00.000Z' })] },
+          photos: { status: 'included', list: [photoToJson({ id: 'p1', kind: 'scene', caption: '現場', lat: null, lng: null, sensitive: true, w: 4, h: 3, image: b64(1000), thumb: b64(100), by: MEMBER, created: '2026-10-12T00:00:00.000Z' })] },
+        },
+        { exportedAt: new Date(), exportedBy: ADMIN, appVersion: 'test' }
+      )
+    )
+  );
+  const { caseData: c, tracks, handshakes, photos } = parseBackup(backup);
+  const toBytes = (s) => Bytes.fromBase64String(s);
+  const db = as(ADMIN);
+  const { routes, ...body } = c;
+  await assertSucceeds(setDoc(doc(db, 'cases', 'c1'), encode(body)));
+  await assertSucceeds(setDoc(doc(db, 'cases', 'c1', 'routes', 'r1'), encode(routes[0])));
+  await assertSucceeds(setDoc(doc(db, 'cases', 'c1', 'tracks', tracks[0].id), trackDoc(tracks[0], ADMIN)));
+  await assertSucceeds(setDoc(doc(db, 'cases', 'c1', 'handshakes', handshakes[0].id), handshakeDoc(handshakes[0], ADMIN, toBytes)));
+  await assertSucceeds(setDoc(doc(db, 'cases', 'c1', 'photos', photos[0].id), photoDoc(photos[0], ADMIN, toBytes)));
+  const got = (await getDoc(doc(db, 'cases', 'c1', 'photos', 'p1'))).data();
+  if (got.by !== ADMIN || got.origBy !== MEMBER || got.image.toBase64() !== photos[0].image || got.sensitive !== true) throw new Error('還原的照片內容不對');
+  // 已經存在的握手範圍不能覆蓋（只能改連線時間 at；所以還原時同 id 一律略過）
+  await assertFails(setDoc(doc(db, 'cases', 'c1', 'handshakes', handshakes[0].id), { ...handshakeDoc(handshakes[0], ADMIN, toBytes), name: '改名' }));
+  // 上傳者照抄別人會被規則擋下
+  await assertFails(setDoc(doc(db, 'cases', 'c1', 'photos', 'p2'), { ...photoDoc(photos[0], ADMIN, toBytes), by: MEMBER }));
+});
+
+test('本人只能改自己的 Google 名字這一欄，不能改角色、到期日或別人的', async () => {
+  await assertSucceeds(updateDoc(doc(as(MEMBER), 'members', MEMBER), { googleName: '王小明' }));
+  await assertSucceeds(updateDoc(doc(as(TRAINEE), 'members', TRAINEE), { googleName: '林小美' }));
+  await assertFails(updateDoc(doc(as(MEMBER), 'members', MEMBER), { googleName: '王小明', role: 'admin' }));
+  await assertFails(updateDoc(doc(as(TRAINEE), 'members', TRAINEE), { expiresAt: Timestamp.fromMillis(Date.now() + 9e10) }));
+  await assertFails(updateDoc(doc(as(MEMBER), 'members', ADMIN), { googleName: 'x' }));
+  await assertFails(updateDoc(doc(as(MEMBER), 'members', MEMBER), { googleName: 'x'.repeat(61) }));
+  await assertFails(setDoc(doc(as(STRANGER), 'members', STRANGER), { googleName: 'x' }));
+});
+
+test('學員：完全讀寫不到正式案件與其子資料', async () => {
+  const t = as(TRAINEE);
+  await assertFails(getDoc(doc(t, 'cases', 'c1')));
+  await assertFails(getDocs(collection(t, 'cases')));
+  await assertFails(setDoc(doc(t, 'cases', 'c9'), { id: 'c9', meta: { name: 'x' } }));
+  await assertFails(getDocs(collection(t, 'cases', 'c1', 'routes')));
+  await assertFails(getDocs(collection(t, 'cases', 'c1', 'photos')));
+  await assertFails(getDocs(collection(t, 'cases', 'c1', 'handshakes')));
+  await assertFails(getDocs(collection(t, 'cases', 'c1', 'tracks')));
+  await assertFails(setDoc(doc(t, 'cases', 'c1', 'routes', 'r1'), { points: [{ lat: 0, lng: 0 }, { lat: 1, lng: 1 }] }));
+});
+
+test('學員：可讀寫練習案件與路線，但不能刪案件、看不到成員名單與別人的記錄', async () => {
+  const t = as(TRAINEE);
+  await assertSucceeds(getDocs(collection(t, 'trainingCases')));
+  await assertSucceeds(setDoc(doc(t, 'trainingCases', 't2'), { id: 't2', meta: { name: '學員的案' } }));
+  await assertSucceeds(setDoc(doc(t, 'trainingCases', 't1', 'routes', 'r1'), { points: [{ lat: 0, lng: 0 }, { lat: 1, lng: 1 }] }));
+  await assertSucceeds(setDoc(doc(t, 'trainingCases', 't1', 'tracks', 'k1'), { name: 'a', data: {}, pointCount: 2, by: TRAINEE }));
+  await assertFails(deleteDoc(doc(t, 'trainingCases', 't1')));
+  await assertFails(getDoc(doc(t, 'members', MEMBER)));
+  await assertSucceeds(getDoc(doc(t, 'members', TRAINEE)));
+  await assertFails(getDoc(doc(t, 'logs', 'member-dev1')));
+  await assertSucceeds(setDoc(doc(t, 'logs', 'trainee-dev1'), { account: TRAINEE, text: 'x' }));
+});
+
+test('學員：過期後什麼都讀不到；沒有到期時間的學員一直可用', async () => {
+  await assertFails(getDoc(doc(as(EXPIRED), 'trainingCases', 't1')));
+  await assertFails(setDoc(doc(as(EXPIRED), 'logs', 'exp-dev1'), { account: EXPIRED, text: 'x' }));
+  await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'members', 'open@example.com'), { role: 'trainee' }));
+  await assertSucceeds(getDoc(doc(as('open@example.com'), 'trainingCases', 't1')));
+  await assertFails(getDoc(doc(as('open@example.com'), 'cases', 'c1')));
+});
+
+test('練習資料：隊員與管理員都能用，管理員能刪；非成員不行', async () => {
+  await assertSucceeds(getDoc(doc(as(MEMBER), 'trainingCases', 't1')));
+  await assertFails(deleteDoc(doc(as(MEMBER), 'trainingCases', 't1')));
+  await assertFails(getDoc(doc(as(STRANGER), 'trainingCases', 't1')));
+  await assertSucceeds(deleteDoc(doc(as(ADMIN), 'trainingCases', 't1')));
+  // 其他沒列出的最上層集合一律不開放
+  await assertFails(getDoc(doc(as(ADMIN), 'whatever', 'x')));
+  await assertFails(setDoc(doc(as(MEMBER), 'whatever', 'x'), { id: 'x', meta: { name: 'x' } }));
+});
+
+test('成員名單：管理員能加學員並設到期時間；案件規則不會讓人刪到成員名單或記錄', async () => {
+  await assertSucceeds(setDoc(doc(as(ADMIN), 'members', 'stu@example.com'), { role: 'trainee', expiresAt: Timestamp.fromMillis(Date.now() + 1000) }));
+  await assertFails(setDoc(doc(as(ADMIN), 'members', 'stu2@example.com'), { role: 'trainee', expiresAt: 'tomorrow' }));
+  await assertFails(setDoc(doc(as(TRAINEE), 'members', TRAINEE), { role: 'member' }));
+  // 管理員也不能透過案件那段規則刪掉第一位管理員
+  await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'members', OWNER), { role: 'admin' }));
+  await assertFails(deleteDoc(doc(as(ADMIN), 'members', OWNER)));
+  await assertSucceeds(deleteDoc(doc(as(ADMIN), 'logs', 'member-dev1')));
+  await assertFails(deleteDoc(doc(as(MEMBER), 'logs', 'member-dev1')));
+});

@@ -1,0 +1,198 @@
+import * as log from './log.js'; // 最先載入，才能接到之後的程式錯誤
+import { db, kv } from './db.js';
+import { APP_VERSION } from './version.js';
+import { normalizeCase, caseStatus } from './lib/caseSchema.js';
+import * as summary from './views/summary.js';
+import * as map from './views/map.js';
+import * as gps from './views/gps.js';
+import * as tasks from './views/tasks.js';
+import * as cases from './views/cases.js';
+import * as settings from './views/settings.js';
+import * as edit from './views/editor.js';
+import * as admin from './views/admin.js';
+import * as casesettings from './views/casesettings.js';
+import * as directory from './views/directory.js';
+import * as report from './views/report.js';
+import * as backup from './views/backup.js';
+import { checkUpdate, applyUpdate } from './update.js';
+import * as cloud from './cloud.js';
+import { startTour, openTourMenu } from './tour.js';
+import { toast } from './ui.js';
+
+const views = { summary, map, gps, tasks, cases, settings, edit, admin, case: casesettings, list: directory, report, backup };
+const viewEl = document.getElementById('view');
+
+const app = {
+  cases: [],
+  current: null,
+  async reload() {
+    this.cases = (await db.all('cases')).map(normalizeCase).sort((a, b) => (b.meta.reportDate || '').localeCompare(a.meta.reportDate || ''));
+    const id = await kv.get('currentCase');
+    this.current = this.cases.find((c) => c.id === id) || this.cases[0] || null;
+    renderHeader();
+  },
+  async select(id) {
+    await kv.set('currentCase', id);
+    await this.reload();
+  },
+  go(tab) {
+    location.hash = `#/${tab}`;
+  },
+};
+
+let active = null;
+
+function renderHeader() {
+  const c = app.current;
+  document.getElementById('caseName').textContent = c ? c.meta.name : '搜救資訊';
+  const chip = document.getElementById('caseStatus');
+  if (c) {
+    const s = caseStatus(c);
+    chip.textContent = s;
+    chip.className = `chip ${s === '已尋獲' ? 'ok' : s === '搜索中' ? '' : 'muted'}`;
+    chip.hidden = false;
+  } else {
+    chip.hidden = true;
+  }
+}
+
+async function route({ keepScroll = false } = {}) {
+  const y = window.scrollY; // 要在清空畫面前記下，清空後高度變小會被歸零
+  const tab = (location.hash.match(/^#\/(\w+)/) || [])[1];
+  const name = views[tab] ? tab : 'summary';
+  active?.destroy?.();
+  viewEl.innerHTML = '';
+  viewEl.className = '';
+  // 同步頁從案件目錄進去，底部仍亮「案件」
+  const tabName = name === 'cases' ? 'list' : name;
+  document.querySelectorAll('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tabName));
+  active = views[name];
+  window.scrollTo(0, 0);
+  if (!app.current && !['cases', 'gps', 'settings', 'edit', 'admin', 'list', 'report', 'backup'].includes(name)) {
+    viewEl.innerHTML = `<div class="card empty"><p>尚未選擇案件</p><a class="btn primary" href="#/list">選擇案件</a></div>`;
+    return;
+  }
+  await active.render(viewEl, app);
+  if (keepScroll) window.scrollTo(0, y);
+}
+
+function updateNet() {
+  const el = document.getElementById('netStatus');
+  el.textContent = navigator.onLine ? '連線中' : '離線';
+  el.classList.toggle('offline', !navigator.onLine);
+}
+
+document.getElementById('caseSwitch').addEventListener('click', () => app.go('list'));
+document.getElementById('settingsBtn').addEventListener('click', () => app.go('settings'));
+document.getElementById('helpBtn').addEventListener('click', () => openTourMenu(app));
+window.addEventListener('hashchange', route);
+window.addEventListener('online', () => {
+  updateNet();
+  log.info('網路', '已連線');
+});
+window.addEventListener('offline', () => {
+  updateNet();
+  log.info('網路', '已離線');
+});
+updateNet();
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').catch((e) => log.error('離線功能', '背景程式註冊失敗，離線可能無法使用', e.message));
+}
+
+// 有網路時檢查是否有新版，有的話在頂部提示
+let updateDismissed = false;
+async function showUpdateBar() {
+  if (updateDismissed) return;
+  const u = await checkUpdate();
+  const bar = document.getElementById('updateBar');
+  bar.hidden = u.status !== 'update';
+  document.body.classList.toggle('has-update', !bar.hidden);
+  if (u.status === 'update') document.getElementById('updateText').textContent = `有新版本（${u.latest}），目前 ${u.current}`;
+}
+document.getElementById('updateBtn').addEventListener('click', async (e) => {
+  e.target.disabled = true;
+  e.target.textContent = '更新中…';
+  if (!(await applyUpdate())) {
+    e.target.disabled = false;
+    e.target.textContent = '再試一次';
+    document.getElementById('updateText').textContent = '更新失敗，請稍後再試（需要穩定的網路）';
+  }
+});
+document.getElementById('updateLater').addEventListener('click', () => {
+  updateDismissed = true;
+  document.getElementById('updateBar').hidden = true;
+  document.body.classList.remove('has-update');
+});
+window.addEventListener('online', showUpdateBar);
+document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && showUpdateBar());
+showUpdateBar();
+
+// 版本有變（更新完成或第一次開啟）時記一筆
+const lastVersion = await kv.get('lastVersion').catch(() => null);
+if (lastVersion !== APP_VERSION) {
+  log.info('更新', lastVersion ? `已更新到 ${APP_VERSION}` : `開始記錄（${APP_VERSION}）`, lastVersion ? `原本 ${lastVersion}` : '');
+  kv.set('lastVersion', APP_VERSION).catch(() => {});
+}
+
+await app.reload();
+
+// 雲端：登入狀態與資料變動時，重畫不會打斷操作的頁面（地圖、編輯中的頁面不重畫）
+let currentTab = () => (location.hash.match(/^#\/(\w+)/) || [])[1] || 'summary';
+const SAFE_RERENDER = ['summary', 'tasks', 'cases', 'list'];
+// 背景更新時保持捲動位置，不要把正在看的人跳回頂端
+window.addEventListener('cloud-data', () => SAFE_RERENDER.includes(currentTab()) && route({ keepScroll: true }));
+let lastCloud = '';
+let lastRole = cloud.state.role;
+cloud.onChange((s) => {
+  // 練習模式（學員、或隊員打開練習模式）：上方一直顯示「練習」
+  document.getElementById('practiceChip').hidden = !(s.user && s.role && cloud.inPractice());
+  const key = `${s.user?.email}|${s.role}|${s.status}|${s.practice}|${cloud.loginMsg}`;
+  if (key === lastCloud) return;
+  lastCloud = key;
+  // 管理員頁面在角色讀到之前會先顯示「只有管理員」，角色確定後重畫
+  const roleChanged = s.role !== lastRole;
+  lastRole = s.role;
+  if (currentTab() === 'cases' || (roleChanged && ['report', 'admin', 'backup', 'settings'].includes(currentTab()))) route({ keepScroll: true });
+});
+cloud.start(app);
+
+// 診斷：從主畫面開啟時，畫面比螢幕矮很多（iOS 下方出現空白）就記一筆，方便之後找原因
+{
+  const seen = new Set();
+  const check = () => {
+    const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+    const portrait = matchMedia('(orientation: portrait)').matches;
+    const gap = Math.round(screen.height - window.innerHeight);
+    // 狀態列樣式是 default 時，畫面本來就從狀態列下面開始，扣掉狀態列（最高約 62px）再判斷
+    const barStyle = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]')?.content;
+    const allowance = barStyle === 'default' ? 70 : 0;
+    if (!standalone || !portrait || gap - allowance < 20 || seen.has(gap)) return;
+    seen.add(gap);
+    const vv = window.visualViewport;
+    log.warn('畫面', `畫面比螢幕矮 ${gap}px`, `screen ${screen.width}x${screen.height}・inner ${window.innerWidth}x${window.innerHeight}・visual ${Math.round(vv?.width || 0)}x${Math.round(vv?.height || 0)} offsetTop ${Math.round(vv?.offsetTop || 0)}・scrollY ${Math.round(window.scrollY)}・${location.hash}`);
+  };
+  let t;
+  const later = () => {
+    clearTimeout(t);
+    t = setTimeout(check, 800);
+  };
+  window.visualViewport?.addEventListener('resize', later);
+  window.addEventListener('resize', later);
+  window.addEventListener('hashchange', later);
+  later();
+}
+
+if (!app.current && !/^#\/(cases|list)/.test(location.hash)) app.go(app.cases.length ? 'list' : 'cases');
+else await route();
+
+// 從教學網頁的「在 App 裡帶我看一次」進來（./?tour=route#/map）：開始那段導覽，並把參數從網址拿掉
+const tourParam = new URLSearchParams(location.search).get('tour');
+if (tourParam) {
+  history.replaceState(null, '', location.pathname + location.hash);
+  startTour(tourParam, app, { fromLink: true });
+} else if (!(await kv.get('tourHint').catch(() => true))) {
+  // 第一次打開：只提示一次右上角 ? 可以看導覽
+  kv.set('tourHint', 1).catch(() => {});
+  setTimeout(() => toast('第一次用嗎？按右上角的 ? ，App 會帶你看每個功能怎麼用', 7000), 1200);
+}

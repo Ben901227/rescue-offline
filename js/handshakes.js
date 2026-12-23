@@ -1,0 +1,82 @@
+// 握手範圍（基地台視域）：每筆存在 cases/{id}/handshakes/{id}，遮罩壓縮成 Bytes。
+// 每筆可以有連線時間 at（手機實際握手的時間），清單依時間排序；地圖上逐筆上色或聯集顯示。
+// 手機離線時從 Firestore 快取讀。
+// 讀 TIFF、算視域都在 handshakeWorker.js 背景執行緒做。
+import { fs, email, casesRoot } from './cloud.js';
+import { encodeBits, decodeBits } from './lib/mask.js';
+import { wgs84ToTwd97, twd97ToWgs84 } from './lib/twd97.js';
+import { sortHandshakes } from './lib/handshakeOrder.js';
+import * as log from './log.js';
+import { collection, doc, setDoc, deleteDoc, onSnapshot, query, orderBy, Bytes } from '../vendor/firebase/firebase.js';
+
+const col = (caseId) => collection(fs, casesRoot(), caseId, 'handshakes');
+
+export function listenHandshakes(caseId, cb) {
+  let seq = 0;
+  return onSnapshot(
+    query(col(caseId), orderBy('created')),
+    async (snap) => {
+      const mine = ++seq;
+      const list = await Promise.all(
+        snap.docs.map(async (d) => {
+          const { mask, ...rest } = d.data();
+          return { id: d.id, ...rest, bits: await decodeBits(mask.toUint8Array()) };
+        })
+      );
+      if (mine === seq) cb(sortHandshakes(list));
+    },
+    (err) => log.warn('握手範圍', '同步失敗', err.message)
+  );
+}
+
+// 回傳 true = 已上傳；false = 離線，連線後自動上傳
+export async function addHandshake(caseId, { name, at = null, source, station = null, params = null, grid, bits }) {
+  const id = `h${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+  const mask = await encodeBits(bits);
+  const p = setDoc(doc(col(caseId), id), { name, at, source, station, params, grid, mask: Bytes.fromUint8Array(mask), by: email(), created: new Date().toISOString() });
+  log.info('握手範圍', `新增「${name}」（${source === 'compute' ? '計算' : '匯入'}，${Math.round(mask.length / 1024)} KB）`);
+  if (!navigator.onLine) {
+    p.catch((e) => log.warn('握手範圍', `「${name}」上傳失敗`, e.message));
+    return false;
+  }
+  await Promise.race([p, new Promise((r) => setTimeout(r, 20000))]);
+  return true;
+}
+
+// 事後補、改連線時間（其他欄位不能改，規則會擋）。離線時 Firestore 會排隊，不等伺服器回應
+export function setHandshakeAt(caseId, id, at) {
+  log.info('握手範圍', `修改連線時間 ${id}：${at || '（清空）'}`);
+  return setDoc(doc(col(caseId), id), { at }, { merge: true });
+}
+
+export async function deleteHandshake(caseId, id) {
+  await deleteDoc(doc(col(caseId), id));
+  log.info('握手範圍', '刪除', id);
+}
+
+function run(msg, onProgress) {
+  const worker = new Worker(new URL('./handshakeWorker.js', import.meta.url), { type: 'module' });
+  return new Promise((resolve, reject) => {
+    worker.onmessage = ({ data }) => {
+      if (data.type === 'progress') return onProgress?.(data.text);
+      worker.terminate();
+      if (data.type === 'done') resolve(data);
+      else reject(new Error(data.message));
+    };
+    worker.onerror = (e) => {
+      worker.terminate();
+      reject(new Error(e.message || '背景計算失敗'));
+    };
+    worker.postMessage(msg);
+  });
+}
+
+export async function readTiff(file, onProgress) {
+  const { grid, bits, center } = await run({ type: 'import', file }, onProgress);
+  return { grid, bits, center: twd97ToWgs84(center.x, center.y) };
+}
+
+export async function computeViewshed(station, params, onProgress) {
+  const { grid, bits } = await run({ type: 'compute', station: wgs84ToTwd97(station.lat, station.lng), params }, onProgress);
+  return { grid, bits };
+}
