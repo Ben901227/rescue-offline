@@ -971,7 +971,7 @@ export async function render(el, app) {
       <div class="fld"><label for="hsOh">觀測者高度（m）</label><input type="number" id="hsOh" value="${d.observerHeight}" min="0" step="any"></div>
       <div class="fld"><label for="hsTh">目標高度（m）</label><input type="number" id="hsTh" value="${d.targetHeight}" min="0" step="any"></div>
       <div class="fld"><label for="hsMd">最大距離（km）</label><input type="number" id="hsMd" value="${d.maxDistance / 1000}" min="0.1" max="${MAX_DISTANCE / 1000}" step="any"></div>
-      <p class="muted small">地形資料：Mapzen（SRTM 30 m）。比內政部 20 m DEM 粗，山頂和稜線被磨平，山區算出來的範圍通常比 QGIS 大；要精確請用 QGIS 算好再匯入 TIFF。</p>
+      <p class="muted small">地形資料：Mapzen（SRTM 30 m；SRTM 由美國地質調查局 USGS 提供，海域 ETOPO1 由美國海洋暨大氣總署 NOAA 提供）。比內政部 20 m DEM 粗，山頂和稜線被磨平，山區算出來的範圍通常比 QGIS 大；要精確請用 QGIS 算好再匯入 TIFF。</p>
       <p class="small" id="hsMsg"></p>
       <div class="btn-row" style="margin-top:12px"><button class="btn primary" id="hsRun">${icon('cloud')}計算並上傳</button></div>`);
     s.querySelector('#hsRun').onclick = async () => {
@@ -1028,7 +1028,7 @@ export async function render(el, app) {
         <p class="small" id="dlText"></p>
         <button class="btn small" id="dlStop">停止</button>
       </div>
-      <p class="muted small" style="margin-top:12px">請在有網路時下載，進山前確認已完成。下載會放慢速度以減少對魯地圖伺服器的負擔。</p>
+      <p class="muted small" style="margin-top:12px">請在有網路時下載，進山前確認已完成。底圖伺服器是大家共用的，請只下載需要的範圍。</p>
       <div class="btn-row" style="margin-top:8px"><button class="btn small danger" id="dlClear">清除所有離線圖磚</button></div>
     `);
     s.querySelectorAll('[data-dl]').forEach((b) => {

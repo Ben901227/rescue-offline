@@ -203,7 +203,7 @@ npm run test:rules
 
 ## 底圖
 
-- 魯地圖 Rudy Map（預設）：`tile.happyman.idv.tw`，社群維護，請勿大量下載；App 以 3 條連線慢速抓取並限制 5,000 張。
+- 魯地圖 Rudy Map（預設）：`tile.happyman.idv.tw`，社群維護，請勿大量下載；離線下載時同時最多 3 條連線，並以 5,000 張為目標調整縮放層級。圖磚的標示：魯地圖（<https://rudymap.tw/>）、OpenStreetMap 貢獻者（ODbL）、等高線為內政部與 JAXA AW3D30。
 - 國土測繪中心 通用電子地圖、正射影像（WMTS）。
 
 ## 授權
