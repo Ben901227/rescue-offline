@@ -139,7 +139,7 @@ export async function render(el, app) {
   const memberRow = (m) => `<li>
             <div style="flex:1;min-width:0"><b>${esc(m.name || m.googleName || m.email.split('@')[0])}</b>${!m.name && m.googleName ? ' <span class="muted small" style="white-space:nowrap">（Google 名字）</span>' : ''} <span class="chip ${m.role === 'admin' ? 'warn' : m.role === 'trainee' ? 'practice' : 'muted'}">${ROLE[m.role] || m.role}</span>
               <br><span class="muted small mono">${esc(m.email)}</span>${m.role === 'trainee' ? `<br><span class="muted small">${esc(expiryText(m))}</span>` : ''}</div>
-            ${m.owner ? '<span class="muted small">第一位管理員</span>' : `${m.role === 'trainee' ? '' : `<button type="button" class="btn small" data-act="role" data-email="${esc(m.email)}" data-role="${m.role}" data-name="${esc(m.name || '')}" data-gname="${esc(m.googleName || '')}">${m.role === 'admin' ? '改成隊員' : '設為管理員'}</button>`}
+            ${m.owner ? '<span class="muted small">第一位管理員</span>' : `${m.role === 'trainee' ? '' : `<button type="button" class="btn small" data-act="role" data-email="${esc(m.email)}" data-role="${m.role}" data-name="${esc(m.name || '')}" data-gname="${esc(m.googleName || '')}" data-tester="${m.tester ? 1 : ''}">${m.role === 'admin' ? '改成隊員' : '設為管理員'}</button>`}
               <button type="button" class="btn small danger" data-act="remove" data-email="${esc(m.email)}" aria-label="移除 ${esc(m.email)}">${icon('x')}</button>`}
           </li>`;
   const renderMembers = () => {
@@ -261,7 +261,7 @@ export async function render(el, app) {
     // 已經在名單上的隊員、管理員不能在這裡被降成學員，避免一個手滑就讓人看不到正式案件
     if (role === 'trainee' && cur && cur.role !== 'trainee') return toast(`${mail} 已經是${ROLE[cur.role]}，要改成學員請先移除再加入`, 5000);
     try {
-      await setMember(mail, { role, name: root.querySelector('#mName').value.trim(), expiresAt: role === 'trainee' && exp ? endOfDay(exp) : null, googleName: cur?.googleName });
+      await setMember(mail, { role, name: root.querySelector('#mName').value.trim(), expiresAt: role === 'trainee' && exp ? endOfDay(exp) : null, googleName: cur?.googleName, tester: cur?.tester });
       root.querySelector('#mEmail').value = '';
       root.querySelector('#mName').value = '';
       toast(`已加入 ${mail}`);
@@ -281,7 +281,7 @@ export async function render(el, app) {
         await removeMember(mail);
         toast('已移除');
       } else {
-        await setMember(mail, { role: b.dataset.role === 'admin' ? 'member' : 'admin', name: b.dataset.name, googleName: b.dataset.gname });
+        await setMember(mail, { role: b.dataset.role === 'admin' ? 'member' : 'admin', name: b.dataset.name, googleName: b.dataset.gname, tester: !!b.dataset.tester });
         toast('已更新角色');
       }
       drawMembers();

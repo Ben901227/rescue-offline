@@ -123,6 +123,13 @@ a.icon-btn { text-decoration: none; }
 .update-bar { position: fixed; z-index: 1100; left: 8px; right: 8px; top: calc(var(--topbar-h) + var(--safe-t) + 6px); display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 14px; border-radius: 14px; background: var(--accent-soft); color: var(--text); border: 1px solid var(--accent); box-shadow: 0 4px 14px rgba(0,0,0,.18); font-weight: 600; }
 .update-bar[hidden] { display: none; }
 .update-bar span { flex: 1; min-width: 0; font-size: .9rem; }
+/* 測試站（舊網址）的擋頁：蓋掉整個 App，只留「有新版本」提示 */
+.site-gate { max-width: 520px; margin: 0 auto; padding: calc(var(--safe-t) + 24px) 16px calc(var(--safe-b) + 24px); }
+.site-gate[hidden] { display: none; }
+.site-gate h1 { font-size: 1.4rem; line-height: 1.4; }
+.gate-url { font-weight: 700; overflow-wrap: anywhere; margin-top: 6px; }
+body.gated :is(.topbar, .tabbar, main, .skip, #cloudBar) { display: none !important; }
+body.gated.has-update .site-gate { padding-top: calc(var(--topbar-h) + var(--safe-t) + 76px); }
 .net { font-size: .75rem; padding: 3px 8px; border-radius: 99px; background: var(--ok-soft); color: var(--ok); white-space: nowrap; }
 .net.offline { background: var(--warn-soft); color: var(--warn); }
 
@@ -342,7 +349,8 @@ details summary { cursor: pointer; font-weight: 600; min-height: 32px; }
 .task-summary h2 .ico { color: var(--muted); }
 .route-dot { width: 14px; height: 14px; border-radius: 50%; flex: none; box-shadow: 0 0 0 2px var(--surface), 0 0 0 3px var(--line); }
 /* 有新版提示時把內容往下推，避免蓋住 */
-body.has-update main:not(.full) { padding-top: calc(var(--topbar-h) + var(--safe-t) + 76px); }
+body.has-update #cloudBar { display: none; }
+body:is(.has-update, .has-cloudbar) main:not(.full) { padding-top: calc(var(--topbar-h) + var(--safe-t) + 76px); }
 .seg { display: flex; gap: 6px; }
 .seg .btn { flex: 1; }
 .seg .btn[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
