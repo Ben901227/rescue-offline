@@ -200,7 +200,7 @@ export const TOURS = [
       { el: '#batchBtn', title: '一次加很多位', text: '整班學員或一批新隊員，按這顆可以一次加入。', side: 'bottom' },
       { open: 'batch', el: '#bText', title: '把名冊貼上', text: '一行一位，可以直接從 Excel 或 Google 試算表複製整欄貼上。' },
       { el: '#bPreview', title: '先預覽，再加入', text: '按「預覽」會分開列出會新增的、已經在名單內的、格式不對的。<b>這時候還沒有寫入任何資料</b>，看過沒問題再按加入。' },
-      { open: 'closeSheet', el: '#members', title: '成員名單', text: '目前所有成員都列在這裡，可以改角色或移除。', side: 'top' },
+      { open: 'closeSheet', el: '#members', title: '成員名單', text: '在這裡改角色或移除成員。一頁列 10 位，按「下一頁」看其他人，或用上面的搜尋框找。', side: 'top' },
       { el: '#clearPractice', title: '上完課清空練習資料', text: '上課結束後，按這顆把練習案件全部刪掉，再把學員移出名單。', side: 'top' },
     ],
   },
