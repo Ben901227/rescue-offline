@@ -7,6 +7,8 @@ import { db, kv, resetDb } from './fixtures/memoryDb.mjs';
 import { encode } from '../js/lib/fsCodec.js';
 import { planRoutes } from '../js/lib/route.js';
 
+const config = await import('../js/config.js');
+const { LEGACY_PROJECT } = await import('../js/lib/site.js');
 const cloud = await import('../js/cloud.js');
 const { importBackup } = await import('../js/caseBackup.js');
 cloud.start({ reload: async () => {} });
@@ -226,4 +228,75 @@ test('planRoutes：all 以送出的為準，只寫有變動的、刪掉沒有的
 test('planRoutes：還沒上過雲端時全部都寫', () => {
   assert.deepEqual(planRoutes({ current: [mine], next: [mine], fromCloud: false, change: { set: mate } }), { routes: [mine, mate], write: [mine, mate], remove: [] });
   assert.deepEqual(planRoutes({ current: undefined, next: [mine], fromCloud: false }), { routes: [mine], write: [mine], remove: [] });
+});
+
+// ---- 換雲端專案期間（沿用舊專案、切換後核對） ----
+const held = (on) => config.useProject(LEGACY_PROJECT, on);
+const copies = async () => (await db.all('cases')).filter((c) => c.id.startsWith(`${ID}-phone`));
+
+test('沿用舊專案時儲存：不送雲端，隊友剛新增的路線留在手機上', async (t) => {
+  held(true);
+  t.after(() => held(false));
+  const page = await openPage();
+  putRoute(mate);
+  await settle();
+  const r = await cloud.saveAndUpload(edits.編輯案件(page));
+  assert.equal(r.uploaded, false);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(await localRoutes(), { r1: '我的路線', r2: '隊友的路線' });
+  assert.equal((await local())._localEdit, true);
+});
+
+test('沿用舊專案時畫的路線：切換後另存成手機上的版本，上傳時路線齊全，隊友的路線不受影響', async (t) => {
+  held(true);
+  t.after(() => held(false));
+  const page = await openPage([mine, mate]);
+  const added = route('r3', '山上畫的', 3);
+  await cloud.saveAndUpload({ ...page, routes: [...page.routes, added] }, { set: added });
+  await signInAs(null);
+  // 切換完成、重新登入新專案；切換期間隊友又加了一條
+  held(false);
+  await kv.set('checkMirror', true);
+  putRoute(route('r4', '隊友後來加的', 4));
+  await signInAs(ME);
+  await settle();
+  await settle();
+  assert.deepEqual(routeCalls(), [], '核對時不寫路線');
+  assert.deepEqual(Object.keys(cloudRoutes()), ['r1', 'r2', 'r4']);
+  const [copy] = await copies();
+  assert.deepEqual(copy.routes.map((x) => x.id), ['r1', 'r2', 'r3']);
+  const r = await cloud.saveAndUpload(copy);
+  assert.equal(r.uploaded, true);
+  assert.deepEqual(remote.ids(`cases/${copy.id}/routes`), ['r1', 'r2', 'r3']);
+  assert.deepEqual(Object.keys(cloudRoutes()), ['r1', 'r2', 'r4']);
+});
+
+test('新雲端沒有的案件：改成只在這支手機，之後儲存會上傳全部路線', async () => {
+  await db.put('cases', { ...demo(), routes: [mine, mate], updatedAt: '2026-10-01T00:00:00.000Z', _sync: { source: 'cloud', root: 'cases', updatedAt: '2026-10-01T00:00:00.000Z' } });
+  await kv.set('checkMirror', true);
+  remote.set(`members/${ME}`, { role: 'member' });
+  await signInAs(ME);
+  await settle();
+  await settle();
+  const page = await local();
+  assert.equal(page._sync, undefined);
+  const r = await cloud.saveAndUpload(edits.編輯案件(page));
+  assert.equal(r.uploaded, true);
+  assert.deepEqual(cloudRoutes(), { r1: '我的路線', r2: '隊友的路線' });
+});
+
+test('切換後還沒從新雲端讀到案件就儲存：只存手機，路線以手機目前的為準', async () => {
+  const id = 'demo-unread'; // 前面的測試沒讀過的案件
+  remote.set(`members/${ME}`, { role: 'member' });
+  await signInAs(ME);
+  await settle();
+  await db.put('cases', { ...demo(), id, routes: [mine, mate], _sync: { source: 'cloud', root: 'cases', updatedAt: '2026-10-01T00:00:00.000Z' } });
+  await kv.set('checkMirror', 'stashed');
+  calls.length = 0;
+  const added = route('r3', '新路線', 3);
+  const r = await cloud.saveAndUpload({ ...(await db.get('cases', id)), routes: [mine, added] }, { set: added });
+  assert.equal(r.uploaded, false);
+  assert.deepEqual(calls, []);
+  assert.deepEqual((await db.get('cases', id)).routes.map((x) => x.id), ['r1', 'r2', 'r3']);
+  assert.deepEqual((await kv.get(`stash:${id}`)).routes.map((x) => x.id), ['r1', 'r2', 'r3'], '待核對的備份也要有新路線');
 });

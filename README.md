@@ -5,13 +5,14 @@
 - **App 網址**：[https://eastern-rescue.github.io/rescue-offline/](https://eastern-rescue.github.io/rescue-offline/)（手機開啟後「加入主畫面」即可離線使用）
 - **使用教學**：[https://eastern-rescue.github.io/rescue-offline/guide.html](https://eastern-rescue.github.io/rescue-offline/guide.html)（圖文、大字，App 右上角「?」也能打開）
 
-## 目前功能（v0.0.63）
+## 目前功能（v0.0.71）
 
 各功能的操作步驟見[使用教學](https://eastern-rescue.github.io/rescue-offline/guide.html)；新增或改動功能時，這份清單和教學一起更新。
 
 **安裝與同步**
 - PWA，加到主畫面後離線可用；有新版時頂部提示「有新版本」，設定頁可看版本並立即更新。
 - Google 登入（整頁跳轉），只有成員名單上的帳號讀得到案件；資料存在 Firestore，同步後離線也能看。
+- 雲端換過專案後，新版會先沿用原本的資料，連上網路時提示「切換」並重新登入；登入後核對手機上的案件，還沒上傳的修改、照片與航跡會保留。舊網址只給測試人員用，其他人會看到新網址的連結。
 - 使用記錄：錯誤、同步、更新與登入結果會上傳給管理員；登不進去時可複製記錄貼到 LINE。
 - App 內導覽：右上角「?」選一個功能，一步一步框出要按的按鈕，只列目前權限用得到的。
 - 字的大小可選標準、大、特大，使用教學會跟著放大。
@@ -75,12 +76,22 @@
 
 ### 設定
 
+連哪個 Firebase 專案看網址（[js/lib/site.js](js/lib/site.js)）：
+
+| 網址 | Firebase 專案 | 誰能用 |
+|---|---|---|
+| `eastern-rescue.github.io`（正式） | `eastern-rescue` | 成員名單上的人 |
+| `ben901227.github.io`（測試站） | `escue-offline-test` | 只有測試人員：第一位管理員，或 `members/{email}` 有 `tester: true` 的帳號。其他人會看到「請改用新網址」 |
+| 其他（localhost） | `escue-offline-test` | 成員名單上的人 |
+
+要退回舊專案時，**只改 `js/lib/site.js` 的網址對應**再發新版，不要整包還原成 v0.0.62 以前的程式：舊程式不會記錄連過哪個專案，之後再切換時手機上的案件不會核對。
+
 Firebase 與 Google 登入的設定值在 [js/config.js](js/config.js)，第一位管理員同時寫在 `js/config.js` 和 `firestore.rules`。換部署網址時，要一併更新 Google Cloud 的 OAuth 已授權來源與網頁金鑰的網站限制，否則 App 會連不上。
 
 部署權限規則：
 
 ```bash
-npx firebase deploy --only firestore:rules
+npx firebase deploy --only firestore:rules --project eastern-rescue
 ```
 
 ## 握手範圍（基地台視域）
@@ -168,7 +179,7 @@ npm run test:rules
 
 把專案（不含 `private/`）推到 GitHub repo，在 Settings → Pages 選分支即可。任何 HTTPS 靜態主機都可以。
 
-**每次修改 App 檔案後，把 `sw.js` 的 `VERSION` 和 `js/version.js` 的 `APP_VERSION` 一起加 1（格式 `v0.0.xx`；`APP_CHANNEL` 標示「測試版」，正式上線時清空）**（`npm test` 會檢查兩者一致）。推上 GitHub 後 Pages 的 CDN 需要幾分鐘才完全更新，這段時間手機更新可能失敗，App 會提示「更新失敗，請稍後再試」並記入使用記錄；新增檔案時也要加進 `sw.js` 的 `SHELL` 清單，否則離線時會缺檔。隊員打開 App 時，若有新版會在頂部提示「有新版本」，設定頁也能看目前版本並立即更新。
+**每次修改 App 檔案後，把 `sw.js` 的 `VERSION` 和 `js/version.js` 的 `APP_VERSION` 一起加 1（格式 `v0.0.xx`；`APP_CHANNEL` 標示「測試版」，正式上線時清空），再執行 `npm run hashes` 更新 `sw.js` 裡每個檔案的雜湊**（`npm test` 會檢查版號一致、雜湊正確；手機安裝新版時會核對，不符就維持舊版）。推上 GitHub 後 Pages 的 CDN 需要幾分鐘才完全更新，這段時間手機更新可能失敗，App 會提示「更新失敗，請稍後再試」並記入使用記錄；新增檔案時也要加進 `sw.js` 的 `SHELL` 清單，否則離線時會缺檔。隊員打開 App 時，若有新版會在頂部提示「有新版本」，設定頁也能看目前版本並立即更新。
 
 ## 隊員使用流程
 

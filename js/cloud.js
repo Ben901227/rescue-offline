@@ -9,11 +9,15 @@
 //   畫面仍讀本機 IndexedDB 的 cases：雲端有變動時，這裡把案件（含路線）同步寫回本機。
 //   離線時的寫入由 Firestore 自動排隊，上線後送出。
 
-import { GOOGLE_CLIENT_ID, FIREBASE, OWNER_EMAIL } from './config.js';
+import { GOOGLE_CLIENT_ID, FIREBASE, HELD, OWNER_EMAIL, TESTERS_ONLY } from './config.js';
+import { isTester } from './lib/site.js';
 import { db as local, kv } from './db.js';
 import { esc, toast } from './ui.js';
 import { validateCase } from './lib/caseSchema.js';
 import { encode, decode } from './lib/fsCodec.js';
+import { hasPhoneEdits } from './lib/carry.js';
+import { listCarry, getCarry, dropCarry, withCarried, remember, STASH } from './carry.js';
+import { dropOldCache } from './projectSwitch.js';
 import { slimTracks, pointCount } from './lib/gpx.js';
 import { planImport, writeEach, MAX_BATCH } from './lib/memberImport.js';
 import { pickName } from './lib/people.js';
@@ -24,7 +28,7 @@ import {
   initializeApp, initializeAuth, indexedDBLocalPersistence, GoogleAuthProvider, signInWithCredential, onAuthStateChanged, signOut as fbSignOut,
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager, CACHE_SIZE_UNLIMITED,
   doc, collection, getDoc, getDocs, getDocsFromServer, setDoc, deleteDoc, onSnapshot, serverTimestamp, query, orderBy,
-  terminate, clearIndexedDbPersistence,
+  terminate, clearIndexedDbPersistence, Bytes,
 } from '../vendor/firebase/firebase.js';
 
 const fbApp = initializeApp(FIREBASE);
@@ -35,7 +39,10 @@ export const fs = initializeFirestore(fbApp, {
 });
 
 // ---------- 狀態 ----------
-export const state = { user: null, role: null, status: 'signed-out', error: null, practice: false };
+// authKnown：已經讀到這支手機的登入狀態；tester：測試站才用，null 是還沒確認
+export const state = { user: null, role: null, status: 'signed-out', error: null, practice: false, authKnown: false, tester: null };
+// 測試站自動登出的原因，顯示在擋頁（js/gate.js）
+export let gateMsg = '';
 const listeners = new Set();
 export function onChange(fn) {
   listeners.add(fn);
@@ -87,6 +94,8 @@ const clearPending = () => {
 // 這次開啟是不是從 Google 登入頁跳回來的。模組載入時就處理，避免 token 留在網址上、
 // 也避免路由把 #access_token=… 當成頁面。
 export let loginMsg = '';
+// 擋頁上的登入按鈕名稱不同，提示要跟畫面一致
+const LOGIN_BTN = TESTERS_ONLY ? '測試人員登入' : '以 Google 登入';
 const redirectResult = (() => {
   const h = location.hash.slice(1);
   if (!/(^|&)(access_token|error)=/.test(h)) return null;
@@ -94,7 +103,7 @@ const redirectResult = (() => {
   const pending = readPending();
   clearPending();
   history.replaceState(null, '', location.pathname + location.search + (pending?.back || '#/cases'));
-  if (!pending || p.get('state') !== pending.state) return { error: '登入資料不符，請再按一次「以 Google 登入」' };
+  if (!pending || p.get('state') !== pending.state) return { error: `登入資料不符，請再按一次「${LOGIN_BTN}」` };
   if (p.get('error')) return { error: p.get('error') === 'access_denied' ? '已取消登入' : `Google 登入失敗：${p.get('error')}` };
   return { token: p.get('access_token'), took: Date.now() - pending.at };
 })();
@@ -129,6 +138,7 @@ async function finishRedirect() {
 // 整頁跳到 Google 登入。成功的話頁面會離開，之後由 finishRedirect 接手。
 export async function signIn() {
   if (!navigator.onLine) throw new Error('需要網路才能登入');
+  if (HELD) return window.dispatchEvent(new Event('switch-cloud')); // 還在沿用舊專案：先切換（app.js），再登入
   const stateTok = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
   try {
     localStorage.setItem(PENDING_KEY, JSON.stringify({ state: stateTok, back: location.hash || '#/cases', at: Date.now() }));
@@ -142,24 +152,26 @@ export async function signIn() {
     scope: 'openid email profile',
     include_granted_scopes: 'false', // 不要把以前（Drive 版）授權過的雲端硬碟權限一起帶進來
     state: stateTok,
+    // 測試站常要換帳號；換專案後第一次登入選錯帳號要能重選
+    ...(TESTERS_ONLY || (await kv.get('needRelogin')) ? { prompt: 'select_account' } : {}),
   })}`;
   await log.info('登入', '前往 Google 登入頁', loginEnv()); // 先寫完再離開頁面
   loginMsg = '';
   location.assign(url);
 }
 
-export async function signOut({ wipe = true } = {}) {
+export async function signOut({ wipe = true, reason = '已登出' } = {}) {
   window.dispatchEvent(new Event('cloud-signout'));
   await kv.del('cloudLast').catch(() => {});
   stopListeners();
   await fbSignOut(auth).catch(() => {});
-  if (wipe) await wipeCloudData('已登出');
-  setState({ user: null, role: null, status: 'signed-out' });
+  if (wipe) await wipeCloudData(reason);
+  setState({ user: null, role: null, status: 'signed-out', tester: null });
 }
 
 // ---------- 本機鏡像 ----------
 let app = null; // App 狀態（app.js 傳入），雲端資料變動時重新載入
-const caseCache = new Map(); // caseId -> { data, routes: Map }
+const caseCache = new Map(); // caseId -> { data, routes: Map（還沒讀到是 null）, routesOk, tracksOk }
 let caseUnsub = null;
 const routeUnsubs = new Map();
 const trackUnsubs = new Map();
@@ -180,8 +192,12 @@ async function writeMirror(caseId, root) {
   if (root !== listenRoot) return;
   const entry = caseCache.get(caseId);
   if (!entry?.data) return;
-  const routes = [...entry.routes.values()].sort((a, b) => (a.created || '').localeCompare(b.created || ''));
-  await local.put('cases', { ...entry.data, routes, _sync: { source: 'cloud', root, updatedAt: entry.data.updatedAt || null } });
+  const cur = await local.get('cases', caseId);
+  if (root !== listenRoot) return; // 等待期間切到另一份了
+  if (HELD && cur?._localEdit) return; // 沿用舊專案時改的內容只在手機，不要被舊雲端蓋掉
+  // 路線還沒讀到（弱訊號時可能中斷）先沿用手機上的，不要變成空的
+  const routes = entry.routes ? [...entry.routes.values()].sort((a, b) => (a.created || '').localeCompare(b.created || '')) : cur?.routes || [];
+  await local.put('cases', { ...entry.data, routes, _sync: { source: 'cloud', root, updatedAt: entry.data.updatedAt || null, stamp: Date.now() } });
   scheduleRefresh();
 }
 
@@ -206,6 +222,8 @@ async function clearMirror({ keepLocal = false } = {}) {
 // 移除本機所有雲端案件，並清掉 Firestore 離線快取（被移出名單或登出時）
 async function wipeCloudData(reason) {
   await clearMirror();
+  for (const k of await local.keys('kv')) if (/^(stash|carry):/.test(k)) await kv.del(k);
+  stash.clear();
   try {
     await terminate(fs);
     await clearIndexedDbPersistence(fs);
@@ -221,6 +239,7 @@ function stopCaseListeners() {
   caseUnsub?.();
   caseUnsub = null;
   listenRoot = null;
+  casesOk = false;
   routeUnsubs.forEach((u) => u());
   routeUnsubs.clear();
   trackUnsubs.forEach((u) => u());
@@ -243,7 +262,10 @@ async function doSwitchRoot() {
   if (!state.user || !state.role) return;
   const root = casesRoot();
   if (root === listenRoot && caseUnsub) return;
+  const me = email();
+  if (isTrainee() && (await hasUnchecked())) return keepAndSignOut(`${me} 是學員帳號，手機上的正式案件還沒和新雲端核對，已登出，資料都還在。請改用隊員帳號登入，或請管理員確認角色`);
   stopCaseListeners();
+  await stashPhone();
   const prev = (await kv.get('mirrorRoot')) || 'cases';
   if (prev !== root) {
     await kv.set('mirrorRoot', root);
@@ -260,6 +282,8 @@ async function doSwitchRoot() {
     }
     scheduleRefresh();
   }
+  // 等待期間可能已登出、換帳號或被取消資格
+  if (!state.role || email() !== me || casesRoot() !== root) return;
   listenRoot = root;
   setState({ status: 'connecting' });
   startCaseListener(root);
@@ -268,6 +292,7 @@ async function doSwitchRoot() {
 // 隊員、管理員在這支手機切換練習模式（學員固定是練習資料，不能關）
 export async function setPractice(on) {
   if (isTrainee()) return;
+  if (HELD || (on && (await notChecked()))) throw new Error(HELD ? '雲端已更換，請先切換並重新登入' : '還在核對手機上的案件，同步完成後再切換練習模式');
   await kv.set('practice', !!on);
   setState({ practice: !!on });
   await switchRoot();
@@ -278,11 +303,18 @@ function listenRoutes(caseId) {
   const root = listenRoot;
   const unsub = onSnapshot(
     collection(fs, root, caseId, 'routes'),
-    (snap) => {
+    { includeMetadataChanges: true }, // 要知道伺服器確認過了沒
+    async (snap) => {
       const entry = caseCache.get(caseId);
       if (!entry || root !== listenRoot) return;
-      entry.routes = new Map(snap.docs.map((d) => [d.id, { ...decode(d.data()), id: d.id }]));
-      writeMirror(caseId, root);
+      const cached = snap.metadata.fromCache;
+      if (cached && !entry.routes && (snap.empty || stash.has(caseId))) return; // 快取還不完整，等伺服器
+      if (!entry.routes || snap.docChanges().length) {
+        entry.routes = new Map(snap.docs.map((d) => [d.id, { ...decode(d.data()), id: d.id }]));
+        await writeMirror(caseId, root);
+      }
+      if (!cached) entry.routesOk = true;
+      reconcile(caseId, root);
     },
     (err) => log.warn('同步', '路線同步失敗', err.message)
   );
@@ -303,21 +335,226 @@ function listenRoutes(caseId) {
 function listenTracks(caseId) {
   if (trackUnsubs.has(caseId)) return;
   const root = listenRoot;
+  let dirty = true; // 有變動、但還沒經伺服器確認
   const unsub = onSnapshot(
     collection(fs, root, caseId, 'tracks'),
+    { includeMetadataChanges: true },
     async (snap) => {
       if (root !== listenRoot) return;
+      const cached = snap.metadata.fromCache;
+      if (snap.docChanges().length) dirty = true;
+      if (!dirty) return;
+      dirty = cached;
       const prev = new Map((await local.byCase('tracks', caseId)).filter((t) => t.cloudId).map((t) => [t.cloudId, t]));
-      for (const d of snap.docs) {
-        await local.put('tracks', { ...decode(d.data()), id: d.id, cloudId: d.id, caseId, hidden: prev.get(d.id)?.hidden || false });
-        prev.delete(d.id);
+      // 還沒送到新雲端的顏色、隊伍、日期修改與刪除先疊上去，不要變回舊的
+      const docs = await withCarried(root, caseId, 'tracks', snap.docs.map((d) => ({ ...d.data(), id: d.id })));
+      for (const t of docs) {
+        await local.put('tracks', { ...decode(t), cloudId: t.id, caseId, hidden: prev.get(t.id)?.hidden || false });
+        prev.delete(t.id);
       }
-      for (const id of prev.keys()) await local.delete('tracks', id);
+      // 伺服器確認沒有的才移除；換專案後第一次核對時改成只在這支手機
+      // 沿用舊專案時一律不刪：可能是還沒送出、被舊專案拒絕的，切換後再核對
+      if (!cached && !HELD) for (const t of prev.values()) await (stash.has(caseId) ? keepTrack(t) : local.delete('tracks', t.id));
       window.dispatchEvent(new CustomEvent('tracks-data', { detail: caseId }));
+      const entry = caseCache.get(caseId);
+      if (!cached && entry) entry.tracksOk = true;
+      reconcile(caseId, root);
     },
     (err) => log.warn('同步', '航跡同步失敗', err.message)
   );
   trackUnsubs.set(caseId, unsub);
+}
+
+// ---------- 換雲端專案後第一次同步：核對手機上的案件 ----------
+// 登入後、開始同步前，先把手機上的正式案件各存一份（kv 'stash:<id>'）。之後逐案比對：
+//   新雲端沒有這個案件 → 改成「只在這支手機」，不刪
+//   手機上有新雲端沒有的修改 → 手機的版本另存成一個案件
+//   新雲端沒有的航跡 → 改成只在這支手機
+// 核對完才刪那一份。中途斷線或關掉 App，下次接著做。
+const stash = new Set(); // 還沒核對的案件 ID
+let casesOk = false; // 伺服器確認過案件清單
+const notChecked = async () => !!(await kv.get('checkMirror')) || (await local.keys('kv')).some((k) => String(k).startsWith(STASH));
+
+// 手機上還有沒核對過的正式案件（登入到學員帳號時不能清）
+async function hasUnchecked() {
+  if (!(await notChecked())) return false;
+  const formal = (c) => c?._sync?.source === 'cloud' && (c._sync.root || 'cases') === 'cases'; // 練習資料、只在這支手機的案件不會被清，不用擋
+  if ((await local.all('cases')).some(formal)) return true;
+  for (const k of await local.keys('kv')) if (String(k).startsWith(STASH) && formal(await kv.get(k))) return true;
+  return false;
+}
+
+// 登出但留著手機資料，並在登入頁說明原因
+async function keepAndSignOut(msg) {
+  log.warn('同步', '還沒核對完，登出並保留手機資料', email());
+  await signOut({ wipe: false });
+  await kv.set('needRelogin', true);
+  loginMsg = msg;
+  emit();
+}
+
+async function stashPhone() {
+  if (HELD) return;
+  const first = (await kv.get('checkMirror')) === true;
+  if (first || (await notChecked())) {
+    for (const c of await local.all('cases')) {
+      // 存過之後、核對完成前又在未登入時改的，也要換成最新的
+      if ((c._sync?.root || 'cases') !== 'cases' || !(first || c._localEdit)) continue;
+      await restash(c);
+    }
+    if (first) await kv.set('checkMirror', 'stashed');
+  }
+  stash.clear();
+  for (const k of await local.keys('kv')) if (String(k).startsWith(STASH)) stash.add(k.slice(STASH.length));
+}
+
+async function keepTrack(t) {
+  const { cloudId, ...rest } = t;
+  await local.put('tracks', rest);
+}
+
+const phoneOnly = ({ _sync, _localEdit, _pendingUpload, ...rest }) => rest;
+
+// 換掉備份前：手機上的那份如果已經被雲端的內容重寫過（stamp 不同），備份裡原本的手機修改要先另存，不要被取代。
+// stamp 相同代表是在備份那份上繼續改的，新的已經包含舊的
+async function keepOld(old, c) {
+  if (old && old._sync?.stamp !== c?._sync?.stamp && hasPhoneEdits(old, c)) await saveCopy(old);
+}
+async function restash(c) {
+  await keepOld(await kv.get(STASH + c.id), c);
+  await kv.set(STASH + c.id, c);
+}
+
+// 手機的版本另存成一個只在這支手機的案件
+async function saveCopy(phone) {
+  const { id } = phone;
+  const name = phone.meta?.name || id;
+  let copyId = `${id}-phone`;
+  if (await local.get('cases', copyId)) copyId += `-${Date.now().toString(36)}`;
+  await local.put('cases', { ...phoneOnly(phone), id: copyId, meta: { ...phone.meta, name: `${name}（手機上的版本）` } });
+  log.warn('同步', '手機上有新雲端沒有的修改，另存一份', id);
+  toast(`「${name}」在手機上的修改和雲端不同，已另存成「${name}（手機上的版本）」`, 8000);
+  scheduleRefresh();
+}
+
+async function release(id) {
+  const kept = await kv.get(STASH + id);
+  const cur = await local.get('cases', id);
+  // 備份之後又改過的話，用比較新的那份
+  const c = cur && (cur._localEdit || String(cur.updatedAt || '') > String(kept?.updatedAt || '')) ? cur : kept;
+  if (c === cur) await keepOld(kept, cur);
+  if (c?._sync || c?._localEdit) {
+    await local.put('cases', phoneOnly(c));
+    log.warn('同步', '新的雲端沒有這個案件，改為只在這支手機', id);
+    scheduleRefresh();
+  }
+  for (const t of await local.byCase('tracks', id)) if (t.cloudId) await keepTrack(t);
+  await unstash(id);
+}
+
+async function unstash(id) {
+  await kv.del(STASH + id);
+  stash.delete(id);
+  await finishCheck();
+}
+
+async function finishCheck() {
+  if (stash.size || (await kv.get('checkMirror'))) return;
+  dropOldCache().catch((e) => log.warn('同步', '清除舊雲端的離線快取失敗', e.message)); // 背景做，不等
+}
+
+// 每次收到伺服器確認過的案件清單時呼叫
+async function checkPhone(root, ids) {
+  if (root !== listenRoot || HELD) return;
+  const first = !casesOk;
+  casesOk = true;
+  if (root === 'cases') {
+    for (const id of [...stash]) if (!ids.has(id)) await release(id);
+  }
+  if (await notChecked()) {
+    if (root !== 'cases' && !isTrainee()) return; // 隊員還在練習模式：正式案件的備份留著，關掉練習模式後再核對
+    if (root !== 'cases') {
+      // 學員：練習資料不用保留，只收掉新雲端沒有的；只在這支手機的案件本來就不動，備份可以刪
+      for (const id of [...stash]) await kv.del(STASH + id);
+      stash.clear();
+      for (const c of await local.all('cases')) if (c._sync?.root === root && !ids.has(c.id)) await local.delete('cases', c.id);
+      scheduleRefresh();
+    }
+    await kv.del('checkMirror');
+  }
+  for (const id of [...stash]) await reconcile(id, root);
+  if (first) await finishCheck();
+  flushCarry(); // 每次都試：上次可能剛好斷線沒送成
+}
+
+const checking = new Set();
+async function reconcile(id, root) {
+  const entry = caseCache.get(id);
+  if (root !== 'cases' || root !== listenRoot || !casesOk || !entry?.routesOk || !entry.tracksOk || !stash.has(id) || checking.has(id)) return;
+  checking.add(id);
+  try {
+    const phone = await kv.get(STASH + id);
+    const unsure = !!(await kv.get('keepOldCache'));
+    if (phone && hasPhoneEdits(phone, { ...entry.data, routes: [...entry.routes.values()] }, { unsure })) await saveCopy(phone);
+    await unstash(id);
+  } catch (e) {
+    log.warn('同步', '核對手機上的案件失敗', e.message);
+  } finally {
+    checking.delete(id);
+  }
+}
+
+// 補傳換專案前還沒上傳的照片、握手範圍與航跡修改。成功才刪手機上的那份
+let flushing = null;
+let flushAgain = false;
+export function flushCarry() {
+  if (HELD || !casesOk || !listenRoot) return;
+  if (flushing) return void (flushAgain = true);
+  flushing = sendCarried(listenRoot)
+    .catch((e) => log.warn('同步', '補傳照片或握手範圍失敗', e.message))
+    .then(() => {
+      flushing = null;
+      if (!flushAgain) return;
+      flushAgain = false;
+      flushCarry();
+    });
+}
+
+const refused = new Set(); // 被拒絕的這次開 App 不再試（照片重傳很耗流量）；內容改過或換帳號才再試
+
+const toBytes = (data) => Object.fromEntries(Object.entries(data).map(([k, v]) => [k, v instanceof Uint8Array ? Bytes.fromUint8Array(v) : v]));
+
+async function sendCarried(root) {
+  let sent = 0;
+  for (const path of await listCarry()) {
+    const [r, caseId, sub, id] = path.split('/');
+    if (r !== root || !caseCache.has(caseId) || root !== listenRoot) continue;
+    const item = await getCarry(path);
+    if (!item) continue;
+    const { data, merge, remove, patch, v } = item;
+    const key = `${email()} ${path} ${v}`;
+    if (refused.has(key)) continue;
+    const ref = doc(fs, r, caseId, sub, id);
+    try {
+      const has = (await getDoc(ref)).exists();
+      if (remove) {
+        if (has) await deleteDoc(ref);
+      } else if (!has && !merge) {
+        await setDoc(ref, toBytes(data));
+        sent++;
+      } else if (has && (merge || patch)) {
+        await setDoc(ref, toBytes(merge ? data : patch), { merge: true }); // 新雲端已經有整份：只補後來改的欄位
+        sent++;
+      }
+      // 其餘不用送：整份新雲端已經有，或只是修改但新雲端沒有原件
+      if (!(await dropCarry(path, v))) flushAgain = true; // 送的期間又改過，再送一次
+    } catch (e) {
+      if (e.code === 'permission-denied') refused.add(key);
+      if (remove && e.code === 'permission-denied') await dropCarry(path, v); // 沒有權限刪，再試也一樣
+      log.warn('同步', '照片、握手範圍或航跡修改補傳失敗', `${path}・${e.message}`);
+    }
+  }
+  if (sent) log.info('同步', `已補傳 ${sent} 筆照片、握手範圍或航跡修改`);
 }
 
 function startCaseListener(root) {
@@ -337,17 +574,19 @@ function startCaseListener(root) {
           trackUnsubs.get(id)?.();
           trackUnsubs.delete(id);
           const c = await local.get('cases', id);
-          if (c?._sync?.source === 'cloud') await Promise.all([local.delete('cases', id), local.deleteByCase('tracks', id)]);
+          if (stash.has(id)) await release(id);
+          else if (c?._sync?.source === 'cloud' && !(HELD && c._localEdit)) await Promise.all([local.delete('cases', id), local.deleteByCase('tracks', id)]);
           scheduleRefresh();
           continue;
         }
-        const entry = caseCache.get(id) || { routes: new Map() };
+        const entry = caseCache.get(id) || { routes: null };
         entry.data = decode(ch.doc.data());
         caseCache.set(id, entry);
         listenRoutes(id);
         listenTracks(id);
         await writeMirror(id, root);
       }
+      if (!snap.metadata.fromCache) await checkPhone(root, new Set(snap.docs.map((d) => d.id))).catch((e) => log.warn('同步', '核對手機上的案件失敗', e.message));
       if (!snap.metadata.fromCache && state.status !== 'synced') {
         setState({ status: 'synced', error: null, lastSync: new Date().toISOString() });
         kv.set('cloudLast', { email: email(), at: new Date().toISOString() }).catch(() => {});
@@ -358,8 +597,22 @@ function startCaseListener(root) {
   );
 }
 
-function handleError(err) {
-  if (err.code === 'permission-denied') {
+async function handleError(err) {
+  if (err.code === 'permission-denied' && (HELD || (await notChecked()))) {
+    // 換專案還沒核對完：可能只是選錯帳號或名單漏了，手機資料都留著
+    const mail = email();
+    if (!mail) return; // 已經處理過
+    if (HELD) {
+      log.warn('同步', '舊雲端沒有這個帳號的權限，保留手機資料', mail);
+      stopListeners();
+      return setState({ status: 'denied', error: '雲端已更換，請按「切換」再重新登入' });
+    }
+    await keepAndSignOut(`${mail} 不在成員名單內，已登出，手機上的資料都還在。請改用登記過的 Gmail，或請管理員把這個帳號加入名單`);
+  } else if (err.code === 'permission-denied' && TESTERS_ONLY) {
+    log.warn('同步', '測試站沒有權限，自動登出', email());
+    gateMsg = `${email() || '這個帳號'} 不能使用這個網址，已自動登出`;
+    signOut({ wipe: false }); // 只擋登入，不清手機資料：可能只是選錯帳號
+  } else if (err.code === 'permission-denied') {
     log.warn('同步', '沒有權限讀取案件，可能已被移出成員名單或學員帳號到期', email());
     setState({ status: 'denied', error: isTrainee() ? '學員帳號已到期或已被移除，請洽管理員' : '你的帳號不在成員名單內，請把 Gmail 告訴管理員' });
     stopListeners();
@@ -382,7 +635,7 @@ function saveGoogleName(me, saved) {
     if (Array.from(name + ch).length > 30) break;
     name += ch;
   }
-  if (!name || name === saved || googleNameTried) return;
+  if (!name || name === saved || googleNameTried || HELD) return;
   googleNameTried = true;
   setDoc(doc(fs, 'members', me), { googleName: name }, { merge: true }).catch((e) => log.warn('成員', '記錄 Google 名字失敗', e.message));
 }
@@ -391,13 +644,23 @@ function startListeners() {
   stopListeners();
   const me = email();
   setState({ status: 'connecting' });
-  if (me === OWNER_EMAIL) setState({ role: 'admin' });
+  if (me === OWNER_EMAIL) setState({ role: 'admin', tester: true });
   memberUnsub = onSnapshot(
     doc(fs, 'members', me),
+    // 測試站：手機快取裡沒有測試人員標記時，要等伺服器確認（資料沒變也要通知）才能判斷
+    { includeMetadataChanges: TESTERS_ONLY },
     (snap) => {
       const role = me === OWNER_EMAIL ? 'admin' : snap.exists() ? snap.data().role : null;
       if (!role && !snap.metadata.fromCache) return handleError({ code: 'permission-denied' });
-      if (role) setState({ role });
+      if (TESTERS_ONLY && !isTester(me, snap.data(), OWNER_EMAIL)) {
+        // 只擋畫面、停止同步，不清手機資料
+        if (role && !snap.metadata.fromCache) {
+          stopCaseListeners();
+          setState({ role: null, tester: false });
+        }
+        return;
+      }
+      if (role) setState({ role, tester: true });
       if (role) switchRoot();
       myMember = snap.exists() ? snap.data() : null;
       if (snap.exists() && !snap.metadata.fromCache) saveGoogleName(me, snap.data().googleName);
@@ -419,11 +682,14 @@ export function start(appState) {
       kv.del('cloudLast').catch(() => {});
     }
     knownRoot = (await kv.get('mirrorRoot').catch(() => null)) || null;
-    setState({ user, role: null, status: user ? 'connecting' : 'signed-out', error: null, practice: !!(await kv.get('practice').catch(() => false)) });
+    setState({ user, role: null, status: user ? 'connecting' : 'signed-out', error: null, authKnown: true, tester: null, practice: !!(await kv.get('practice').catch(() => false)) });
+    if (user) gateMsg = '';
+    if (user) kv.del('needRelogin').then(emit).catch(() => {});
     if (user) startListeners();
     else stopListeners();
   });
   window.addEventListener('online', () => {
+    flushCarry();
     if (state.user) maybeUploadLogs(true);
   });
   finishRedirect();
@@ -432,7 +698,7 @@ export function start(appState) {
     if (!e.persisted || !readPending()) return;
     const pending = readPending();
     clearPending();
-    loginMsg = '登入沒有完成，請再按一次「以 Google 登入」';
+    loginMsg = `登入沒有完成，請再按一次「${LOGIN_BTN}」`;
     log.warn('登入', '登入沒有完成（從 Google 頁返回）', `${Math.round((Date.now() - pending.at) / 1000)} 秒前按登入・${loginEnv()}`);
     emit();
   });
@@ -449,18 +715,36 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 // 要改路線時用 routeChange 指明：{ set: 路線 }、{ remove: id }，或匯入備份用的 'all'（見 planRoutes）。
 // 還沒上過雲端的案件，第一次上傳會連同路線整份寫上去。
 export async function saveAndUpload(c, routeChange) {
+  const prev = (await local.get('cases', c.id)) || {};
+  // 還沒上過雲端的案件（只在這支手機、或舊版 Drive 來的）一律整份上傳
+  const fromCloud = prev._sync?.source === 'cloud' && prev._sync?.updatedAt;
+  // 路線：雲端只動 routeChange 指明的；存回本機的（包含下面只存手機的情況）以手機目前的為底，不用 c 裡開頁時的舊路線
+  const plan = planRoutes({ current: prev.id ? prev.routes || [] : undefined, next: c.routes, fromCloud, change: routeChange });
+  c = { ...c, routes: plan.routes };
   if (!state.user) {
-    await local.put('cases', c);
+    await local.put('cases', { ...c, _sync: prev._sync, _localEdit: true });
     return { uploaded: false, reason: '尚未登入，只存在這支手機。登入後請重新儲存' };
   }
   // 角色還沒讀到前不知道該寫正式還是練習資料，先只存手機
   if (!state.role) {
-    await local.put('cases', c);
+    await local.put('cases', { ...c, _sync: prev._sync, _localEdit: true });
     return { uploaded: false, reason: '還在確認帳號權限，已存在手機。連上雲端後請再儲存一次' };
   }
   const errors = validateCase(c);
   if (errors.length) return { uploaded: false, reason: errors.join('；') };
-  const prev = (await local.get('cases', c.id)) || {};
+  if (HELD) {
+    await local.put('cases', { ...c, _sync: prev._sync, _localEdit: true, updatedAt: new Date().toISOString(), updatedBy: email() });
+    return { uploaded: false, reason: '雲端已更換，先存在這支手機。連上網路、切換並重新登入後會核對' };
+  }
+  // 剛換雲端、這個案件還沒從新雲端讀到：先存手機並更新備份，核對時才不會用舊的蓋掉
+  const unread = casesRoot() === 'cases' && prev._sync?.source === 'cloud' && (prev._sync.root || 'cases') === 'cases' && !caseCache.get(c.id)?.data;
+  if (unread && (await notChecked())) {
+    const mine = { ...c, _sync: prev._sync, _localEdit: true, updatedAt: new Date().toISOString(), updatedBy: email() };
+    await local.put('cases', mine);
+    await restash(mine);
+    stash.add(c.id);
+    return { uploaded: false, reason: '還在和新雲端核對，先存在這支手機。核對後如果和雲端不同，會另存一份' };
+  }
   // 不同一份的案件不上傳：練習模式下，手機上原本就有、還沒上傳的案件（多半是正式案件）不能送進練習資料；
   // 從另一份鏡像來的也一樣（切換中晚到的）
   const root = casesRoot();
@@ -470,17 +754,13 @@ export async function saveAndUpload(c, routeChange) {
   }
   const body = stripLocal(c);
   const writes = [];
-  // 還沒上過雲端的案件（只在這支手機、或舊版 Drive 來的）一律整份上傳
-  const fromCloud = prev._sync?.source === 'cloud' && prev._sync?.updatedAt;
   if (!fromCloud || !same(body, stripLocal(prev))) {
     writes.push(setDoc(doc(fs, root, c.id), encode({ ...body, updatedAt: new Date().toISOString(), updatedBy: email() })));
   }
-  // 路線：雲端只動 routeChange 指明的；存回本機的以目前鏡像為底，不用 c 裡開頁時的舊路線
-  const plan = planRoutes({ current: prev.id ? prev.routes || [] : undefined, next: c.routes, fromCloud, change: routeChange });
   for (const r of plan.write) writes.push(setDoc(doc(fs, root, c.id, 'routes', r.id), encode({ ...r, created: r.created || new Date().toISOString(), by: r.by || email() })));
   for (const id of plan.remove) writes.push(deleteDoc(doc(fs, root, c.id, 'routes', id)));
 
-  await local.put('cases', { ...c, routes: plan.routes, _sync: { source: 'cloud', root, updatedAt: fromCloud ? prev._sync.updatedAt : null } });
+  await local.put('cases', { ...c, _sync: { source: 'cloud', root, updatedAt: fromCloud ? prev._sync.updatedAt : null, stamp: prev._sync?.stamp } });
   const name = c.meta?.name || c.id;
   if (!writes.length) return { uploaded: true };
   // 離線時 Firestore 會排隊，不等伺服器回應
@@ -534,10 +814,20 @@ export async function shareTrack(t) {
   return r;
 }
 
+// 已分享的航跡在沿用舊專案時不能改也不能刪：舊專案不收，留到之後才送又可能動到別人的
+const HELD_TRACK = '雲端已更換，請先切換並登入，再修改或刪除已分享的航跡';
+// 換雲端前就改過、還沒補傳的航跡：改在同一份，不要被舊的蓋回去
+async function carriedTrack(t, data, opts) {
+  if (!(await remember([casesRoot(), t.caseId, 'tracks', t.cloudId], data, opts))) return false;
+  flushCarry();
+  return true;
+}
+
 // 航跡顏色：已分享的改雲端那份（全隊一起換），只在這支手機的改本機
 export async function setTrackColor(t, color) {
+  if (HELD && t.cloudId) return { uploaded: false, reason: HELD_TRACK };
   await local.put('tracks', { ...t, color });
-  if (!t.cloudId) return { uploaded: true };
+  if (!t.cloudId || (await carriedTrack(t, { color }, { merge: true }))) return { uploaded: true };
   const r = await settle(setDoc(doc(fs, casesRoot(), t.caseId, 'tracks', t.cloudId), { color }, { merge: true }), `航跡「${t.name}」顏色`);
   if (r.denied) await local.put('tracks', t);
   return r;
@@ -545,8 +835,9 @@ export async function setTrackColor(t, color) {
 
 // 航跡的隊伍與日期：已分享的改雲端那份（全隊同步），只在這支手機的改本機
 export async function setTrackTags(t, { team, date }) {
+  if (HELD && t.cloudId) return { uploaded: false, reason: HELD_TRACK };
   await local.put('tracks', { ...t, team, date });
-  if (!t.cloudId) return { uploaded: true };
+  if (!t.cloudId || (await carriedTrack(t, { team, date }, { merge: true }))) return { uploaded: true };
   const r = await settle(setDoc(doc(fs, casesRoot(), t.caseId, 'tracks', t.cloudId), { team, date }, { merge: true }), `航跡「${t.name}」隊伍與日期`);
   if (r.denied) await local.put('tracks', t);
   return r;
@@ -554,6 +845,8 @@ export async function setTrackTags(t, { team, date }) {
 
 export async function deleteTrack(t) {
   if (!t.cloudId) return local.delete('tracks', t.id);
+  if (HELD) throw new Error(HELD_TRACK);
+  if (await carriedTrack(t, null, { remove: true })) return local.delete('tracks', t.id);
   const write = deleteDoc(doc(fs, casesRoot(), t.caseId, 'tracks', t.cloudId));
   await local.delete('tracks', t.id);
   const r = await settle(write, `刪除航跡「${t.name}」`);
@@ -585,7 +878,7 @@ async function deviceId() {
 }
 
 export async function maybeUploadLogs(force = false) {
-  if (!state.user || !navigator.onLine) return;
+  if (!state.user || HELD || !navigator.onLine || (TESTERS_ONLY && !state.tester)) return;
   if (!force && Date.now() - lastLogUpload < 10 * 60 * 1000) return;
   lastLogUpload = Date.now();
   try {
@@ -622,6 +915,7 @@ export async function setMember(mail, data) {
   const id = mail.trim().toLowerCase();
   const body = { role: data.role, name: data.name || '', addedBy: email(), addedAt: new Date().toISOString() };
   if (data.role === 'trainee' && data.expiresAt) body.expiresAt = data.expiresAt;
+  if (data.tester) body.tester = true; // 測試人員標記（舊網址用），改角色時保留
   if (data.googleName) body.googleName = data.googleName; // 改角色時保留對方登入時記下的 Google 名字
   await setDoc(doc(fs, 'members', id), body);
   log.info('成員', `${{ admin: '設為管理員', member: '加入成員', trainee: '加入學員' }[data.role] || '更新成員'}：${id}`);
@@ -746,9 +1040,16 @@ export function bindCloudCard(card, onDone) {
   });
   card.querySelector('#practiceToggle')?.addEventListener('change', async (e) => {
     const on = e.currentTarget.checked;
-    e.currentTarget.disabled = true;
-    await setPractice(on);
-    toast(on ? '已切換到練習資料' : '已切回正式案件');
+    const box = e.currentTarget;
+    box.disabled = true;
+    try {
+      await setPractice(on);
+      toast(on ? '已切換到練習資料' : '已切回正式案件');
+    } catch (err) {
+      box.checked = !on;
+      box.disabled = false;
+      toast(err.message, 5000);
+    }
   });
   card.querySelector('#cloudSync')?.addEventListener('click', async (e) => {
     const btn = e.currentTarget;
