@@ -1,4 +1,4 @@
-// 案件編輯器：用表單填寫案件，存到本機或下載 JSON 上傳到 Drive。
+// 案件編輯器：用表單填寫案件，存到本機並上傳到雲端。
 // 表單由下方 SECTIONS 描述產生，要加欄位只需改這份描述。
 
 import { esc, toast, confirmBox } from '../ui.js';
@@ -503,7 +503,7 @@ export async function render(el, app) {
       const r = await saveAndUpload({ ...out, routes: original?.routes || [] });
       await kv.del(DRAFT_KEY);
       await app.select(out.id);
-      toast(r.uploaded ? '已儲存並上傳到 Drive' : r.reason, r.uploaded ? 2400 : 6000);
+      toast(r.uploaded ? '已儲存並上傳' : r.reason, r.uploaded ? 2400 : 6000);
       if (backTo) location.hash = `#/summary?at=${encodeURIComponent(backTo)}`;
       else app.go('summary');
     }

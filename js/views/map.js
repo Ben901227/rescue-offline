@@ -3,7 +3,7 @@ import { icon } from '../icons.js';
 import { db } from '../db.js';
 import { wgs84ToTwd97, parseCoordinate } from '../lib/twd97.js';
 import { toGpx, mergeTracks } from '../lib/gpx.js';
-import { routeLength, ROUTE_COLORS } from '../lib/route.js';
+import { routeLength, ROUTE_COLORS, applyRouteChange } from '../lib/route.js';
 import { validateCase, caseStatus } from '../lib/caseSchema.js';
 import { saveAndUpload, shareTrack, deleteTrack, setTrackColor, setTrackTags, email, isAdmin, state as cloud, onChange as onCloudChange } from '../cloud.js';
 import { listPhotos, personLabel, photoImg, sensLabel, openLightbox, releaseUrls, pickAndUpload } from '../photos.js';
@@ -186,7 +186,7 @@ export async function render(el, app) {
     return b.isValid();
   }
 
-  // 搜救路線（存在案件 JSON 的 routes，儲存時上傳 Drive 與全隊共享）
+  // 搜救路線（存在案件 JSON 的 routes，儲存時上傳雲端與全隊共享）
   const routeById = {};
   let drawing = null; // 規劃中的路線 { id, points: [[lat, lng]], base }
   function drawRoutes() {
@@ -412,18 +412,19 @@ export async function render(el, app) {
         points: drawing.points,
         updated: new Date().toISOString(),
       };
-      await saveRoutes((routes) => (routes.some((r) => r.id === route.id) ? routes.map((r) => (r.id === route.id ? route : r)) : [...routes, route]));
+      await saveRoute({ set: route });
       closeSheet();
       stopDrawing();
     };
   };
 
-  async function saveRoutes(change) {
+  // change：{ set: 路線 } 或 { remove: id }，只上傳這一條
+  async function saveRoute(change) {
     const raw = await db.get('cases', c.id);
-    const next = { ...raw, routes: change(raw.routes || []) };
+    const next = { ...raw, routes: applyRouteChange(raw.routes || [], change) };
     const errors = validateCase(next);
     if (errors.length) return toast(errors.join('；'), 5000);
-    const r = await saveAndUpload(next);
+    const r = await saveAndUpload(next, change);
     await app.reload();
     c = app.current;
     toast(r.uploaded ? '路線已儲存並上傳' : r.reason, r.uploaded ? 2400 : 6000);
@@ -448,7 +449,7 @@ export async function render(el, app) {
       const id = ev.currentTarget.dataset.routeDel;
       if (!(await confirmBox('刪除這條路線？全隊同步後都會移除。'))) return;
       map.closePopup();
-      await saveRoutes((routes) => routes.filter((r) => r.id !== id));
+      await saveRoute({ remove: id });
       drawRoutes();
     });
     node.querySelector('[data-del-point]')?.addEventListener('click', async (ev) => {

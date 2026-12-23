@@ -184,7 +184,7 @@ export async function importBackup(data, onProgress) {
     const ids = new Set(routes.map((r) => r.id));
     routes = [...routes, ...(((await local.get('cases', caseData.id)) || {}).routes || []).filter((r) => !ids.has(r.id))];
   }
-  const r = await saveAndUpload({ ...caseData, routes });
+  const r = await saveAndUpload({ ...caseData, routes }, 'all');
   // 路線以檔案為準：這支手機上沒有這個案件時，saveAndUpload 不知道雲端原本有哪些路線，這裡補刪檔案裡沒有的
   if (r.uploaded && routesComplete && state.user && navigator.onLine) {
     try {

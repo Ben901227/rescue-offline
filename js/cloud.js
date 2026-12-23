@@ -17,6 +17,7 @@ import { encode, decode } from './lib/fsCodec.js';
 import { slimTracks, pointCount } from './lib/gpx.js';
 import { planImport, writeEach, MAX_BATCH } from './lib/memberImport.js';
 import { pickName } from './lib/people.js';
+import { planRoutes } from './lib/route.js';
 import { APP_VERSION, APP_CHANNEL } from './version.js';
 import * as log from './log.js';
 import {
@@ -444,8 +445,10 @@ const stripLocal = (c) => {
 };
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-// 存案件（含路線差異）。沿用舊介面：auth 參數已不需要
-export async function saveAndUpload(c) {
+// 存案件。已經在雲端的案件預設不動路線：c.routes 可能是開頁時讀的，拿來比對會刪掉隊友剛新增的。
+// 要改路線時用 routeChange 指明：{ set: 路線 }、{ remove: id }，或匯入備份用的 'all'（見 planRoutes）。
+// 還沒上過雲端的案件，第一次上傳會連同路線整份寫上去。
+export async function saveAndUpload(c, routeChange) {
   if (!state.user) {
     await local.put('cases', c);
     return { uploaded: false, reason: '尚未登入，只存在這支手機。登入後請重新儲存' };
@@ -472,15 +475,12 @@ export async function saveAndUpload(c) {
   if (!fromCloud || !same(body, stripLocal(prev))) {
     writes.push(setDoc(doc(fs, root, c.id), encode({ ...body, updatedAt: new Date().toISOString(), updatedBy: email() })));
   }
-  // 路線：只寫有變動的、刪掉這次被移除的（別人新增、本機還沒收到的不受影響）
-  const prevRoutes = new Map((prev.routes || []).map((r) => [r.id, r]));
-  for (const r of c.routes || []) {
-    if (!fromCloud || !same(r, prevRoutes.get(r.id))) writes.push(setDoc(doc(fs, root, c.id, 'routes', r.id), encode({ ...r, created: r.created || new Date().toISOString(), by: r.by || email() })));
-    prevRoutes.delete(r.id);
-  }
-  for (const id of prevRoutes.keys()) writes.push(deleteDoc(doc(fs, root, c.id, 'routes', id)));
+  // 路線：雲端只動 routeChange 指明的；存回本機的以目前鏡像為底，不用 c 裡開頁時的舊路線
+  const plan = planRoutes({ current: prev.id ? prev.routes || [] : undefined, next: c.routes, fromCloud, change: routeChange });
+  for (const r of plan.write) writes.push(setDoc(doc(fs, root, c.id, 'routes', r.id), encode({ ...r, created: r.created || new Date().toISOString(), by: r.by || email() })));
+  for (const id of plan.remove) writes.push(deleteDoc(doc(fs, root, c.id, 'routes', id)));
 
-  await local.put('cases', { ...c, _sync: { source: 'cloud', root, updatedAt: fromCloud ? prev._sync.updatedAt : null } });
+  await local.put('cases', { ...c, routes: plan.routes, _sync: { source: 'cloud', root, updatedAt: fromCloud ? prev._sync.updatedAt : null } });
   const name = c.meta?.name || c.id;
   if (!writes.length) return { uploaded: true };
   // 離線時 Firestore 會排隊，不等伺服器回應
