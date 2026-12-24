@@ -2,11 +2,11 @@
 // 真正的權限檢查在 firestore.rules；這裡只是不讓非管理員看到操作介面。
 import { esc, toast, copyText, pickFile, sheet, closeSheet, confirmBox } from '../ui.js';
 import { icon } from '../icons.js';
-import { state, isAdmin, listMembers, setMember, removeMember, addMembers, listLogs, clearPractice } from '../cloud.js';
+import { state, isAdmin, listMembers, setMember, removeMember, addMembers, listLogs, newerLogs, logText, clearPractice } from '../cloud.js';
 import { parseMemberText, planImport, decodeMemberFile, MAX_BATCH, NOT_SENT, batchSummary } from '../lib/memberImport.js';
 import { runImport } from './backup.js';
 import { fmtStamp } from '../lib/logFormat.js';
-import { memberMatches, countByRole, logErrorCount, logMatches, countLogs, paginate } from '../lib/adminLists.js';
+import { memberMatches, countByRole, logErrors, logScope, loadMoreLogs, logMatches, countLogs, paginate } from '../lib/adminLists.js';
 
 const ROLE = { admin: '管理員', member: '隊員', trainee: '學員' };
 const pad = (n) => String(n).padStart(2, '0');
@@ -75,12 +75,14 @@ export async function render(el, app) {
         <input type="search" id="logSearch" placeholder="搜尋帳號、手機型號或版本" aria-label="搜尋使用記錄">
         <div class="seg" role="group" aria-label="篩選使用記錄" id="logFilter"></div>
       </div>
+      <p class="muted small" id="logScope" style="margin-top:8px" aria-live="polite" hidden></p>
       <ul class="member-list" id="logs" style="margin-top:4px"><li class="muted">讀取中…</li></ul>
       <nav class="pager" id="logPager" aria-label="使用記錄分頁" hidden>
         <button type="button" class="btn small" data-step="-1">上一頁</button>
         <span class="small" aria-live="polite"></span>
         <button type="button" class="btn small" data-step="1">下一頁</button>
       </nav>
+      <div class="btn-row" id="logMoreRow" style="margin-top:10px" hidden><button type="button" class="btn" id="logMore">載入更多</button></div>
     </section>
     <section class="card">
       <h2>匯出案件備份</h2>
@@ -187,8 +189,8 @@ export async function render(el, app) {
   };
   onPager(root.querySelector('#memPager'), memState, renderMembers);
 
-  // 使用記錄：同樣讀一次，搜尋、篩選（有錯誤、7 天內）、分頁
-  const logState = { logs: null, q: '', filter: 'all', page: 1, error: '' };
+  // 使用記錄：先讀最近更新的一批，其餘按「載入更多」；搜尋、篩選（有錯誤、7 天內）、分頁都在已讀的裡面做
+  const logState = { logs: null, cursor: null, more: false, cached: false, q: '', filter: 'all', page: 1, error: '' };
   const LOG_FILTERS = [['all', '全部'], ['errors', '有錯誤'], ['week', '7 天內']];
   const renderLogs = () => {
     const ul = root.querySelector('#logs');
@@ -200,6 +202,10 @@ export async function render(el, app) {
       LOG_FILTERS.map(([k, label]) => `<button type="button" class="btn small" data-lfilter="${k}" aria-pressed="${k === logState.filter}">${label} ${counts[k]}</button>`).join('')
     );
     root.querySelector('#logSearch').closest('.list-tools').hidden = !!logState.error;
+    const scope = root.querySelector('#logScope');
+    scope.textContent = logState.error ? '' : logScope({ total: logState.logs.length, more: logState.more, cached: logState.cached });
+    scope.hidden = !scope.textContent;
+    root.querySelector('#logMoreRow').hidden = !!logState.error || !logState.more;
     if (logState.error) {
       ul.innerHTML = `<li class="muted">讀不到使用記錄：${esc(logState.error)}</li>`;
       nav.hidden = true;
@@ -210,32 +216,53 @@ export async function render(el, app) {
     ul.innerHTML = pg.total
       ? pg.items
           .map((l) => {
-            const n = logErrorCount(l.text);
+            const n = logErrors(l);
             return `<li><div style="flex:1;min-width:0"><b>${esc((l.account || '').split('@')[0])}</b> <span class="muted small">${esc(l.device || '')}</span>
                 <br><span class="muted small">${esc(l.version || '')}・${l.updatedAt ? fmtStamp(l.updatedAt) : ''}・</span><span class="small nowrap ${n ? 'log-err-count' : 'muted'}">${n} 個錯誤</span></div>
                 <button type="button" class="btn small" data-log="${esc(l.id)}">查看</button></li>`;
           })
           .join('')
-      : `<li class="muted">${logState.logs.length ? '沒有符合的記錄' : '還沒有任何手機上傳記錄'}</li>`;
+      : `<li class="muted">${logState.logs.length ? '沒有符合的記錄' : logState.cached ? '沒有存在這支手機的記錄' : '還沒有任何手機上傳記錄'}</li>`;
     drawPager(nav, pg, '筆');
   };
   const drawLogs = async () => {
     try {
-      logState.logs = await listLogs();
+      Object.assign(logState, await listLogs());
       logState.error = '';
     } catch (e) {
       logState.error = e.message;
     }
     renderLogs();
   };
-  root.querySelector('#logs').onclick = (e) => {
+  root.querySelector('#logMore').onclick = async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = '載入中…';
+    try {
+      Object.assign(logState, await loadMoreLogs(logState, { older: listLogs, newer: newerLogs }));
+      renderLogs();
+    } catch (err) {
+      toast(`載入失敗：${navigator.onLine ? err.message : '需要網路'}`, 5000);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '載入更多';
+    }
+  };
+  root.querySelector('#logs').onclick = async (e) => {
     const id = e.target.closest('[data-log]')?.dataset.log;
     const l = logState.logs?.find((x) => x.id === id);
     if (!l) return;
     const s = sheet(`<h2>${esc(l.account)}</h2><p class="muted small">${esc(l.device)}・${esc(l.version)}</p>
-          <pre class="log-text">${esc(l.text)}</pre>
-          <div class="btn-row" style="margin-top:10px"><button class="btn primary" id="cpLog">複製</button></div>`);
-    s.querySelector('#cpLog').onclick = () => copyText(l.text);
+          <div id="logBody"><p class="muted">讀取中…</p></div>`);
+    const body = s.querySelector('#logBody');
+    try {
+      const { text, note } = await logText(l, logState.cached);
+      body.innerHTML = `${note ? `<p class="small log-err-count">${esc(note)}</p>` : ''}<pre class="log-text">${esc(text)}</pre>
+          <div class="btn-row" style="margin-top:10px"><button class="btn primary" id="cpLog">複製</button></div>`;
+      body.querySelector('#cpLog').onclick = () => copyText(text);
+    } catch (err) {
+      body.innerHTML = `<p class="muted">讀不到記錄內容：${esc(navigator.onLine ? err.message : '需要網路')}</p>`;
+    }
   };
   root.querySelector('#logSearch').addEventListener('input', (e) => {
     logState.q = e.target.value;

@@ -213,6 +213,7 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline-offs
   *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; scroll-behavior: auto !important; }
 }
 .btn-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.btn-row[hidden] { display: none; }
 .btn-row .btn { flex: 1 1 auto; }
 .tel { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
 .tel:first-of-type { border-top: 0; }

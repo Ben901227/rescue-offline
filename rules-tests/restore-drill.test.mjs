@@ -2,7 +2,7 @@
 // 用虛構案件走一遍 App 真正的「匯出全部案件 → 雲端清空 → 換一台裝置匯入」，核對路線、航跡、握手範圍、照片的筆數與內容。
 // js/caseBackup.js 與 js/cloud.js 都是原本的程式；只把打包好的 Firebase 換成連本機模擬器的版本、IndexedDB 換成記憶體，
 // 所以不會連到任何雲端專案。
-import { test, before, after, beforeEach } from 'node:test';
+import { test, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
@@ -29,6 +29,12 @@ const memoryDb = {
     table(n).set(key, structuredClone(k == null ? { ...v, id: key } : v));
     return key;
   },
+  update: async (n, k, fn) => {
+    const next = fn(structuredClone(table(n).get(k)));
+    if (next === undefined) return false;
+    table(n).set(k, structuredClone(next));
+    return true;
+  },
   delete: async (n, k) => void table(n).delete(k),
   byCase: async (n, id) => structuredClone([...table(n).values()].filter((x) => x.caseId === id)),
   deleteByCase: async (n, id) => table(n).forEach((x, k) => x.caseId === id && table(n).delete(k)),
@@ -42,7 +48,7 @@ registerHooks({
       return stub(`
         export * from ${JSON.stringify(import.meta.resolve('firebase/firestore'))};
         const none = () => {};
-        export const initializeApp = none, initializeAuth = none, indexedDBLocalPersistence = null, signInWithCredential = none, onAuthStateChanged = none, signOut = none;
+        export const initializeApp = none, initializeAuth = none, indexedDBLocalPersistence = null, signInWithCredential = none, onAuthStateChanged = (auth, cb) => void (globalThis.__drill.signedIn = cb), signOut = none;
         export const GoogleAuthProvider = {};
         export const initializeFirestore = () => globalThis.__drill.fs;
         export const persistentLocalCache = none, persistentMultipleTabManager = none;`);
@@ -67,6 +73,8 @@ define('setTimeout', (fn, ms, ...a) => {
   return t;
 });
 define('window', new EventTarget());
+define('addEventListener', window.addEventListener.bind(window));
+define('document', { getElementById: () => ({}), querySelector: () => null, querySelectorAll: () => [] }); // toast 會用到
 define('matchMedia', () => ({ matches: false }));
 
 // ---- 虛構資料 ----
@@ -98,7 +106,7 @@ function cloudCases() {
   };
 }
 
-let env, app;
+let env, app, cloud;
 const raw = (fn) => env.withSecurityRulesDisabled((ctx) => fn(ctx.firestore()));
 const addAdmin = () => raw((db) => setDoc(doc(db, 'members', ADMIN), { role: 'admin' }));
 const wipeCloud = async () => {
@@ -158,6 +166,12 @@ async function syncDevice() {
   for (const c of Object.values(await readCloud())) await memoryDb.put('cases', { ...c.body, routes: Object.values(c.subs.routes), _sync: { source: 'cloud', root: 'cases', updatedAt: c.body.updatedAt } });
 }
 
+// 案件還在雲端時，App 匯入前會先等即時同步讀到雲端現在的路線：用 App 真正的登入與監聽
+async function syncLive(id) {
+  await globalThis.__drill.signedIn({ email: ADMIN });
+  assert.equal(await cloud.freshRoutes(id), true, '即時同步沒有讀到雲端的路線');
+}
+
 // 選檔案 → 逐案檢查 → 匯入，和「匯入案件 JSON」同樣的步驟
 async function importFile({ name, blob }) {
   const results = [];
@@ -177,11 +191,13 @@ before(async () => {
   });
   globalThis.__drill = { db: memoryDb, fs: env.authenticatedContext(ADMIN, { email: ADMIN, email_verified: true }).firestore() };
   app = await import('../js/caseBackup.js');
-  const cloud = await import('../js/cloud.js');
-  Object.assign(cloud.state, { user: { email: ADMIN }, role: 'admin', status: 'synced' });
+  cloud = await import('../js/cloud.js');
+  cloud.start({ reload: async () => {} });
 });
 after(() => env.cleanup());
+afterEach(() => globalThis.__drill.signedIn(null)); // 停止監聽，免得清空雲端時被當成移出名單
 beforeEach(async () => {
+  Object.assign(cloud.state, { user: { email: ADMIN }, role: 'admin', status: 'synced' });
   wipeDevice();
   await wipeCloud();
   await seed();
@@ -228,7 +244,7 @@ test('覆蓋還在雲端的案件：案件與路線回到備份當時，附帶�
     await setDoc(c('photos', 'p1'), { caption: '備份後改的說明' }, { merge: true });
     await setDoc(c('photos', 'p9'), photo({ caption: '備份後才加的' }));
   });
-  await syncDevice(); // 匯入前先同步完成，App 才知道雲端哪些內容和檔案不同
+  await syncLive(id); // 匯入前先同步完成，App 才知道雲端哪些內容和檔案不同
   const [r] = await importFile(file);
   assert.deepEqual([r.parts.photos.added, r.parts.photos.skipped], [1, 2]);
   const now = (await readCloud())[id];
@@ -258,7 +274,7 @@ test('只補回不見的附件：先匯出現況，匯入舊備份，再匯入�
     await deleteDoc(c('photos', 'p2'));
     await deleteDoc(c('tracks', 't1'));
   });
-  await syncDevice();
+  await syncLive(id);
   const before = (await readCloud())[id];
   const current = await app.exportCase(id);
   assert.deepEqual(current.missing, []);
