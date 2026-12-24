@@ -613,3 +613,17 @@ input[type="search"] { -webkit-appearance: none; appearance: none; }
 .tour-item b { font-size: 1rem; }
 .tour-item .small { color: var(--muted); }
 .tour-group { font-size: .9rem; color: var(--muted); margin: 14px 0 0; }
+
+/* 人員名單、個人資料、登記活動 */
+.person-list { padding: 4px 16px; }
+.person-list > p { padding: 10px 0; }
+.person-row { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 8px 0; border-top: 1px solid var(--line); color: var(--text); text-decoration: none; }
+.person-row:first-child { border-top: 0; }
+.person-row .who { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+.pts { flex: none; font-weight: 700; font-variant-numeric: tabular-nums; }
+.voided .pt-name, .voided .pts { text-decoration: line-through; color: var(--muted); }
+.big-status .state.expired { color: var(--danger); }
+.banner.err { background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger); margin-top: 10px; }
+.plain-set { margin: 0; min-width: 0; }
+.plain-set:disabled { opacity: .6; }
+.pick-list { max-height: 45vh; overflow-y: auto; margin-top: 10px; border-top: 1px solid var(--line); }

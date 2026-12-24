@@ -225,7 +225,7 @@ export async function addActivity({ id, name, date, category, days }, personIds)
     } catch (e) {
       // 被拒絕的可能是上一次其實有送到（積分不能覆寫）：重讀一次，都在了就算成功
       if (e.code === 'permission-denied' && !(await todo()).length) break;
-      if (i) throw fail(`只登記了一部分，還沒完成。請再送一次，不會重複登記。（${e.message}）`, e.code);
+      if (i) throw Object.assign(fail(`只登記了一部分，還沒完成。請再送一次，不會重複登記。（${e.message}）`, e.code), { partial: true });
       throw e;
     }
   }

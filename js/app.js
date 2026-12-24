@@ -14,6 +14,7 @@ import * as casesettings from './views/casesettings.js';
 import * as directory from './views/directory.js';
 import * as report from './views/report.js';
 import * as backup from './views/backup.js';
+import * as people from './views/people.js';
 import { checkUpdate, applyUpdate } from './update.js';
 import * as cloud from './cloud.js';
 import { HELD } from './config.js';
@@ -23,7 +24,7 @@ import { startTour, openTourMenu } from './tour.js';
 import { toast, confirmBox } from './ui.js';
 import { holdUrls } from './photos.js';
 
-const views = { summary, map, gps, tasks, cases, settings, edit, admin, case: casesettings, list: directory, report, backup };
+const views = { summary, map, gps, tasks, cases, settings, edit, admin, case: casesettings, list: directory, report, backup, people: people.list, person: people.person, activity: people.activity };
 const viewEl = document.getElementById('view');
 
 const app = {
@@ -112,7 +113,7 @@ async function route({ keepScroll = false } = {}) {
   document.querySelectorAll('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tabName));
   active = views[name];
   if (!inPlace) window.scrollTo(0, 0);
-  if (!app.current && !['cases', 'gps', 'settings', 'edit', 'admin', 'list', 'report', 'backup'].includes(name)) {
+  if (!app.current && !['cases', 'gps', 'settings', 'edit', 'admin', 'list', 'report', 'backup', 'people', 'person', 'activity'].includes(name)) {
     viewEl.innerHTML = `<div class="card empty"><p>尚未選擇案件</p><a class="btn primary" href="#/list">選擇案件</a></div>`;
     return;
   }
@@ -121,7 +122,15 @@ async function route({ keepScroll = false } = {}) {
   putPhotos(photos, before, src); // 馬上畫好的頁面；要等資料的頁面在下面再放一次
   await done;
   if (seq === routeSeq) putPhotos(photos, before, src);
+  peopleNotice();
   if (keepScroll && seq === routeSeq) window.scrollTo(0, y); // 等待期間換頁或又重畫了，就不要動捲動位置
+}
+
+// 效期展延或快到期的提醒，放在首頁（摘要、案件目錄）最上面。重畫會清掉，所以每次畫好都放一次
+function peopleNotice() {
+  const seq = routeSeq;
+  if (active !== summary && active !== directory) return;
+  people.showHomeNotice(viewEl, () => seq === routeSeq).catch((e) => log.warn('人員', '讀取效期提醒失敗', e.code || e.message));
 }
 
 function updateNet() {
@@ -256,7 +265,8 @@ cloud.onChange((s) => {
   // 管理員頁面在角色讀到之前會先顯示沒有權限，角色確定後重畫
   const roleChanged = s.role !== lastRole;
   lastRole = s.role;
-  if (currentTab() === 'cases' || (roleChanged && ['report', 'admin', 'backup', 'settings'].includes(currentTab()))) route({ keepScroll: true });
+  if (currentTab() === 'cases' || (roleChanged && ['report', 'admin', 'backup', 'settings', 'people', 'person', 'activity'].includes(currentTab()))) route({ keepScroll: true });
+  else if (roleChanged) peopleNotice();
 });
 updateGate();
 cloud.start(app);
