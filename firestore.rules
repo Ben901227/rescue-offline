@@ -56,6 +56,88 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // ---------- 人員、活動、積分 ----------
+    // 名冊上每人一份，{pid} 是人員編號，不會變；帳號（members）用 personId 對到這裡。
+    // 所有有效搜救員都讀得到，所以只能放姓名、期別、分數；電話、Gmail、效期放 peoplePrivate
+    match /people/{pid} {
+      allow read: if isValid();
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(['name', 'cohort', 'note', 'points', 'periodPoints', 'updatedAt'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 60
+        && (request.resource.data.get('cohort', null) == null || request.resource.data.cohort is int);
+      allow delete: if isAdmin();
+    }
+
+    // 效期、電話、緊急聯絡人：本人（過期也可以）和幹部以上讀得到；本人只能改電話與緊急聯絡人
+    match /peoplePrivate/{pid} {
+      function okContact(d) {
+        return d.phone is string && d.phone.size() <= 20
+          && d.emergency is map && d.emergency.keys().hasOnly(['name', 'phone', 'relation'])
+          && d.emergency.get('name', '') is string && d.emergency.get('name', '').size() <= 60
+          && d.emergency.get('phone', '') is string && d.emergency.get('phone', '').size() <= 20
+          && d.emergency.get('relation', '') is string && d.emergency.get('relation', '').size() <= 60;
+      }
+      allow read: if isStaff() || myPid() == pid;
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin()
+        || (myPid() == pid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['phone', 'emergency'])
+          && okContact(request.resource.data));
+    }
+
+    // 保險用的個資：幹部和其他管理員也讀不到，只有本人和保險承辦人
+    match /insurance/{pid} {
+      allow read: if isInsurer() || myPid() == pid;
+      allow write: if isInsurer();
+    }
+
+    // 活動與積分：幹部以上登記。登記人、時間由規則核對，不能造假；之後不能改也不能刪，積分只能作廢
+    function okWork(d) {
+      return d.by == myEmail() && d.at == request.time
+        && d.name is string && d.name.size() > 0 && d.name.size() <= 100
+        && d.date is string && d.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && d.category in ['mission', 'official', 'coach', 'assistant', 'follow', 'retrain', 'support']
+        && d.days is int && d.days > 0 && d.days <= 60;
+    }
+    match /activities/{activityId} {
+      allow read: if isValid();
+      allow create: if isStaff()
+        && request.resource.data.keys().hasOnly(['name', 'date', 'category', 'days', 'by', 'at'])
+        && okWork(request.resource.data);
+    }
+    // 編號固定是「活動_人員」，同一場活動同一個人只會有一筆，重送也不會重複
+    match /points/{pointId} {
+      allow read: if isValid();
+      allow create: if isStaff()
+        && request.resource.data.keys().hasOnly(['personId', 'activityId', 'name', 'date', 'category', 'days', 'points', 'by', 'at', 'changedAt'])
+        && okWork(request.resource.data)
+        && pointId == request.resource.data.activityId + '_' + request.resource.data.personId
+        && request.resource.data.points is number
+        && request.resource.data.points > 0 && request.resource.data.points <= 200
+        && request.resource.data.changedAt == request.time;
+      // 作廢：只能一次，不能復原。後端靠 changedAt 找出要重算的人，所以一定要是伺服器時間
+      allow update: if isStaff()
+        && !('voidedAt' in resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['voidedAt', 'voidedBy', 'voidReason', 'changedAt'])
+        && request.resource.data.voidedAt == request.time
+        && request.resource.data.voidedBy == myEmail()
+        && request.resource.data.voidReason is string
+        && request.resource.data.voidReason.size() > 0 && request.resource.data.voidReason.size() <= 200
+        && request.resource.data.changedAt == request.time;
+    }
+
+    // 操作紀錄（改名冊、調整效期、作廢、結算、匯出）：只能新增，只有管理員看得到
+    match /audit/{id} {
+      allow read: if isAdmin();
+      allow create: if isStaff()
+        && request.resource.data.keys().hasOnly(['at', 'by', 'action', 'target', 'detail'])
+        && request.resource.data.by == myEmail()
+        && request.resource.data.at == request.time
+        && request.resource.data.action is string
+        && request.resource.data.action.size() > 0 && request.resource.data.action.size() <= 60;
+    }
+
     // 成員名單：文件 ID 是小寫 email
     match /members/{email} {
       allow read: if isAdmin() || (signedIn() && email == myEmail());

@@ -84,6 +84,11 @@ export async function render(el, app) {
       </nav>
     </section>
     <section class="card">
+      <h2>名冊、積分與效期</h2>
+      <p class="muted small">名冊和上面的成員名單不同：成員名單決定誰能登入，名冊記的是每個人的期別、積分和效期。</p>
+      <div class="btn-row" style="margin-top:10px"><a class="btn" href="#/people">人員名單、結算</a><a class="btn" href="#/activity">登記活動</a></div>
+    </section>
+    <section class="card">
       <h2>練習資料（上課用）</h2>
       <p class="muted small">學員看到和修改的都是另一份練習資料，和正式案件完全分開。想先準備上課用的範例案件，到「案件」頁打開「練習模式」再新增。上完課可以在這裡一次清空。</p>
       <div class="btn-row" style="margin-top:10px"><button type="button" class="btn danger" id="clearPractice">清空練習資料…</button></div>
