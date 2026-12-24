@@ -24,12 +24,13 @@ import { pickName } from './lib/people.js';
 import { sendLog, TEXT_MAX } from './lib/logUpload.js';
 import { APP_VERSION, APP_CHANNEL } from './version.js';
 import * as log from './log.js';
+import { openLog } from './lib/adminLists.js';
 import {
   initializeApp, initializeAuth, indexedDBLocalPersistence, GoogleAuthProvider, signInWithCredential, onAuthStateChanged, signOut as fbSignOut,
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager, CACHE_SIZE_UNLIMITED,
   doc, collection, getDoc, getDocs, getDocsFromServer, setDoc, deleteDoc, onSnapshot, serverTimestamp, query, orderBy,
   terminate, clearIndexedDbPersistence, Bytes,
-  writeBatch, limit, startAfter,
+  writeBatch, limit, startAfter, where,
 } from '../vendor/firebase/firebase.js';
 
 const fbApp = initializeApp(FIREBASE);
@@ -919,13 +920,14 @@ export async function listLogs(after = null) {
   };
 }
 
-// 一筆記錄的完整文字。舊格式的文字就在清單資料裡，不用再讀
-export async function logText(l) {
-  if (!l.split) return l.text || '';
-  const snap = await getDoc(doc(fs, 'logTexts', l.id));
-  if (!snap.exists()) throw new Error('雲端沒有這份記錄的內容');
-  return snap.data().text || '';
+// 更新時間在 since 以後的記錄（含），由新到舊。給「載入更多」補上剛上傳的手機
+export async function newerLogs(since) {
+  const snap = await getDocsFromServer(query(collection(fs, 'logs'), where('updatedAt', '>=', since), orderBy('updatedAt', 'desc')));
+  return snap.docs.map((d) => ({ ...d.data(), id: d.id }));
 }
+
+// 一筆記錄的完整文字：{ text, note }，note 是內容可能不是最新時的提示
+export const logText = (l, listCached) => openLog(l, { listCached, read: () => getDoc(doc(fs, 'logTexts', l.id)) });
 
 // ---------- 成員名單（管理員） ----------
 // fresh：一定向伺服器要最新名單（離線會丟錯），批次加入前用來避免蓋掉既有成員

@@ -2,11 +2,11 @@
 // 真正的權限檢查在 firestore.rules；這裡只是不讓非管理員看到操作介面。
 import { esc, toast, copyText, pickFile, sheet, closeSheet, confirmBox } from '../ui.js';
 import { icon } from '../icons.js';
-import { state, isAdmin, listMembers, setMember, removeMember, addMembers, listLogs, logText, clearPractice } from '../cloud.js';
+import { state, isAdmin, listMembers, setMember, removeMember, addMembers, listLogs, newerLogs, logText, clearPractice } from '../cloud.js';
 import { parseMemberText, planImport, decodeMemberFile, MAX_BATCH, NOT_SENT, batchSummary } from '../lib/memberImport.js';
 import { runImport } from './backup.js';
 import { fmtStamp } from '../lib/logFormat.js';
-import { memberMatches, countByRole, logErrors, logScope, logMatches, countLogs, paginate } from '../lib/adminLists.js';
+import { memberMatches, countByRole, logErrors, logScope, loadMoreLogs, logMatches, countLogs, paginate } from '../lib/adminLists.js';
 
 const ROLE = { admin: '管理員', member: '隊員', trainee: '學員' };
 const pad = (n) => String(n).padStart(2, '0');
@@ -239,9 +239,7 @@ export async function render(el, app) {
     btn.disabled = true;
     btn.textContent = '載入中…';
     try {
-      const r = await listLogs(logState.cursor);
-      const have = new Set(logState.logs.map((l) => l.id));
-      Object.assign(logState, { logs: [...logState.logs, ...r.logs.filter((l) => !have.has(l.id))], cursor: r.cursor || logState.cursor, more: r.more });
+      Object.assign(logState, await loadMoreLogs(logState, { older: listLogs, newer: newerLogs }));
       renderLogs();
     } catch (err) {
       toast(`載入失敗：${navigator.onLine ? err.message : '需要網路'}`, 5000);
@@ -258,8 +256,8 @@ export async function render(el, app) {
           <div id="logBody"><p class="muted">讀取中…</p></div>`);
     const body = s.querySelector('#logBody');
     try {
-      const text = await logText(l);
-      body.innerHTML = `<pre class="log-text">${esc(text)}</pre>
+      const { text, note } = await logText(l, logState.cached);
+      body.innerHTML = `${note ? `<p class="small log-err-count">${esc(note)}</p>` : ''}<pre class="log-text">${esc(text)}</pre>
           <div class="btn-row" style="margin-top:10px"><button class="btn primary" id="cpLog">複製</button></div>`;
       body.querySelector('#cpLog').onclick = () => copyText(text);
     } catch (err) {

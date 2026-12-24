@@ -3,7 +3,7 @@ import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
-import { doc, getDoc, getDocs, collection, setDoc, updateDoc, deleteDoc, writeBatch, query, orderBy, limit, startAfter, Bytes, Timestamp } from 'firebase/firestore';
+import { doc, getDoc, getDocs, collection, setDoc, updateDoc, deleteDoc, writeBatch, query, orderBy, limit, startAfter, where, Bytes, Timestamp } from 'firebase/firestore';
 import { encode } from '../js/lib/fsCodec.js';
 import { buildCaseBackup, parseBackup, trackToJson, handshakeToJson, photoToJson, trackDoc, handshakeDoc, photoDoc } from '../js/lib/caseBackup.js';
 
@@ -312,6 +312,10 @@ test('使用記錄清單：管理員分批讀，接著上一批往下，不重�
   const b = await getDocs(query(logs, orderBy('updatedAt', 'desc'), startAfter(a.docs.at(-1)), limit(10)));
   assert.equal(new Set([...a.docs, ...b.docs].map((d) => d.id)).size, 5);
   assert.equal(b.size, 3);
+  // 讀第一批之後才上傳的手機，用「第一批最新的時間以後」補得到
+  await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'logs', 'p4'), splitEntry(MEMBER, { updatedAt: 'C' })));
+  const since = query(logs, where('updatedAt', '>=', a.docs[0].data().updatedAt), orderBy('updatedAt', 'desc'));
+  assert.equal((await getDocs(since)).docs[0].id, 'p4');
   await assertFails(getDocs(query(collection(as(MEMBER), 'logs'), orderBy('updatedAt', 'desc'), limit(2))));
 });
 

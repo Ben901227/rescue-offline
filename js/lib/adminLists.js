@@ -46,6 +46,33 @@ export function logScope({ total, more, cached }) {
   return total ? `搜尋和計數包含全部 ${total} 筆記錄。` : '';
 }
 
+// 「載入更多」：接著上一批往下讀，再把這段時間剛上傳的補到最前面。
+// 剛上傳的手機會跳到清單最前面，只往下讀會漏掉它，所以一定要先讀 older、再讀 newer。
+// older(cursor)：下一批；newer(since)：更新時間在 since 以後的（含），由新到舊
+export async function loadMoreLogs({ logs, cursor }, { older, newer }) {
+  const r = await older(cursor);
+  const since = logs.find((l) => l.updatedAt)?.updatedAt; // 自己剛寫、還沒送達的那筆沒有時間
+  const fresh = since ? await newer(since) : [];
+  const seen = new Set();
+  return {
+    logs: [...fresh, ...logs, ...r.logs].filter((l) => !seen.has(l.id) && seen.add(l.id)),
+    cursor: r.cursor || cursor,
+    more: r.more,
+  };
+}
+
+// 按「查看」：回傳全文，note 是內容可能不是最新時要顯示的提示。
+// 舊格式的全文就在清單資料裡，不用再讀；listCached 是清單本身來自手機快取
+export async function openLog(l, { listCached = false, read } = {}) {
+  const snap = l.split ? await read() : null;
+  const cached = snap ? snap.metadata.fromCache : listCached;
+  if (snap && !snap.exists()) throw new Error(cached ? '現在連不到雲端' : '雲端沒有這份記錄的內容');
+  return {
+    text: (snap ? snap.data() : l).text || '',
+    note: cached ? '現在連不到雲端，這是這支手機上次讀過的內容，可能是舊的。' : '',
+  };
+}
+
 const toMs = (t) => {
   if (!t) return NaN;
   if (typeof t.toMillis === 'function') return t.toMillis();
