@@ -96,13 +96,15 @@ const fld = (key, label, input, hint = '') => `<div class="fld" data-fld="${key}
 const cohortOptions = (people) => [...new Set(people.map((p) => p.cohort))].filter(Number.isInteger).sort((a, b) => a - b).map((c) => `<option value="${c}">${cohortText(c)}</option>`).join('')
   + (people.some((p) => !Number.isInteger(p.cohort)) ? '<option value="none">期別未填</option>' : '');
 
+export { page, leave, busy, errBox, showErrors, fld, card }; // 綁定的畫面（js/views/bind.js）共用
+
 // 名單讀不到時的說明
 async function whyNoRoster(e) {
   if (e.code !== 'permission-denied') return `<p>讀不到名單：${esc(e.message)}</p>`;
   const pid = await myPid().catch(() => null);
   return pid
     ? '<p>名單只給效期內的隊員看。你的效期可能已經過了，請到「我的資料」確認。</p><a class="btn" href="#/person">我的資料</a>'
-    : '<p>名冊尚未匯入，或你的帳號還沒有連到名冊。</p><p class="small">如果其他隊員看得到，請把你的 Gmail 告訴管理員。</p>';
+    : '<p>名冊尚未匯入，或你的帳號還沒有連到名冊。</p><p class="small">如果其他隊員看得到，請先申請綁定。</p><a class="btn" href="#/bind">申請綁定</a>';
 }
 
 // ---------- 提醒：剛展延、快到期 ----------
@@ -308,7 +310,7 @@ export const person = {
       }
       if (!alive()) return;
       if (!pid) {
-        root.innerHTML = `<h1 ${H1}>我的資料</h1>${card('<p>名冊尚未匯入，或你的帳號還沒有連到名冊。</p><p class="small">如果其他隊員看得到自己的資料，請把你的 Gmail 告訴管理員。</p>')}${isStaff() ? back : ''}`;
+        root.innerHTML = `<h1 ${H1}>我的資料</h1>${card('<p>名冊尚未匯入，或你的帳號還沒有連到名冊。</p><p class="small">如果其他隊員看得到自己的資料，請先申請綁定。</p><a class="btn" href="#/bind">申請綁定</a>')}${isStaff() ? back : ''}`;
         return;
       }
       const { person: p, priv, points } = data;

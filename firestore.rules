@@ -79,8 +79,13 @@ service cloud.firestore {
           && d.emergency.get('relation', '') is string && d.emergency.get('relation', '').size() <= 60;
       }
       allow read: if isStaff() || myPid() == pid;
+      // 已經綁了一個 Gmail，不能直接換成另一個，要先解除：兩個帳號搶同一人時，後寫的整批失敗
+      function sameEmail() {
+        return resource.data.get('email', null) in [null, '']
+          || request.resource.data.get('email', null) in [null, '', resource.data.email];
+      }
       allow create, delete: if isAdmin();
-      allow update: if isAdmin()
+      allow update: if (isAdmin() && sameEmail())
         || (myPid() == pid
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['phone', 'emergency'])
           && okContact(request.resource.data));
@@ -166,8 +171,11 @@ service cloud.firestore {
           // 批次加入的學員一定要有還沒過的到期日
           || (request.resource.data.role == 'trainee' && request.resource.data.get('expiresAt', null) is timestamp
               && request.resource.data.expiresAt > request.time));
+      // 已經綁了一個人，不能直接換成另一個人，要先解除
       allow update: if validMember(email)
-        && request.resource.data.get('via', '') != 'batch';
+        && request.resource.data.get('via', '') != 'batch'
+        && (resource.data.get('personId', null) == null
+          || request.resource.data.get('personId', null) in [null, resource.data.personId]);
       allow delete: if isAdmin() && email != OWNER();
       // 本人登入時記下自己的 Google 帳號名字（googleName），讓管理員認得是誰；只能改這一欄
       allow update: if signedIn() && email == myEmail()
@@ -197,7 +205,18 @@ service cloud.firestore {
         && resource.data.status == 'mismatch'
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(formKeys())
         && okForm(request.resource.data);
-      allow update: if isAdmin() && request.resource.data.status in ['pending', 'linked', 'mismatch', 'manual', 'rejected'];
+      // 還綁著的帳號不能標成沒通過，要在同一批解除
+      function notBound() {
+        let m = /databases/$(database)/documents/members/$(email);
+        return !existsAfter(m) || getAfter(m).data.get('personId', null) == null;
+      }
+      allow update: if isAdmin() && request.resource.data.status in ['pending', 'linked', 'mismatch', 'manual', 'rejected']
+        && (request.resource.data.status != 'rejected' || notBound());
+      // 移出名單時留下的記號：本人不能自己申請回來，要找管理員
+      allow create: if isAdmin()
+        && request.resource.data.keys().hasOnly(['status', 'at'])
+        && request.resource.data.status == 'rejected' && request.resource.data.at == request.time
+        && notBound();
       allow delete: if isAdmin();
     }
 

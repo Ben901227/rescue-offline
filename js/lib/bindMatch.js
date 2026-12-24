@@ -44,8 +44,9 @@ export const looksLike = (input, c) => check(input, c).found;
 //   restricted：案件是否已改成只有參與的人看得到（settings/access.cases == 'restricted'）
 //   candidates：名冊上姓名或手機可能相符的人 [{ personId, name, cohort, phone, birthday, email, fails }]
 //     email：已綁的 Gmail；fails：這個人被填錯幾次，不分帳號，防止換帳號一直猜
-// 回傳 { status: 'linked', personId } | { status: 'mismatch', attempts } | { status: 'manual', reason }
-// reason 只給管理員看，不能寫進申請人讀得到的地方：notFound 等於告訴他姓名不對，taken 等於告訴他四項都對。
+// 回傳 { status: 'linked', personId } | { status: 'mismatch', attempts, reason } | { status: 'manual', reason, attempts? }
+// 只要和填的內容有關，沒綁定成功一律是 mismatch 並計次，第 5 次才 manual：從結果看不出姓名在不在名冊、哪一項錯、是否已經有人綁定。
+// reason 只給管理員看，不能寫進申請人讀得到的地方。
 export function decideBind({ input, attempts = 0, account, restricted, candidates }) {
   const manual = (reason) => ({ status: 'manual', reason });
   if (account.role === 'trainee') return manual('trainee');
@@ -53,22 +54,21 @@ export function decideBind({ input, attempts = 0, account, restricted, candidate
   if (!account.role && !restricted) return manual('notOpen');
   if (attempts >= MAX_ATTEMPTS) return manual('attempts');
 
+  const no = (reason) => ({ status: attempts + 1 >= MAX_ATTEMPTS ? 'manual' : 'mismatch', reason, attempts: attempts + 1 });
   const checked = candidates.map((c) => ({ c, ...check(input, c) }));
   const found = checked.filter((x) => x.found);
-  // 填對填錯都一樣轉人工，不然從結果就猜得出來
-  if (found.some((x) => x.c.fails >= MAX_ATTEMPTS)) return manual('guessed');
+  if (found.some((x) => x.c.fails >= MAX_ATTEMPTS)) return no('guessed');
 
   const hits = checked.filter((x) => x.all);
-  if (hits.length > 1) return manual('many');
+  if (hits.length > 1) return no('many');
   if (hits.length === 1) {
     const p = hits[0].c;
-    if (p.email && lower(p.email) !== lower(account.email)) return manual('taken');
-    if (account.personId && account.personId !== p.personId) return manual('accountLinked');
+    if (p.email && lower(p.email) !== lower(account.email)) return no('taken');
+    if (account.personId && account.personId !== p.personId) return no('accountLinked');
     // 名冊上就是這個 Gmail，卻不在名單內：是被管理員移出的，不能自己申請回來
-    if (p.email && !account.role) return manual('removed');
+    if (p.email && !account.role) return no('removed');
     return { status: 'linked', personId: p.personId };
   }
-  if (!found.length) return manual('notFound');
-  if (found.some((x) => !x.complete)) return manual('incomplete');
-  return attempts + 1 >= MAX_ATTEMPTS ? manual('attempts') : { status: 'mismatch', attempts: attempts + 1 };
+  if (!found.length) return no('notFound');
+  return no(found.some((x) => !x.complete) ? 'incomplete' : 'wrong');
 }

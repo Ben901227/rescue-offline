@@ -175,8 +175,8 @@ function bindOne_(email) {
 
     const writes = [];
     const audit = { result: result.status };
-    // 填錯時，被猜的那個人也累計一次。只有幹部以上和本人讀得到人員檔，申請人看不到
-    const miss = result.status === 'mismatch' || (result.reason === 'attempts' && attempts < MAX_ATTEMPTS);
+    // 沒綁定成功時，被填的那個人也累計一次。只有幹部以上和本人讀得到人員檔，申請人看不到
+    const miss = result.attempts > attempts;
     const near = found.filter((f) => looksLike(input, f.candidate));
     if (near.length) audit.near = near.map((f) => f.candidate.personId);
     if (miss) near.filter((f) => f.priv).forEach((f) => writes.push(update_(f.priv, { bindFails: f.candidate.fails + 1 })));
@@ -198,12 +198,12 @@ function bindOne_(email) {
       delete audit.near;
     } else if (result.status === 'mismatch') {
       writes.push(update_(request, { status: 'mismatch', attempts: result.attempts }, { remove: ['phone', 'birthday'] }));
-      audit.attempts = result.attempts;
     } else {
       // 轉人工：手機與生日留著讓管理員比對，處理完才刪。原因不能寫在申請裡，本人讀得到
-      writes.push(update_(request, { status: 'manual', ...(result.reason === 'attempts' ? { attempts: MAX_ATTEMPTS } : {}) }));
-      audit.reason = result.reason;
+      writes.push(update_(request, { status: 'manual', ...(miss ? { attempts: result.attempts } : {}) }));
     }
+    if (result.reason) audit.reason = result.reason;
+    if (miss) audit.attempts = result.attempts;
     writes.push(update_({ name: name_(`audit/${Utilities.getUuid()}`) }, { by: 'backend', action: 'bind.auto', target: email, detail: audit }, { stamps: ['at'] }));
     return commit_(writes) ? result.status : RETRY;
   });

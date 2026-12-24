@@ -7,6 +7,7 @@ import { fs, email, isAdmin, isStaff } from './cloud.js';
 import { kv, db as local } from './db.js';
 import * as log from './log.js';
 import { OWNER_EMAIL } from './config.js';
+import { pokeBackend } from './backend.js';
 import { RATES, settle } from './lib/points.js';
 import { byCohort, contactErrors, activityErrors, newPersonErrors, cohortText, validUntilOf, exportSheets } from './lib/roster.js';
 import { buildXlsx } from './lib/xlsx.js';
@@ -303,6 +304,7 @@ export async function addActivity({ id, name, date, category, days }, personIds)
       throw e;
     }
   }
+  pokeBackend();
   return activityId;
 }
 
@@ -318,6 +320,7 @@ export async function voidPoint(id, reason) {
     [(b) => b.update(ref('points', id), { voidedAt: serverTimestamp(), voidedBy: email(), voidReason: why, changedAt: serverTimestamp() }), audit('point.void', id, { reason: why })],
     '作廢積分'
   );
+  pokeBackend();
 }
 
 // ---------- 結算與調整效期（管理員） ----------
@@ -348,6 +351,7 @@ function recompute({ pid, person, priv, points, accounts, base = priv?.base }) {
   }
   return { before, after, ops };
 }
+export { col, ref, iso, fail, fresh, send, sendOps, audit }; // 綁定（js/bind.js）共用
 const accountsOf = (snap) => snap.docs.map((d) => ({ email: d.id, ...d.data() }));
 
 // 管理員：手動調整效期，之後從這一段重新計分。reason 必填

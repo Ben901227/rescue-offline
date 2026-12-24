@@ -44,10 +44,11 @@ import {
 
 const fbApp = initializeApp(FIREBASE);
 export const auth = initializeAuth(fbApp, { persistence: indexedDBLocalPersistence });
-export const fs = initializeFirestore(fbApp, {
+const openStore = () => initializeFirestore(fbApp, {
   // 照片也存在 Firestore，離線快取不設上限，避免舊照片被清掉
   localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager(), cacheSizeBytes: CACHE_SIZE_UNLIMITED }),
 });
+export let fs = openStore(); // 清掉離線快取後會換一個新的（wipeCloudData），不要另外存起來用
 
 // ---------- 狀態 ----------
 // authKnown：已經讀到這支手機的登入狀態；tester：測試站才用，null 是還沒確認
@@ -310,6 +311,7 @@ async function wipeCloudData(reason) {
   } catch {
     /* 下次重新開啟 App 時會清 */
   }
+  fs = openStore(); // 舊的已經關掉；名單外的帳號還要送綁定申請（js/bind.js）
   log.info('同步', `已清除手機上的雲端資料（${reason}）`);
   await app?.reload();
   window.dispatchEvent(new CustomEvent('cloud-data'));
@@ -1163,6 +1165,15 @@ async function reallyDenied(who) {
   return false;
 }
 
+// 名單外的帳號綁定成功後，不必重新登入就開始同步（js/bind.js）。要等手機資料清完才能重新連
+let clearing = null;
+export async function recheckAccess() {
+  await clearing;
+  if (!state.user || state.status !== 'denied') return;
+  retries = 0;
+  startListeners();
+}
+
 async function handleError(err) {
   const who = email();
   if (err.code === 'permission-denied' && !HELD && !(await reallyDenied(who))) return;
@@ -1185,10 +1196,10 @@ async function handleError(err) {
     await keepAndSignOut(`${who} 不在成員名單內，已登出，手機上的資料都還在。請改用登記過的 Gmail，或請管理員把這個帳號加入名單`, { why: '選到別的帳號', relogin: 'account' });
   } else if (err.code === 'permission-denied') {
     log.warn('同步', '沒有權限讀取案件，可能已被移出成員名單或學員帳號到期', email());
-    setState({ status: 'denied', error: isTrainee() ? '學員帳號已到期或已被移除，請洽管理員' : '你的帳號不在成員名單內，請把 Gmail 告訴管理員' });
     stopListeners();
-    await clearCopies(who);
-    await wipeCloudData('沒有權限');
+    clearing = clearCopies(who).then(() => wipeCloudData('沒有權限'));
+    setState({ status: 'denied', error: isTrainee() ? '學員帳號已到期或已被移除，請洽管理員' : '你的帳號不在成員名單內，請把 Gmail 告訴管理員' });
+    await clearing;
   } else {
     log.warn('同步', '雲端同步發生問題', err.message);
     setState({ status: 'error', error: err.message });

@@ -656,3 +656,8 @@ input[type="search"] { -webkit-appearance: none; appearance: none; }
 .hist-by { margin-top: 10px; overflow-wrap: anywhere; }
 .hist-side { margin-top: 8px; }
 .hist-val { white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px 10px; border-radius: 10px; background: var(--surface-2); max-height: 50vh; overflow-y: auto; }
+
+/* 綁定申請 */
+.back-link { display: inline-flex; align-items: center; min-height: 44px; }
+#bindBox details.fold > summary { min-height: 44px; }
+#bindBox .banner, #bindBox .chip.warn { color: var(--text); } /* 淺色時原本的字色對比只有 4.4 */

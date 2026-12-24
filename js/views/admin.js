@@ -6,6 +6,8 @@ import { state, isAdmin, isStaff, ROLE_LABEL as ROLE, listMembers, setMember, re
 import { parseMemberText, planImport, decodeMemberFile, MAX_BATCH, NOT_SENT, batchSummary } from '../lib/memberImport.js';
 import { runImport } from './backup.js';
 import { fmtStamp } from '../lib/logFormat.js';
+import { blockRebind } from '../bind.js';
+import { bindAdmin } from './bind.js';
 import { addBlocked, memberMatches, countByRole, logErrors, logScope, loadMoreLogs, logMatches, countLogs, paginate } from '../lib/adminLists.js';
 
 // 名單上的按鈕：按了改成哪個身分。管理員只有第一位，其他原有的管理員可以改成幹部
@@ -83,6 +85,7 @@ export async function render(el, app) {
         <button type="button" class="btn small" data-step="1">下一頁</button>
       </nav>
     </section>
+    <section class="card" id="bindBox"></section>
     <section class="card">
       <h2>名冊、積分與效期</h2>
       <p class="muted small">名冊和上面的成員名單不同：成員名單決定誰能登入，名冊記的是每個人的期別、積分和效期。</p>
@@ -325,7 +328,10 @@ ${BACKUP_SECTIONS()}`;
       if (b.dataset.act === 'remove') {
         if (!(await confirmBox(`把 ${mail} 移出成員名單？對方之後就看不到任何案件。`))) return;
         await removeMember(mail);
-        toast('已移除');
+        // 留下記號，對方不能自己申請綁定再加回來
+        const marked = await blockRebind(mail, memState.list?.find((m) => m.email === mail)?.role).then(() => true, () => false);
+        toast(marked ? '已移除' : '已移除，但沒能停止對方自己申請綁定。之後看到他的申請請按「拒絕」', marked ? undefined : 8000);
+        redrawBinds();
       } else {
         // 降級先問一次；管理員改掉之後，App 裡沒有按鈕可以改回來
         if (b.dataset.from === 'admin' && !(await confirmBox(`把 ${mail} 從管理員改成幹部？對方就不能再管理名單、刪除案件或看使用記錄，在 App 裡也不能再改回管理員。`))) return;
@@ -359,6 +365,7 @@ ${BACKUP_SECTIONS()}`;
 
   root.querySelector('#importBtn').onclick = () => runImport(app);
 
+  const redrawBinds = bindAdmin(root.querySelector('#bindBox'), { onChange: drawMembers });
   drawMembers();
   drawLogs();
 }

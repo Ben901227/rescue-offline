@@ -32,7 +32,7 @@ test('四項全對就綁定，寫法不同也可以', () => {
 
 test('各錯一項都是資料不符，回傳內容完全一樣，看不出是哪一項', () => {
   for (const x of [{ name: '王大明' }, { cohort: 5 }, { phone: '0912345679' }, { birthday: '1990-01-03' }]) {
-    assert.deepEqual(run({ input: input(x), attempts: 1 }), { status: 'mismatch', attempts: 2 });
+    assert.deepEqual(run({ input: input(x), attempts: 1 }), { status: 'mismatch', reason: 'wrong', attempts: 2 });
   }
 });
 
@@ -41,42 +41,42 @@ test('缺欄位或格式不對的申請不會對到人', () => {
     assert.notEqual(run({ input: input(x) }).status, 'linked');
   }
   // 名冊和申請同樣空白，也不能當成相符
-  assert.equal(run({ input: input({ phone: '' }), candidates: [person({ phone: '' })] }).status, 'manual');
-  assert.equal(run({ input: {}, candidates: [{ personId: 'p1' }] }).status, 'manual');
+  assert.equal(run({ input: input({ phone: '' }), candidates: [person({ phone: '' })] }).status, 'mismatch');
+  assert.equal(run({ input: {}, candidates: [{ personId: 'p1' }] }).status, 'mismatch');
 });
 
 test('第 5 次錯轉人工；已經錯滿 5 次的，全對也不自動綁定', () => {
   const wrong = input({ birthday: '1990-01-03' });
   assert.equal(MAX_ATTEMPTS, 5);
-  assert.deepEqual(run({ input: wrong, attempts: 3 }), { status: 'mismatch', attempts: 4 });
-  assert.deepEqual(run({ input: wrong, attempts: 4 }), { status: 'manual', reason: 'attempts' });
+  assert.deepEqual(run({ input: wrong, attempts: 3 }), { status: 'mismatch', reason: 'wrong', attempts: 4 });
+  assert.deepEqual(run({ input: wrong, attempts: 4 }), { status: 'manual', reason: 'wrong', attempts: 5 });
   assert.deepEqual(run({ attempts: 5 }), { status: 'manual', reason: 'attempts' });
 });
 
 test('名冊找不到、缺手機或生日、符合多人', () => {
-  assert.deepEqual(run({ candidates: [] }), { status: 'manual', reason: 'notFound' });
+  assert.deepEqual(run({ candidates: [] }), { status: 'mismatch', reason: 'notFound', attempts: 1 });
   // 只有手機一樣，不算找到這個人
-  assert.deepEqual(run({ input: input({ name: '李大華', birthday: '1980-01-01' }) }), { status: 'manual', reason: 'notFound' });
-  assert.deepEqual(run({ candidates: [person({ phone: '' })] }), { status: 'manual', reason: 'incomplete' });
-  assert.deepEqual(run({ candidates: [person({ birthday: null })] }), { status: 'manual', reason: 'incomplete' });
-  assert.deepEqual(run({ candidates: [person({ cohort: null })] }), { status: 'manual', reason: 'incomplete' });
-  assert.deepEqual(run({ candidates: [person(), person({ personId: 'p2' })] }), { status: 'manual', reason: 'many' });
+  assert.deepEqual(run({ input: input({ name: '李大華', birthday: '1980-01-01' }) }), { status: 'mismatch', reason: 'notFound', attempts: 1 });
+  assert.deepEqual(run({ candidates: [person({ phone: '' })] }), { status: 'mismatch', reason: 'incomplete', attempts: 1 });
+  assert.deepEqual(run({ candidates: [person({ birthday: null })] }), { status: 'mismatch', reason: 'incomplete', attempts: 1 });
+  assert.deepEqual(run({ candidates: [person({ cohort: null })] }), { status: 'mismatch', reason: 'incomplete', attempts: 1 });
+  assert.deepEqual(run({ candidates: [person(), person({ personId: 'p2' })] }), { status: 'mismatch', reason: 'many', attempts: 1 });
 });
 
 test('同名的人只有一位四項全對，就綁那一位', () => {
   assert.deepEqual(run({ candidates: [person({ personId: 'p2', cohort: 3, phone: '0900000000', birthday: null }), person()] }), LINKED);
 });
 
-test('對方已綁其他 Gmail 轉人工；資料不符時不透露已經有人綁定', () => {
+test('對方已綁其他 Gmail：填對填錯，申請人看到的都一樣', () => {
   const taken = [person({ email: 'b@example.com' })];
-  assert.deepEqual(run({ candidates: taken }), { status: 'manual', reason: 'taken' });
-  assert.deepEqual(run({ candidates: taken, input: input({ cohort: 5 }) }), { status: 'mismatch', attempts: 1 });
+  assert.deepEqual(run({ candidates: taken }), { status: 'mismatch', reason: 'taken', attempts: 1 });
+  assert.deepEqual(run({ candidates: taken, input: input({ cohort: 5 }) }), { status: 'mismatch', reason: 'wrong', attempts: 1 });
 });
 
-test('學員帳號、尚未切換且不在名單內、帳號已綁別人，都轉人工', () => {
+test('學員帳號、尚未切換且不在名單內直接轉人工（和填的內容無關）；帳號已綁別人不綁定', () => {
   assert.deepEqual(run({ account: account({ role: 'trainee' }) }), { status: 'manual', reason: 'trainee' });
   assert.deepEqual(run({ restricted: false }), { status: 'manual', reason: 'notOpen' });
-  assert.deepEqual(run({ account: account({ role: 'member', personId: 'p9' }) }), { status: 'manual', reason: 'accountLinked' });
+  assert.deepEqual(run({ account: account({ role: 'member', personId: 'p9' }) }), { status: 'mismatch', reason: 'accountLinked', attempts: 1 });
 });
 
 test('已在名單內的帳號，切換前也能綁定；重做一次結果相同', () => {
@@ -85,13 +85,13 @@ test('已在名單內的帳號，切換前也能綁定；重做一次結果相�
 });
 
 test('名冊上是這個 Gmail，但帳號已經被移出名單：不能靠申請自己回來', () => {
-  assert.deepEqual(run({ candidates: [person({ email: 'a@example.com' })] }), { status: 'manual', reason: 'removed' });
+  assert.deepEqual(run({ candidates: [person({ email: 'a@example.com' })] }), { status: 'mismatch', reason: 'removed', attempts: 1 });
 });
 
-test('同一個人被錯滿 5 次（不管用幾個帳號）：之後不論填對填錯都轉人工', () => {
+test('同一個人被錯滿 5 次（不管用幾個帳號）：之後填對也不自動綁定', () => {
   const candidates = [person({ fails: 5 })];
-  assert.deepEqual(run({ candidates }), { status: 'manual', reason: 'guessed' });
-  assert.deepEqual(run({ candidates, input: input({ cohort: 5 }) }), { status: 'manual', reason: 'guessed' });
+  assert.deepEqual(run({ candidates }), { status: 'mismatch', reason: 'guessed', attempts: 1 });
+  assert.deepEqual(run({ candidates, input: input({ cohort: 5 }) }), { status: 'mismatch', reason: 'guessed', attempts: 1 });
   assert.deepEqual(run({ candidates: [person({ fails: 4 })] }), LINKED);
 });
 
@@ -99,4 +99,17 @@ test('looksLike：姓名相同，或另外三項都相同', () => {
   assert.equal(looksLike(input({ cohort: 5, phone: '0900000000' }), person()), true);
   assert.equal(looksLike(input({ name: '李大華' }), person()), true);
   assert.equal(looksLike(input({ name: '李大華', cohort: 5 }), person()), false);
+});
+
+test('沒綁定成功的申請，不管原因是什麼，狀態和次數都一樣；第 5 次一律轉人工', () => {
+  const cases = [
+    { input: input({ cohort: 5 }) }, { candidates: [] }, { candidates: [person({ phone: '' })] }, { candidates: [person(), person({ personId: 'p2' })] },
+    { candidates: [person({ email: 'b@example.com' })] }, { candidates: [person({ email: 'a@example.com' })] }, { candidates: [person({ fails: 5 })] },
+    { account: account({ role: 'member', personId: 'p9' }) },
+  ];
+  const seen = (r) => [r.status, r.attempts];
+  for (const x of cases) {
+    for (const n of [0, 1, 2, 3]) assert.deepEqual(seen(run({ ...x, attempts: n })), ['mismatch', n + 1]);
+    assert.deepEqual(seen(run({ ...x, attempts: 4 })), ['manual', 5]);
+  }
 });
