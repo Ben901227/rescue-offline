@@ -3,6 +3,9 @@ import js from '@eslint/js';
 import globals from 'globals';
 import importX from 'eslint-plugin-import-x';
 
+// 背景執行的程式和它引用的模組：沒有 window、document
+const worker = ['js/handshakeWorker.js', 'js/lib/viewshed.js', 'js/lib/mask.js', 'js/lib/terrarium.js'];
+
 export default [
   { ignores: ['vendor/', 'node_modules/', 'private/', 'test-data/', '.claude/', 'docs/'] },
   js.configs.recommended,
@@ -23,12 +26,12 @@ export default [
   },
   {
     files: ['js/**/*.js'],
-    ignores: ['js/handshakeWorker.js'], // 背景執行，沒有 window、document
+    ignores: worker,
     languageOptions: { globals: { ...globals.browser, L: 'readonly' } }, // L：index.html 先載入的 Leaflet
     // 瀏覽器本來就有這些全域名稱，忘了宣告變數時 no-undef 抓不到
-    rules: { 'no-restricted-globals': ['error', 'name', 'event', 'status', 'length', 'parent', 'top', 'find', 'stop', 'closed'] },
+    rules: { 'no-restricted-globals': ['error', 'name', 'event', 'status', 'length', 'parent', 'top', 'find', 'stop', 'closed', 'open', 'close', 'origin', 'self', 'print', 'focus', 'blur', 'scroll', 'external'] },
   },
-  { files: ['js/handshakeWorker.js'], languageOptions: { globals: globals.worker } },
+  { files: worker, languageOptions: { globals: globals.worker } },
   { files: ['sw.js'], languageOptions: { globals: globals.serviceworker, sourceType: 'script' } },
   { files: ['tests/**', 'rules-tests/**', 'tools/**'], languageOptions: { globals: globals.node } },
 ];
