@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
 import { getDoc, getDocs, updateDoc, deleteDoc, collection, query, where, deleteField, Timestamp } from 'firebase/firestore';
 import * as kit from './calloutKit.mjs';
-const { ref, mail, now, day, tweak, approvedDocs, noticeOf, finalize, attendanceDoc, pointDoc, pointOp, allowanceDoc, voidOp, contactDoc, signupDoc, RATE } = kit;
+const { ref, mail, now, day, tweak, leave, approvedDocs, noticeOf, finalize, attendanceDoc, pointDoc, pointOp, voidOp, contactDoc, signupDoc, RATE } = kit;
 
 let k;
 before(async () => { k = await kit.open('demo-attendance'); });
@@ -17,6 +17,8 @@ beforeEach(async () => {
 });
 const ok = (who, ops) => assertSucceeds(k.run(who, ops));
 const no = (who, ops) => assertFails(k.run(who, ops));
+// 補貼照 ACTUAL 的組別
+const allowanceDoc = (who, dates, rev, x) => kit.allowanceDoc(who, dates, rev, x, ACTUAL);
 // 記錄實際出勤
 const log = (who, actual) => ['update', 'cases/c1/signups/p4', { actual, actualBy: mail(who), updatedAt: now() }];
 
@@ -88,15 +90,18 @@ test('任務積分：重複核定不能再加一次；未來的日期不能加�
   await no('leader', [['set', 'attendance/c1_p4', attendanceDoc('leader', 'p4', ACTUAL, 2)], pointOp('leader', 'p4', DATES[0], 2)]);
   const more = { ...ACTUAL, [day(-3)]: 'field', [day(1)]: 'field' };
   await ok('recorder', [log('recorder', more)]);
+  const old = await k.read('cases/c1/allowances/p4');
+  const again = (n, paid, rev) => ['set', 'cases/c1/allowances/p4', allowanceDoc(n, paid, rev, { log: [{ days: old.days, dates: old.dates, amount: old.amount, by: old.by, at: old.at }] })];
   const att = ['set', 'attendance/c1_p4', attendanceDoc('leader', 'p4', more, 2)];
-  await no('leader', [att, pointOp('leader', 'p4', day(1))]);
-  await no('leader', [att, pointOp('leader', 'p4', day(-3), 2)]); // 平常的編號一律是 1，不然同一天可以有兩筆
-  await ok('leader', [att, pointOp('leader', 'p4', day(-3))]);
+  const pay = again('leader', old.dates, 2);
+  await no('leader', [att, pay, pointOp('leader', 'p4', day(1))]);
+  await no('leader', [att, pay, pointOp('leader', 'p4', day(-3), 2)]); // 平常的編號一律是 1，不然同一天可以有兩筆
+  await ok('leader', [att, pay, pointOp('leader', 'p4', day(-3))]);
   await no('leader', [pointOp('leader', 'p4', DATES[0], 2)]);
 });
 
 test('任務積分：帶隊官切換類別、或把出勤清空再補回，都不能讓同一天多一筆', async () => {
-  await ok('leader', finalize('leader', 'p4', ACTUAL));
+  await ok('leader', finalize('leader', 'p4', ACTUAL).slice(0, -1)); // 不附補貼
   const D = DATES[0];
   // 換類別
   await ok('leader', [['update', 'notices/c1', { category: 'official', rev: 3, updatedAt: now(), by: mail('leader') }]]);
@@ -119,7 +124,7 @@ test('任務積分：帶隊官切換類別、或把出勤清空再補回，都�
 test('幹部更正類別：30 天的舊積分作廢、照新類別補，不會超過規則的讀取次數', async () => {
   const actual = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [day(-i), 'field']));
   await k.put(approvedDocs('p4', { actual }));
-  await ok('leader', finalize('leader', 'p4', actual));
+  await ok('leader', finalize('leader', 'p4', actual).slice(0, -1));
   await k.put({ 'notices/c1': noticeOf('leader', { category: 'official' }) });
   const fix = (n) => [['set', 'attendance/c1_p4', attendanceDoc(n, 'p4', actual, 2, { category: 'official' })],
     ...Object.keys(actual).flatMap((d) => [voidOp(n, `mission~c1~${d}~1_p4`), pointOp(n, 'p4', d, 2, { category: 'official' })])];
@@ -248,4 +253,69 @@ test('補貼：每一天都要有出勤、在效期內；先改召集日期也�
   await no('leader', pay([DATES[0], DATES[2]]));
   await no('leader', pay([DATES[0]]));
   await ok('leader', pay([]));
+});
+
+test('日期：把兩天接成一個字串、不存在的日期，出勤與補貼都不收', async () => {
+  const D = DATES[0];
+  for (const bad of [`${D},${D}`, `${D},${DATES[1]}`, '2026-02-30', '2026-04-31', '2027-02-29', '2026-13-01']) await no('recorder', [log('recorder', { [D]: 'field', [bad]: 'field' })]);
+  await ok('recorder', [log('recorder', { '2024-02-29': 'field', '2024-12-31': 'field' })]);
+  const twice = { [D]: 'field', [`${D},${D}`]: 'field' };
+  await k.put({ 'attendance/c1_p4': attendanceDoc('leader', 'p4', twice) });
+  await no('leader', [['set', 'cases/c1/allowances/p4', kit.allowanceDoc('leader', Object.keys(twice))]]);
+  const feb = { '2026-02-28': 'field', '2026-02-30': 'field', '2026-03-01': 'field' };
+  await k.put({ 'attendance/c1_p4': attendanceDoc('leader', 'p4', feb), 'notices/c1': noticeOf('leader', { capDays: 5 }) });
+  await no('leader', [['set', 'cases/c1/allowances/p4', kit.allowanceDoc('leader', Object.keys(feb))]]);
+});
+
+test('補貼：不能拿後勤的日子抵、不能是未來的日期', async () => {
+  const pay = (dates, actual, x) => [['set', 'cases/c1/allowances/p4', kit.allowanceDoc('leader', dates, 1, x, actual)]];
+  const mixed = { [DATES[0]]: 'support', [DATES[1]]: 'field' };
+  await k.put({ 'attendance/c1_p4': attendanceDoc('leader', 'p4', mixed), 'cases/c1/contacts/p4': { ...contactDoc('p4'), expiry: DATES[0] } });
+  await no('leader', pay([DATES[0]], mixed));
+  await no('leader', pay([DATES[0]], { [DATES[0]]: 'field' })); // 組別要和出勤相同
+  await k.put({ 'cases/c1/contacts/p4': contactDoc('p4') });
+  for (const paid of [{}, { [DATES[0]]: 'support' }, { ...mixed, [DATES[1]]: 'drone' }, mixed]) await no('leader', pay([DATES[1]], mixed, { paid }));
+  await ok('leader', pay([DATES[1]], mixed));
+  await k.seed((db) => deleteDoc(ref(db, 'cases/c1/allowances/p4')));
+  const later = { [DATES[0]]: 'field', [day(20)]: 'field' };
+  await k.put({ 'attendance/c1_p4': attendanceDoc('leader', 'p4', later) });
+  await no('leader', pay([DATES[0], day(20)], later));
+  await ok('leader', pay([DATES[0]], later));
+});
+
+test('重新核定：已經有補貼的，要在同一批一起更新，舊金額不能留著', async () => {
+  await ok('leader', finalize('leader', 'p4', ACTUAL));
+  const was = await k.read('cases/c1/allowances/p4');
+  const empty = [log('leader', {}), ['set', 'attendance/c1_p4', attendanceDoc('leader', 'p4', {}, 2)]];
+  await no('leader', empty);
+  const before = { days: was.days, dates: was.dates, amount: was.amount, by: was.by, at: was.at };
+  await ok('leader', [...empty, ['set', 'cases/c1/allowances/p4', allowanceDoc('leader', [], 2, { log: [before] })]]);
+});
+
+test('核定 30 天並補貼 30 天，之後再更正，都不會超過規則的上限', async () => {
+  const list = Array.from({ length: 30 }, (_, i) => day(i - 29));
+  const actual = Object.fromEntries(list.map((d) => [d, 'field']));
+  await k.put(approvedDocs('p4', { actual }));
+  await k.seed((db) => updateDoc(ref(db, 'notices/c1'), { capDays: 30 }));
+  await ok('leader', finalize('leader', 'p4', actual, { paid: list }));
+  const { days, dates, amount, by, at } = await k.read('cases/c1/allowances/p4');
+  await ok('staff', [['set', 'attendance/c1_p4', attendanceDoc('staff', 'p4', actual, 2)], ...list.flatMap((d) => [voidOp('staff', `mission~c1~${d}~1_p4`), pointOp('staff', 'p4', d, 2)]),
+    ['set', 'cases/c1/allowances/p4', kit.allowanceDoc('staff', list, 2, { log: [{ days, dates, amount, by, at }] })]]);
+});
+
+test('有出勤的人自己取消後，出勤仍可以更正；沒有出勤的不行', async () => {
+  await k.put(approvedDocs('p4', { dates: [day(3)], actual: ACTUAL }));
+  await ok('fresh', leave('fresh', 'p4'));
+  await ok('recorder', [log('recorder', { [DATES[0]]: 'field' })]);
+  await k.reset();
+  await k.put(approvedDocs('p4', { dates: [day(3)] }));
+  await ok('fresh', leave('fresh', 'p4'));
+  await no('recorder', [log('recorder', { [DATES[0]]: 'field' })]);
+});
+
+test('幹部可以在同一批補聯絡資料並核定', async () => {
+  await k.seed((db) => deleteDoc(ref(db, 'cases/c1/contacts/p4')));
+  const copy = ['set', 'cases/c1/contacts/p4', contactDoc('p4')];
+  await no('leader', [copy, ...finalize('leader', 'p4', ACTUAL)]);
+  await ok('staff', [copy, ...finalize('staff', 'p4', ACTUAL)]);
 });

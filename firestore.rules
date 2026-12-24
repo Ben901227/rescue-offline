@@ -284,13 +284,18 @@ service cloud.firestore {
     function isDay(s) { return s is string && s.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'); }
     // 那一天的台灣 00:00
     function dayStart(s) { return timestamp.date(int(s[0:4]), int(s[5:7]), int(s[8:10])) - duration.value(8, 'h'); }
+    // 用逗號接起來的 n 個日期，每一個都真的存在。長度也要對，不然一格裡塞兩天也會過
+    function realDays(joined, n) {
+      let beforeLeap = joined.split('-02-29')[0]; // 2 月 29 日前面 4 個字是年
+      return joined.size() == 11 * n - 1
+        && joined.matches('^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|[12][0-9]))(,|$))+$')
+        && (!joined.matches('^.*-02-29.*$') || leapYear(int(beforeLeap[beforeLeap.size() - 4:beforeLeap.size()])));
+    }
     // 日期清單：格式正確、由早到晚、不重複，最多 30 天。第一天是 d[0]，取消期限靠它判斷，所以一定要排好
     function okDays(d) {
       let n = d.size();
       return d is list && n > 0 && n <= 30
-        // 第一天要真的存在（2 月 30 日會出錯），不然之後本人無法取消
-        && dayStart(d[0]) is timestamp && dayStart(d[n - 1]) is timestamp
-        && d.join(',').matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])(,[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01]))*$')
+        && realDays(d.join(','), n)
         && (n < 2 || d[0] < d[1]) && (n < 3 || d[1] < d[2]) && (n < 4 || d[2] < d[3]) && (n < 5 || d[3] < d[4]) && (n < 6 || d[4] < d[5])
         && (n < 7 || daysRise7(d, n));
     }
@@ -513,13 +518,13 @@ service cloud.firestore {
         return leads(caseId) && ends(d, b, 'removed')
           && (b.status == 'pending' || (counted(b.group, -1) && (b.actual.size() > 0 || gone())));
       }
-      // 實際出勤：每天到哪一組
+      // 實際出勤：每天到哪一組。已經有出勤的人取消後，記錯的仍要能更正
       function logs(d, b) {
-        return records(caseId) && b.status in ['approved', 'removed']
+        return records(caseId) && (b.status in ['approved', 'removed'] || (b.status == 'cancelled' && b.actual.size() > 0))
           && changed(d).hasOnly(['actual', 'actualBy', 'updatedAt'])
           && d.actualBy == myEmail() && d.updatedAt == request.time
           && d.actual is map && d.actual.size() <= 60 && d.actual.values().hasOnly(['field', 'support', 'drone'])
-          && (d.actual.size() == 0 || d.actual.keys().join(',').matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])(,[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01]))*$'));
+          && (d.actual.size() == 0 || realDays(d.actual.keys().join(','), d.actual.size()));
       }
 
       function joins(d) { return d.kind == 'self' ? selfJoin(d) : leaderAdd(d); }
@@ -590,17 +595,22 @@ service cloud.firestore {
     }
 
     // 補貼：只有帶隊官與幹部看得到，本人也看不到自己的。金額要等於單價算出來的，天數不超過上限與可補貼的出勤天數。
-    // dates 是補貼哪幾天，由早到晚，每一天都要有出勤而且在效期內
+    // dates 是補貼哪幾天，由早到晚，每一天都要有出勤而且在效期內。
+    // paid 是那幾天的組別（日期 → 組別），要和出勤相同、不能有後勤
     match /cases/{caseId}/allowances/{pid} {
       function okAllowance(d) {
         let a = getAfter(attendancePath(caseId, pid)).data;
         let r = get(/databases/$(database)/documents/cases/$(caseId)/finance/rate).data;
-        return d.keys().hasOnly(['days', 'dates', 'amount', 'rev', 'by', 'at', 'log'])
+        return d.keys().hasOnly(['days', 'dates', 'paid', 'amount', 'rev', 'by', 'at', 'log'])
           && d.by == myEmail() && d.at == request.time && d.rev == a.rev
           && count(d.days) && d.days <= get(noticeDoc(caseId)).data.capDays && d.days <= a.actual.values().removeAll(['support']).size()
           && d.amount == (d.days == 0 ? 0 : r.first + (d.days - 1) * r.next)
-          && (d.days == 0 ? d.dates == []
-            : d.dates.size() == d.days && okDays(d.dates) && a.actual.keys().hasAll(d.dates) && inDate(get(contactPath(caseId, pid)).data, d.dates));
+          && (d.days == 0 ? d.dates == [] && d.paid == {} : okPaid(d, a.actual) && inDate(getAfter(contactPath(caseId, pid)).data, d.dates));
+      }
+      function okPaid(d, actual) {
+        return d.dates.size() == d.days && okDays(d.dates) && dayStart(d.dates[d.days - 1]) <= request.time
+          && actual.keys().hasAll(d.dates) && d.paid.keys().toSet() == d.dates.toSet()
+          && !d.paid.diff(actual).affectedKeys().hasAny(d.dates) && !('support' in d.paid.values());
       }
       // 不知道效期就沒有補貼。日期已經排好，頭尾都在效期內就是每一天都在。和實際出勤日比，不看召集期間（帶隊官可以改）
       function inDate(c, days) {
@@ -630,7 +640,12 @@ service cloud.firestore {
       function mayFinalize(d) { return id == d.caseId + '_' + d.personId && leads(d.caseId) && okAttendance(d); }
       allow read: if isValid() || isMe(resource.data.personId);
       allow create: if mayFinalize(request.resource.data) && request.resource.data.rev == 1;
-      allow update: if mayFinalize(request.resource.data) && request.resource.data.rev == resource.data.rev + 1
+      // 已經有補貼的，重新核定時要一起更新，不然出勤改了、舊金額還留著
+      function paidAgain(d) {
+        let path = /databases/$(database)/documents/cases/$(d.caseId)/allowances/$(d.personId);
+        return !existsAfter(path) || getAfter(path).data.rev == d.rev;
+      }
+      allow update: if mayFinalize(request.resource.data) && request.resource.data.rev == resource.data.rev + 1 && paidAgain(request.resource.data)
         && request.resource.data.caseId == resource.data.caseId;
     }
 

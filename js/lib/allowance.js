@@ -6,7 +6,7 @@ import { servedDays } from './attendance.js';
 
 const isAmount = (n) => Number.isInteger(n) && n >= 0;
 
-// 回傳 { days: 補貼幾天, dates: 哪幾天（由早到晚）, amount: 金額 }，三個都要寫進補貼，規則會逐日核對效期；沒有單價是 null，畫面顯示「尚未設定單價」。
+// 回傳 { days: 補貼幾天, dates: 哪幾天（由早到晚）, paid: { 日期: 組別 }, amount: 金額 }，四個都要寫進補貼，規則會逐日核對效期；沒有單價是 null，畫面顯示「尚未設定單價」。
 //   actual：{ 日期: 組別 }，只有現場和空拍有補貼；capDays：該案最多補幾天
 //   expiry：到期日，當天仍有補貼；過期很久或非搜救員是 null
 //   validFrom：選填。過期後由管理員恢復資格的人，從哪天起恢復。
@@ -16,7 +16,8 @@ export function calcAllowance({ actual, capDays, rate, expiry, validFrom = null 
   if (!isAmount(capDays)) throw new Error('補貼天數上限不正確');
   if (validFrom && dayIndex(validFrom) === null) throw new Error('日期不正確');
   const paid = servedDays(actual).filter(([d, group]) => group !== 'support' && isValid(expiry, d) && (!validFrom || d >= validFrom));
-  const dates = paid.slice(0, capDays).map(([d]) => d);
+  const counted = paid.slice(0, capDays);
+  const dates = counted.map(([d]) => d);
   const days = dates.length;
-  return { days, dates, amount: days ? rate.first + (days - 1) * rate.next : 0 };
+  return { days, dates, paid: Object.fromEntries(counted), amount: days ? rate.first + (days - 1) * rate.next : 0 };
 }

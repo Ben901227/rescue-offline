@@ -157,7 +157,7 @@ const HASHES = {
   'js/lib/bindMatch.js': '1ccdafa971383c7b',
   'js/lib/callout.js': 'a703abc473d120fd',
   'js/lib/attendance.js': 'c121885d884e87d2',
-  'js/lib/allowance.js': '3ec2b836345064f5',
+  'js/lib/allowance.js': '71240520c493cef7',
   'js/lib/insurance.js': '25602b6617f74886',
   'js/lib/restValue.js': '9883437187c2acb1',
   'js/sensitive.js': '091c611cfcffb240',

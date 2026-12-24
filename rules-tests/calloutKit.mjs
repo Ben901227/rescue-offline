@@ -169,12 +169,12 @@ export const pointDoc = (who, pid, date, rev = 1, x = {}) => ({
   personId: pid, activityId: `mission~c1~${date}~${rev}`, caseId: 'c1', name: '示範山', date, category: 'mission', days: 1, points: 2, by: mail(who), at: now(), changedAt: now(), ...x,
 });
 export const pointOp = (who, pid, date, rev = 1, x = {}) => ['set', `points/mission~c1~${date}~${rev}_${pid}`, pointDoc(who, pid, date, rev, x)];
-// 補貼：dates 是哪幾天，由早到晚，每一天都要有出勤而且在效期內
-export const allowanceDoc = (who, dates, rev = 1, x = {}) => ({ days: dates.length, dates, amount: dates.length ? RATE.first + (dates.length - 1) * RATE.next : 0, rev, by: mail(who), at: now(), log: [], ...x });
+// 補貼：dates 是哪幾天，由早到晚，每一天都要有出勤而且在效期內；paid 是那幾天的組別，不能有後勤
+export const allowanceDoc = (who, dates, rev = 1, x = {}, groups = {}) => ({ days: dates.length, dates, paid: Object.fromEntries(dates.map((d) => [d, groups[d] || 'field'])), amount: dates.length ? RATE.first + (dates.length - 1) * RATE.next : 0, rev, by: mail(who), at: now(), log: [], ...x });
 export const finalize = (who, pid, actual, { paid = Object.keys(actual).filter((d) => actual[d] !== 'support').sort().slice(0, 2), rev = 1 } = {}) => [
   ['set', `attendance/c1_${pid}`, attendanceDoc(who, pid, actual, rev)],
   ...Object.keys(actual).map((d) => pointOp(who, pid, d)),
-  ['set', `cases/c1/allowances/${pid}`, allowanceDoc(who, paid, rev)],
+  ['set', `cases/c1/allowances/${pid}`, allowanceDoc(who, paid, rev, {}, actual)],
 ];
 export const voidOp = (who, id) => ['update', `points/${id}`, { voidedAt: now(), voidedBy: mail(who), voidReason: '更正出勤', changedAt: now() }];
 

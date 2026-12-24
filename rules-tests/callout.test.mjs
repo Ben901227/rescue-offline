@@ -517,3 +517,12 @@ test('本人取消：之前已有出勤的人保留檢視權；沒有出勤的�
   await ok('fresh', stay());
   await assertSucceeds(getDoc(ref(k.as('fresh'), 'cases/c1')));
 });
+
+test('報名：把兩天接成一個字串、不存在的日期都不收', async () => {
+  for (const dates of [[`${DATES[0]},2099-01-01`], [DATES[0], `${DATES[1]},2099-01-01`]]) await no('fresh', signup('fresh', { dates }));
+  await k.put({ 'notices/c1': noticeOf('leader', { startDate: '2027-02-20', endDate: '2027-03-05', meetAt: '2027-02-20T08:00' }) });
+  for (const mid of ['2027-02-29', '2027-02-30']) await no('fresh', signup('fresh', { dates: ['2027-02-28', mid, '2027-03-01'] }));
+  await ok('fresh', signup('fresh', { dates: ['2027-02-28', '2027-03-01'] }));
+  await k.put({ 'notices/c1': noticeOf('leader', { startDate: '2028-02-20', endDate: '2028-03-05', meetAt: '2028-02-20T08:00' }) });
+  await ok('other', signup('other', { dates: ['2028-02-28', '2028-02-29', '2028-03-01'] }));
+});
