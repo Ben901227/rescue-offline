@@ -4,7 +4,7 @@ import { icon } from '../icons.js';
 import { APP_VERSION, APP_CHANNEL, APP_DATE } from '../version.js';
 import { checkUpdate, applyUpdate } from '../update.js';
 import { state as cloud, signOut, isAdmin, isStaff, isTrainee, roleChipHtml } from '../cloud.js';
-
+import { pendingSignups } from '../insurance.js';
 
 export async function render(el, app) {
   const c = app.current;
@@ -61,7 +61,9 @@ export async function render(el, app) {
       <p class="muted small" style="text-align:center"><a href="#/list">← 回案件目錄</a></p>
     </div>`;
   el.querySelector('#signOutBtn').onclick = async () => {
-    if (!(await confirmBox('登出後，這支手機上的雲端案件與照片會一併清除（離線準備要重做）。確定登出？'))) return;
+    const waiting = (await pendingSignups()).filter((x) => !x.error).length;
+    const lose = waiting ? `還有 ${waiting} 筆報名沒有送達，登出後會刪掉，等於沒有報名。建議先連上網路，等報名送達再登出。` : '';
+    if (!(await confirmBox(`${lose}登出後，這支手機上的雲端案件與照片會一併清除（離線準備要重做）。確定登出？`))) return;
     await signOut();
     toast('已登出');
     app.go('cases');

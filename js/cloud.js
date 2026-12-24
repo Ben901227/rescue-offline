@@ -184,7 +184,10 @@ export async function signIn() {
   location.assign(url);
 }
 
+// 登出前要先做完的事（登入的人還在時執行）：(wipe) => Promise。失敗不擋登出
+export const beforeSignOut = new Set();
 export async function signOut({ wipe = true, reason = '已登出' } = {}) {
+  for (const fn of beforeSignOut) await fn(wipe).catch(() => {});
   window.dispatchEvent(new Event('cloud-signout'));
   await kv.del('cloudLast').catch(() => {});
   stopListeners();

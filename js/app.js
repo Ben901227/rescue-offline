@@ -18,6 +18,7 @@ import * as report from './views/report.js';
 import * as backup from './views/backup.js';
 import * as people from './views/people.js';
 import * as bind from './views/bind.js';
+import { flushSignups } from './insurance.js';
 import { checkUpdate, applyUpdate } from './update.js';
 import * as cloud from './cloud.js';
 import { HELD } from './config.js';
@@ -288,6 +289,16 @@ cloud.onChange((s) => {
   if (currentTab() === 'cases' || (rightsChanged && SAFE_RERENDER.includes(currentTab())) || (roleChanged && ['report', 'admin', 'backup', 'settings', 'people', 'person', 'activity'].includes(currentTab()))) route({ keepScroll: true });
   else if (roleChanged) peopleNotice();
 });
+// 還沒送達的報名：確認身分後、連上網路、回到 App 時各試一次
+const sendSignups = () => flushSignups().catch((e) => log.warn('報名', '補送報名時發生問題', e.code || e.name));
+let signupsFor = null;
+cloud.onChange((s) => {
+  const who = s.role ? s.user?.email : null;
+  if (who && who !== signupsFor) sendSignups();
+  signupsFor = who;
+});
+window.addEventListener('online', sendSignups);
+document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && sendSignups());
 updateGate();
 cloud.start(app);
 
