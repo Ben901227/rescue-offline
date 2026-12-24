@@ -209,3 +209,16 @@ test('移出名單：名單、記號、人員檔的標記、操作紀錄同一�
   await assertFails(batch(as(STAFF)).commit());
   await assertSucceeds(batch(as(ADMIN)).commit());
 });
+
+test('人員檔還記著 Gmail 時，名單的人員編號不能單獨消失（舊版 App 整份覆寫）；同一批解除就可以', async () => {
+  const db = as(ADMIN);
+  await priv({ email: MEMBER });
+  await seed((d) => setDoc(doc(d, 'members', MEMBER), { role: 'member', personId: 'p1' }));
+  const m = doc(db, 'members', MEMBER);
+  await assertFails(setDoc(m, { role: 'staff', addedBy: ADMIN }));
+  await assertSucceeds(setDoc(m, { role: 'staff' }, { merge: true }));
+  const b = writeBatch(db);
+  b.update(m, { personId: deleteField() });
+  b.update(doc(db, 'peoplePrivate', 'p1'), { email: deleteField() });
+  await assertSucceeds(b.commit());
+});

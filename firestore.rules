@@ -171,11 +171,18 @@ service cloud.firestore {
           // 批次加入的學員一定要有還沒過的到期日
           || (request.resource.data.role == 'trainee' && request.resource.data.get('expiresAt', null) is timestamp
               && request.resource.data.expiresAt > request.time));
-      // 已經綁了一個人，不能直接換成另一個人，要先解除
+      // 已經綁了一個人，不能直接換成另一個人，要先解除。
+      // 人員檔還記著這個 Gmail 時，人員編號也不能單獨消失：舊版 App 改身分是整份覆寫，會把綁定洗掉
+      function keepsBind(email) {
+        let pid = resource.data.get('personId', null);
+        let next = request.resource.data.get('personId', null);
+        let file = /databases/$(database)/documents/peoplePrivate/$(pid);
+        return pid == null || next == pid
+          || (next == null && (!existsAfter(file) || getAfter(file).data.get('email', null) != email));
+      }
       allow update: if validMember(email)
         && request.resource.data.get('via', '') != 'batch'
-        && (resource.data.get('personId', null) == null
-          || request.resource.data.get('personId', null) in [null, resource.data.personId]);
+        && keepsBind(email);
       allow delete: if isAdmin() && email != OWNER();
       // 本人登入時記下自己的 Google 帳號名字（googleName），讓管理員認得是誰；只能改這一欄
       allow update: if signedIn() && email == myEmail()

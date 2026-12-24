@@ -930,6 +930,7 @@ const within = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(()
 // 從手機移除自己沒有參與的正式案件。設定、成員資料、案件清單都向伺服器確認過才做
 const aclBusy = new Set(); // 正在改名單的案件：伺服器確認前先不移除
 let foreign = false; // 手機上的案件是別的帳號下載的
+const othersDraft = (d) => !!d?.me && d.me !== email(); // 別的帳號沒存完的草稿：留著，等他登入
 let purging = Promise.resolve();
 const purge = () => (purging = purging.catch(() => {}).then(doPurge));
 async function doPurge() {
@@ -942,7 +943,7 @@ async function doPurge() {
   const gone = new Set((await local.all('cases')).filter((c) => formal(c) && hide(c.id)).map((c) => c.id));
   for (const id of stash) if (hide(id)) gone.add(id);
   const draft = await kv.get('editorDraft');
-  if (formal(draft?.base) && hide(draft.base.id)) gone.add(draft.base.id);
+  if (formal(draft?.base) && !othersDraft(draft) && hide(draft.base.id)) gone.add(draft.base.id);
   // 另存的版本裡有案件的完整內容。不確定是自己下載的就留著
   if ((await kv.get(OWNER)) === me) for (const c of await local.all('cases')) if (copyOf(c) === 'cases' && hide(c.id.replace(/-phone(-[a-z0-9]+)?$/, ''))) gone.add(c.id);
   for (const id of gone) {
@@ -969,7 +970,11 @@ async function dropCase(id) {
   if (mine && formal(mine) && ((!mine._sync.updatedAt && !mine._sync.stamp) || queued.some(([, q]) => q.created))) {
     await local.put('cases', phoneOnly(mine));
     for (const [k] of queued) await kv.del(k);
-    await addLost({ id, name: mine.meta?.name || id, what: [], why: `${ONLY_STAFF}，已改成只存在這支手機` });
+    // 跟著案件一起排隊的照片、握手範圍不在案件裡，被退回就沒了：要說出來
+    const what = [...new Set(queued.filter(([, q]) => !q.created).flatMap(([, q]) => q.what))];
+    const carried = (await listCarry()).filter((p) => p.startsWith(`cases/${id}/`));
+    if (carried.length) what.push(`還沒上傳的照片或握手範圍 ${carried.length} 筆`);
+    await addLost({ id, name: mine.meta?.name || id, what, why: what.length ? NOT_CREATED_MORE : NOT_CREATED });
     return scheduleRefresh();
   }
   const what = new Set();
@@ -979,7 +984,7 @@ async function dropCase(id) {
   for (const [, q] of queued) q.what.forEach((l) => what.add(l));
   const count = (n, label, unit) => n && what.add(`${label} ${n} ${unit}`);
   const draft = await kv.get('editorDraft');
-  const hasDraft = draft && (draft.key === id || draft.base?.id === id);
+  const hasDraft = draft && !othersDraft(draft) && (draft.key === id || draft.base?.id === id);
   if (hasDraft) what.add('編輯到一半、還沒儲存的內容');
   const carried = (await listCarry()).filter((p) => p.startsWith(`cases/${id}/`));
   count(carried.length, '還沒上傳的照片或握手範圍', '筆');
@@ -988,7 +993,7 @@ async function dropCase(id) {
     count((await local.byCase('tracks', id)).filter((t) => !t.cloudId).length, '還沒分享的航跡', '份');
     count((await local.byCase('points', id)).length, '標記點', '個');
   }
-  const name = (mine || kept || draft?.base)?.meta?.name || queued[0]?.[1].name || id;
+  const name = (mine || kept || (hasDraft && draft.base) || null)?.meta?.name || queued[0]?.[1].name || id;
   if (what.size) await addLost({ id, name, what: [...what], why: onlyHere ? OUT_LOCAL : OUT });
   if (mine || (kept && !c)) await Promise.all([local.delete('cases', id), local.deleteByCase('tracks', id), local.deleteByCase('points', id), kv.del(`checklist:${id}`), kv.del(`coords:${id}`)]);
   for (const p of carried) await kv.del(`carry:${p}`);
@@ -1010,6 +1015,8 @@ const OUT = '你已不在這個案件，這次修改沒有上傳';
 const OUT_LOCAL = '你已不在這個案件，只存在這支手機的內容已移除';
 const CLOSED = '這個案件已結案，這次修改沒有上傳';
 const ONLY_STAFF = '只有幹部能新增案件';
+const NOT_CREATED = `${ONLY_STAFF}，已改成只存在這支手機`;
+const NOT_CREATED_MORE = `${NOT_CREATED}。這些內容沒有上傳，請重新加入`;
 const LOST = 'lostEdits';
 async function addLost(x) {
   const item = { ...x, me: email(), at: new Date().toISOString() };
@@ -1130,7 +1137,10 @@ async function whyRefused(id) {
   if (!mineOnly()) return null;
   const mine = await myCases();
   if (!mine) return null;
-  if (!mine.has(id)) return OUT;
+  if (!mine.has(id)) {
+    const c = await local.get('cases', id);
+    return c && c._sync?.source !== 'cloud' ? NOT_CREATED_MORE : OUT; // 自己新增、被退回的案件，不是被移出名單
+  }
   return isClosed(mine.get(id)) ? CLOSED : null;
 }
 // 修改被退回後，手機上的內容換回伺服器的

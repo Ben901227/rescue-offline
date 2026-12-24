@@ -231,7 +231,8 @@ export async function unlink(mail) {
 }
 
 // 移出成員名單，並讓他不能自己申請回來（後端看記號，見 js/lib/bindMatch.js）：
-//   同一個 Gmail：申請改成沒通過。換 Gmail：綁定過的，人員檔還記著原本的 Gmail；從沒綁定過的，只能用姓名找到名冊上的人做記號
+//   同一個 Gmail：申請改成沒通過。換 Gmail：人員檔還記著原本 Gmail 的就擋得住；沒記的，在人員檔做記號。
+//   名單上有人員編號就記在那個人身上（管理員可能只改過名單），沒有才用姓名找名冊上的人
 // 學員不留：上完課移出後，正式入隊時會用同一個帳號申請。
 // 回傳 'ok'；'unsure' 是名冊上找不到或有同名的人，沒擋住他換 Gmail 申請
 export async function removeAccount(mail) {
@@ -244,11 +245,12 @@ export async function removeAccount(mail) {
   let result = 'ok';
   if (m?.role !== 'trainee') {
     ops.push(rejectOp(who, req.exists()));
-    if (!m?.personId && !bound.docs.length) {
+    if (!bound.docs.length) {
       const [people, privs] = await fresh(() => Promise.all([getDocsFromServer(col('people')), getDocsFromServer(col('peoplePrivate'))]));
       const name = normName(m?.name);
       const same = people.docs.filter((d) => name && normName(d.data().name) === name);
-      const priv = same.length === 1 && privs.docs.find((d) => d.id === same[0].id);
+      const pid = m?.personId || (same.length === 1 ? same[0].id : null);
+      const priv = pid && privs.docs.find((d) => d.id === pid);
       if (!priv) result = people.docs.length ? 'unsure' : 'ok'; // 名冊還沒匯入時，本來就不會自動綁定
       else if (!priv.data().email) ops.push((b) => b.update(ref('peoplePrivate', priv.id), { bindHold: true }));
     }

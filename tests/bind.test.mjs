@@ -355,3 +355,8 @@ test('loadBinds：附上原因、可能的人和後端狀態', async () => {
   assert.equal(r.restricted, true);
   assert.deepEqual(r.backend, { lastRunAt: '2026-12-02T00:00:00.000Z', failed: 1 });
 });
+
+test('移出名單上有人員編號、人員檔卻沒記 Gmail 的人：記號直接做在那個人身上', async () => {
+  assert.equal(await removal(A, { role: 'member', name: '名字對不上', personId: 'p1' }, {}), 'ok');
+  assert.equal(remote.get('peoplePrivate/p1').bindHold, true);
+});

@@ -303,3 +303,66 @@ test('上次開 App 的刪除、改欄位沒有送達也要提醒；一筆讀不
   for (const w of ['讀不到的', '刪除航跡', '改顏色']) assert.match(lost(), new RegExp(w));
   assert.doesNotMatch(lost(), /已送達/);
 });
+
+test('換人登入後再開一次 App：前一人沒存完的草稿還在，也不讓後一人看到案件名稱', async () => {
+  await mode('restricted');
+  await signIn(ME);
+  await kv.set('editorDraft', { key: MINE, me: ME, data: { report: '寫到一半' }, base: await db.get('cases', MINE) });
+  await signIn(null);
+  remote.set('members/c@example.com', { role: 'member', personId: 'p-c' });
+  actAs('c@example.com');
+  for (let i = 0; i < 2; i++) {
+    await signIn('c@example.com');
+    recheckRules();
+    await wait();
+    assert.equal(lost(), '[]');
+    assert.equal((await kv.get('editorDraft'))?.data.report, '寫到一半');
+    await signIn(null);
+  }
+});
+
+test('離線新增的案件被退回：留在手機，一起排隊的照片要說沒有上傳', async () => {
+  await mode('restricted');
+  await signIn(ME);
+  await signIn(null);
+  await db.put('cases', { ...demo('new-one', '新案件'), _sync: { source: 'cloud', root: 'cases' } });
+  const q = (what, created) => ({ id: 'new-one', root: 'cases', me: ME, name: '新案件', what, check: { path: 'cases/new-one' }, created });
+  await kv.set('queued:1', q(['新案件'], true));
+  await kv.set('queued:2', q(['現場照片'], false));
+  await signIn(ME);
+  recheckRules();
+  await wait();
+  assert.equal((await db.get('cases', 'new-one'))?._sync?.source === 'cloud', false);
+  assert.match(lost(), /現場照片/);
+  assert.match(lost(), /只有幹部能新增案件/);
+  assert.doesNotMatch(lost(), /你已不在這個案件/);
+});
+
+test('還沒向伺服器確認自己的成員資料之前，不刪手機上的案件', async () => {
+  await mode('restricted');
+  await signIn(ME);
+  await signIn(null);
+  cachedCols.add(`members/${ME}`);
+  remote.setQuiet(`cases/${MINE}`, encode(demo(MINE, '示範山', acl({ aclPeople: ['p-lead'] }))));
+  await signIn(ME);
+  recheckRules();
+  await wait();
+  assert.deepEqual(await ids(), [MINE]);
+  confirm(`members/${ME}`);
+  await wait();
+  assert.deepEqual(await ids(), []);
+});
+
+test('結案後離線的修改被退回：手機換回雲端的內容', async () => {
+  await mode('restricted');
+  await signIn(ME);
+  online(false);
+  offline.start();
+  await edit(MINE, { report: '離線改的' });
+  remote.setQuiet(`cases/${MINE}`, encode(demo(MINE, '示範山', acl({ closedAtMs: Date.now() }))));
+  online(true);
+  await offline.flush().catch(() => {});
+  await wait();
+  assert.match(lost(), /已結案/);
+  assert.equal((await db.get('cases', MINE)).report, '原本的事由');
+});

@@ -169,6 +169,7 @@ test('結案後：非幹部只能改行後檢討，而且 30 天內', async () =
     await assertFails(save(n, 'mine', { debrief: { cause: 'z' } }, { more: (b, ref) => b.delete(ref('routes', 'r1')) }));
     await assertFails(setDoc(at(n, 'mine', 'tracks', 't9'), track(by)));
     await assertFails(updateDoc(at(n, 'mine', 'tracks', 't1'), { color: '#112233' }));
+    await assertFails(deleteDoc(at(n, 'mine', 'tracks', 't1'))); // 自己的航跡，結案後也不能刪
     await assertFails(updateDoc(at(n, 'mine', 'handshakes', 'h1'), { at: null }));
   }
   await assertFails(updateDoc(at('joined', 'mine', 'photos', 'ph1'), { sensitive: true }));

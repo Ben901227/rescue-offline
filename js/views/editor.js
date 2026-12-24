@@ -11,7 +11,7 @@ import { parseCoordinate, wgs84ToTwd97 } from '../lib/twd97.js';
 import { pickPoint, pickBounds } from '../mapPicker.js';
 import { TYPE_LABEL } from '../markers.js';
 import { KEY_POINTS } from '../lib/mapLabels.js';
-import { saveAndUpload, caps, canCreate, state as cloud } from '../cloud.js';
+import { saveAndUpload, caps, canCreate, email, state as cloud } from '../cloud.js';
 import { isClosed } from '../lib/caseAccess.js';
 import { readOnlyBanner } from './caseaccess.js';
 import { watchPhotos, PARTIAL_TEXT, personLabel, deletePhoto, setSensitive, photoImg, swapHtml, sensLabel, openLightbox, releaseUrls, pickAndUpload } from '../photos.js';
@@ -324,7 +324,7 @@ export async function render(el, app) {
     return p ? [p.lat, p.lng] : null;
   };
 
-  const saveDraft = () => kv.set(DRAFT_KEY, { key: draftKey, data: draft, base, at: Date.now() });
+  const saveDraft = () => kv.set(DRAFT_KEY, { key: draftKey, data: draft, base, at: Date.now(), me: email() || null }); // me：共用手機時，不能把別人的草稿清掉
 
   // 監聽器掛在自己的容器上，換頁時隨容器一起丟掉
   const root = document.createElement('div');
