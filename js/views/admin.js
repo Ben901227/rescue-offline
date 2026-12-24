@@ -305,6 +305,8 @@ ${BACKUP_SECTIONS()}`;
     if (!EMAIL_RE.test(mail)) return toast('請輸入正確的 email');
     const exp = root.querySelector('#mExpiry').value;
     if (role === 'trainee' && exp && endOfDay(exp) < new Date()) return toast('到期日不能是過去的日期');
+    const go = e.submitter || e.target.querySelector('[type=submit]');
+    if (go) go.disabled = true; // 送出中不能再按，不然會重複加入
     try {
       // 向伺服器要最新名單：讀不到就不加入，不然可能把已在名單上的人降級
       const cur = (await listMembers({ fresh: true })).find((m) => m.email === mail);
@@ -317,6 +319,8 @@ ${BACKUP_SECTIONS()}`;
       drawMembers();
     } catch (err) {
       toast(`加入失敗：${err.message}`, 5000);
+    } finally {
+      if (go) go.disabled = false;
     }
   };
 
@@ -324,9 +328,14 @@ ${BACKUP_SECTIONS()}`;
     const b = e.target.closest('[data-act]');
     if (!b) return;
     const mail = b.dataset.email;
+    const working = () => {
+      b.disabled = true;
+      b.setAttribute('aria-busy', 'true');
+    };
     try {
       if (b.dataset.act === 'remove') {
         if (!(await confirmBox(`把 ${mail} 移出成員名單？對方之後就看不到任何案件。`))) return;
+        working();
         const result = await removeAccount(mail);
         if (result === 'ok') toast('已移除');
         else {
@@ -342,11 +351,14 @@ ${BACKUP_SECTIONS()}`;
         // 降級先問一次；管理員改掉之後，App 裡沒有按鈕可以改回來
         if (b.dataset.from === 'admin' && !(await confirmBox(`把 ${mail} 從管理員改成幹部？對方就不能再管理名單、刪除案件或看使用記錄，在 App 裡也不能再改回管理員。`))) return;
         if (b.dataset.from === 'staff' && !(await confirmBox(`把 ${mail} 從幹部改成隊員？對方就不能再匯出、還原案件，或刪除別人的照片和航跡。`))) return;
+        working();
         await setMember(mail, { role: b.dataset.next }, { from: b.dataset.from });
         toast(`已改成${ROLE[b.dataset.next]}`);
       }
       drawMembers();
     } catch (err) {
+      b.disabled = false;
+      b.removeAttribute('aria-busy');
       toast(`操作失敗：${err.message}`, 5000);
     }
   };

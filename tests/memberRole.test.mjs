@@ -99,3 +99,14 @@ test('批次加入：每個人各留一筆，一個人失敗不影響其他人',
     ['member.add', 'x2@example.com', { role: 'member', via: 'batch' }],
   ]);
 });
+
+test('離線時不能改身分，要說明，不能默默排隊', async () => {
+  remote.set(PATH, { role: 'member' });
+  navigator.onLine = false;
+  try {
+    await assert.rejects(cloud.setMember(WHO, { role: 'staff' }, { from: 'member' }), /離線/);
+  } finally {
+    navigator.onLine = true;
+  }
+  assert.equal(remote.get(PATH).role, 'member');
+});

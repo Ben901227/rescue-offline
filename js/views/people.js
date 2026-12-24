@@ -7,7 +7,7 @@ import { kv } from '../db.js';
 import { state as cloud, isAdmin, isStaff, isTrainee, email, myName } from '../cloud.js';
 import { listPeople, listActivities, getPerson, myPid, staleSince, hasPending, saveMyContact, savePerson, addPerson, newPersonId, resetValidity, addActivity, newActivityId, voidPoint, settleAll, exportPeople } from '../people.js';
 import { RATES, addYears, settle } from '../lib/points.js';
-import { CATEGORIES, MAX_DAYS, NEED, cohortText, peopleRows, contactErrors, activityErrors, newPersonErrors, myStatus, noticeFor, todayTW } from '../lib/roster.js';
+import { MAX_COHORT, CATEGORIES, MAX_DAYS, NEED, cohortText, peopleRows, contactErrors, activityErrors, newPersonErrors, myStatus, noticeFor, todayTW } from '../lib/roster.js';
 
 const PAGE = 30; // 名單一次顯示幾位，其餘按「顯示更多」
 const H1 = 'style="font-size:1.3rem"';
@@ -250,7 +250,9 @@ async function settleSheet(onDone) {
   try {
     rows = await settleAll({ write: false });
   } catch (e) {
-    body.innerHTML = errBox(e);
+    body.innerHTML = `${errBox(e)}<div class="btn-row"><button type="button" class="btn primary" id="setRetry">再試一次</button><button type="button" class="btn" id="setClose">關閉</button></div>`;
+    body.querySelector('#setClose').onclick = closeSheet;
+    body.querySelector('#setRetry').onclick = () => settleSheet(onDone);
     return;
   }
   if (!s.isConnected) return;
@@ -374,6 +376,7 @@ function statusHtml(s, mine) {
       ${s.periodPoints === null ? '' : `<dt>這段的分數</dt><dd><b>${s.periodPoints} 分</b>${s.next ? '' : s.short ? `，還差 ${s.short} 分` : '，已達標'}</dd>`}
     </dl>
     ${s.next ? `<p class="banner note" style="margin-top:8px">積分有更新，管理員結算後，到期日會變成 ${esc(s.next)}。</p>` : ''}
+    ${s.start > todayTW() ? `<p class="banner note" style="margin-top:8px">效期已經提前展延。${esc(s.start)} 以前的活動只加進歷年總分，之後的才算進這一段。</p>` : ''}
     <p class="muted small" style="margin-top:8px">一段效期內滿 ${NEED} 分，就展延三年，分數重新算。${!s.valid && mine ? '效期過了要恢復資格，請聯絡管理員。' : ''}</p>`;
 }
 
@@ -506,7 +509,7 @@ function editSheet(pid, p, done) {
     {
       check: (f) => {
         const v = get(f);
-        return { ...(v.name.trim() ? {} : { name: '請填姓名' }), ...(v.cohort === null || (Number.isInteger(v.cohort) && v.cohort >= 0) ? {} : { cohort: '請填數字，例如 3' }) };
+        return { ...(v.name.trim() ? {} : { name: '請填姓名' }), ...(v.cohort === null || (Number.isInteger(v.cohort) && v.cohort >= 0 && v.cohort <= MAX_COHORT) ? {} : { cohort: `請填 0 到 ${MAX_COHORT} 的數字` }) };
       },
       save: (f) => savePerson(pid, get(f), { name: p.name, cohort: p.cohort, note: p.note }),
       done,
@@ -659,7 +662,7 @@ export const activity = {
         await busy(go, '登記中，請不要關掉…', () => addActivity({ ...a, id }, [...picked]));
       } catch (err) {
         // 確定一筆都沒寫進去的才能改內容；其他情況可能已經送到了
-        const clean = !err.partial && ['offline', 'invalid', 'permission-denied', 'unavailable'].includes(err.code);
+        const clean = !err.partial && ['offline', 'invalid', 'permission-denied', 'unavailable', 'unsent'].includes(err.code);
         sent ||= !clean;
         if (!alive()) return toast(`活動登記沒有完成：${err.message}`, 8000);
         msg.innerHTML = errBox(err) + (sent ? '<p class="small">內容先鎖住，按「再送一次」不會重複登記。</p>' : '');

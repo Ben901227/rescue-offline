@@ -1,8 +1,9 @@
 // Gmail 綁定的畫面邏輯：欄位檢查、狀態說明、管理頁的分組與比對。純函式，測試在 tests/bindView.test.mjs。
 // 誰能綁誰、算不算相符的規則在 js/lib/bindMatch.js（後端也用同一份）
+import { MAX_COHORT } from './roster.js';
 import { MAX_ATTEMPTS, normName, normPhone } from './bindMatch.js';
 
-export const MAX_COHORT = 20; // 和 firestore.rules 相同
+export { MAX_COHORT };
 const lower = (s) => String(s ?? '').trim().toLowerCase();
 const realDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s || '') && !Number.isNaN(Date.parse(s)) && new Date(s).toISOString().slice(0, 10) === s;
 

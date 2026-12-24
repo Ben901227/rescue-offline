@@ -162,12 +162,13 @@ const needNet = () => {
 };
 // 要改資料之前先讀伺服器上最新的，不能用手機快取。
 // 讀到的會疊上這支手機還在排隊的寫入（上次逾時的），那些可能被拒絕：等它們有結果後再讀一次
+// 這裡失敗代表這一次什麼都還沒寫，所以錯誤代碼用 unsent，和寫入後的 timeout 分開
 async function fresh(get) {
   needNet();
   const read = async () => {
     let timer;
     const late = new Promise((_, rej) => {
-      timer = setTimeout(() => rej(fail('雲端一直沒有回應。請確認訊號；如果同時開著兩個 App 分頁，請全部關掉再重新打開。', 'timeout')), READ_WAIT);
+      timer = setTimeout(() => rej(fail('雲端一直沒有回應。請確認訊號；如果同時開著兩個 App 分頁，請全部關掉再重新打開。', 'unsent')), READ_WAIT);
     });
     return Promise.race([get(), late]).finally(() => clearTimeout(timer));
   };
@@ -176,7 +177,7 @@ async function fresh(get) {
     if (![got].flat().some((s) => s?.metadata?.hasPendingWrites)) return got;
     let timer;
     const late = new Promise((_, rej) => {
-      timer = setTimeout(() => rej(fail('上一次送出的內容還在等雲端確認。請到訊號好的地方等一下，再試一次。', 'timeout')), WAIT);
+      timer = setTimeout(() => rej(fail('上一次送出的內容還在等雲端確認。請到訊號好的地方等一下，再試一次。', 'unsent')), WAIT);
     });
     await Promise.race([waitForPendingWrites(fs), late]).finally(() => clearTimeout(timer));
     return await read();
@@ -307,7 +308,8 @@ export async function addActivity({ id, name, date, category, days }, personIds)
       await sendOps(ops.slice(i, i + MAX_OPS), `登記活動（${pids.length} 人）`);
     } catch (e) {
       // 被拒絕的可能是上一次其實有送到（積分不能覆寫）：重讀一次，都在了就算成功
-      if (e.code === 'permission-denied' && !(await todo()).length) break;
+      // 重讀失敗就當作不確定（不能丟出 unsent，前幾批可能已經寫進去了）
+      if (e.code === 'permission-denied' && !(await todo().catch(() => [0])).length) break;
       if (i) throw Object.assign(fail(`只登記了一部分，還沒完成。請再送一次，不會重複登記。（${e.message}）`, e.code), { partial: true });
       throw e;
     }

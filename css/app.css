@@ -657,6 +657,8 @@ input[type="search"] { -webkit-appearance: none; appearance: none; }
 .hist-side { margin-top: 8px; }
 .hist-val { white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px 10px; border-radius: 10px; background: var(--surface-2); max-height: 50vh; overflow-y: auto; }
 
+#view > .people-notice { margin-bottom: 12px; }
+
 /* 綁定申請 */
 .back-link { display: inline-flex; align-items: center; min-height: 44px; }
 #bindBox details.fold > summary { min-height: 44px; }

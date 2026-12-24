@@ -1683,7 +1683,7 @@ export async function closeCase(id) {
 export async function reopenCase(id) {
   await changeCase(id, 'reopen', (latest, may) => {
     if (!may.reopen) throw new Error(isClosed(latest) ? '只有幹部能重新開案' : '這個案件沒有結案');
-    return { 'meta.status': latest.found?.lat != null ? '已尋獲' : '搜索中', closedAtMs: undefined, updatedAt: new Date().toISOString(), updatedBy: email() };
+    return { 'meta.status': latest.found ? '已尋獲' : '搜索中', closedAtMs: undefined, updatedAt: new Date().toISOString(), updatedBy: email() };
   });
   log.info('案件', '重新開案', id);
 }
@@ -1856,6 +1856,7 @@ const memberLog = (batch, action, target, detail) =>
 
 // from：改之前的身分，沒有就是新加入
 export async function setMember(mail, data, { from = null } = {}) {
+  if (!navigator.onLine) throw new Error('目前離線，沒有改。連上網路後再試一次。');
   const id = mail.trim().toLowerCase();
   const body = { role: data.role, addedBy: email(), addedAt: new Date().toISOString() };
   if (data.name) body.name = data.name;
@@ -1864,7 +1865,9 @@ export async function setMember(mail, data, { from = null } = {}) {
   const batch = writeBatch(fs);
   batch.set(doc(fs, 'members', id), body, { merge: true });
   memberLog(batch, from ? 'role' : 'add', id, { ...(from ? { from } : {}), role: data.role });
-  await batch.commit();
+  await within(batch.commit(), 15000).catch((e) => {
+    throw e.message === 'timeout' ? new Error('訊號太弱，還沒收到雲端的確認。訊號恢復後可能會自己送出，請等一下重新整理名單確認。') : e;
+  });
   log.info('成員', `${{ admin: '設為管理員', staff: '設為幹部', member: '設為隊員', trainee: '加入學員' }[data.role] || '更新成員'}：${id}`);
 }
 

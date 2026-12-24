@@ -318,7 +318,7 @@ test('上一次的寫入一直送不出去時，不再送新的，也不說成�
   await signIn(OWNER_EMAIL);
   await timedOut(t, 'stuck', () => people.settleAll({ write: true }));
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const got = assert.rejects(people.settleAll({ write: false }), (e) => e.code === 'timeout' && /上一次/.test(e.message));
+  const got = assert.rejects(people.settleAll({ write: false }), (e) => e.code === 'unsent' && /上一次/.test(e.message));
   await new Promise((r) => setImmediate(r));
   t.mock.timers.tick(15000);
   await got;

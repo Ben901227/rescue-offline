@@ -301,7 +301,7 @@ test('讀雲端一直沒有回應：不會一直停在送出中', async (t) => {
   net.silent = true;
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const p = bind.submitBind(form);
-  const seen = assert.rejects(p, /分頁/);
+  const seen = assert.rejects(p, (e) => /分頁/.test(e.message) && e.code === 'unsent'); // 還沒寫入，不能當成可能送出了
   t.mock.timers.tick(20000);
   await seen;
   t.mock.timers.reset();
