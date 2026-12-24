@@ -134,7 +134,7 @@ async function finishRedirect() {
   try {
     const cred = await signInWithCredential(auth, GoogleAuthProvider.credential(null, redirectResult.token));
     log.info('登入', '已登入', `${cred.user.email}・${Math.round(redirectResult.took / 1000)} 秒・${loginEnv()}`);
-    kv.set('cloudLast', { email: cred.user.email, at: new Date().toISOString() }).catch(() => {});
+    kv.set('cloudLast', { email: cred.user.email, at: new Date().toISOString(), confirmed: false }).catch(() => {});
   } catch (e) {
     loginMsg = `登入失敗：${e.message}`;
     log.warn('登入', '登入失敗（Firebase）', `${e.code || ''} ${e.message}・${loginEnv()}`);
@@ -238,11 +238,48 @@ async function clearMirror({ keepLocal = false } = {}) {
   return n;
 }
 
+// kv：手機上的雲端案件是哪個帳號下載的（最後一個向伺服器完整讀過案件的帳號）。
+// 沒有權限時用來分辨：別的帳號＝選錯帳號，資料留著；同一個帳號＝真的被移出名單，要清掉。
+// 不知道是誰下載的（舊版留下的）當作同一個帳號，照樣清掉
+const OWNER = 'mirrorOwner';
+async function ownedByOther(mail) {
+  const owner = await kv.get(OWNER);
+  return !!(owner && mail && owner !== mail);
+}
+
+// 從雲端案件另存、或改成只在這支手機的案件（saveCopy、release），裡面有雲端案件的完整內容。
+// v0.0.85 以前另存的沒有來源記號，用代號認；以前 release 改的分不出來，不動。回傳是哪一份的：cases、trainingCases，不是的話 null
+function copyOf(c) {
+  if (c._sync?.source === 'cloud') return null;
+  if (c._sync?.from === 'cloud' || /-phone(-[a-z0-9]+)?$/.test(c.id)) return c._sync?.root || 'cases';
+  return null;
+}
+// 被移出名單（或改成學員）時清掉上面那些。自己新增、沒上過雲端的案件不動。root 不給＝正式和練習都清。
+// 確定是同一個帳號才清：不知道是誰下載的（舊版留下的）可能只是選錯帳號，而這可能是唯一一份修改。回傳清了幾個
+async function clearCopies(mail, root) {
+  if (!mail || (await kv.get(OWNER)) !== mail) return 0;
+  const gone = (await local.all('cases')).filter((c) => copyOf(c) && (!root || copyOf(c) === root)).map((c) => c.id);
+  for (const id of gone) await Promise.all([local.delete('cases', id), local.deleteByCase('tracks', id), local.deleteByCase('points', id)]);
+  const draft = await kv.get('editorDraft'); // 編輯頁沒存完的草稿（js/views/editor.js）
+  const from = draft?.base?._sync?.source === 'cloud' && (draft.base._sync.root || 'cases');
+  if (draft && (gone.includes(draft.key) || (from && (!root || from === root)))) await kv.del('editorDraft');
+  return gone.length;
+}
+
+// 記下案件是誰下載的。例外：學員登入時手機上有別人另存的正式案件，就維持不知道，不然下次會當成學員自己的清掉
+async function recordOwner(me, root) {
+  if (isTrainee() && (await kv.get(OWNER)) !== me && (await local.all('cases')).some((c) => copyOf(c) === 'cases')) return false;
+  if (root === listenRoot && email() === me) await kv.set(OWNER, me);
+}
+
 // 移除本機所有雲端案件，並清掉 Firestore 離線快取（被移出名單或登出時）
 async function wipeCloudData(reason) {
   await clearMirror();
-  for (const k of await local.keys('kv')) if (/^(stash|carry|hidden):/.test(k)) await kv.del(k);
+  for (const k of await local.keys('kv')) if (/^(stash|practiceStash|carry|hidden):/.test(k)) await kv.del(k);
   stash.clear();
+  practiceStash.clear();
+  // 自己登出時另存的版本還在：記得是誰的，之後那個帳號被移出名單才清得掉
+  if (!(await local.all('cases')).some(copyOf)) await kv.del(OWNER);
   try {
     await terminate(fs);
     await clearIndexedDbPersistence(fs);
@@ -284,9 +321,12 @@ async function doSwitchRoot() {
   if (root === listenRoot && caseUnsub) return;
   const me = email();
   if (isTrainee() && (await hasUnchecked())) return keepAndSignOut(`${me} 是學員帳號，手機上的正式案件還沒和新雲端核對，已登出，資料都還在。請改用隊員帳號登入，或請管理員確認角色`);
+  if (isTrainee() && (await ownedByOther(me)) && (await hasFormalEdits())) return keepAndSignOut(`${me} 是學員帳號，手機上有還沒上傳的正式案件修改，已登出，資料都還在。請改用原本的隊員帳號登入`, { why: '選到別的帳號', relogin: 'account' });
   stopCaseListeners();
   await stashPhone();
   const prev = (await kv.get('mirrorRoot')) || 'cases';
+  const copies = isTrainee() ? await clearCopies(me, 'cases') : 0; // 隊員被改成學員：另存的正式案件也不能留
+  if (copies) scheduleRefresh();
   if (prev !== root) {
     await kv.set('mirrorRoot', root);
     knownRoot = root;
@@ -320,7 +360,7 @@ export async function setPractice(on) {
 
 // 路線、航跡、握手範圍只對近期案件和目前選定的案件即時同步（js/lib/liveCase.js）。開始後到登出或切換練習模式前不停止。
 // 換雲端後還沒核對的案件也要聽：核對要等路線和航跡都向伺服器讀過
-const wantsLive = (id, data) => stash.has(id) || isLiveCase({ ...data, id }, { currentId: app?.current?.id });
+const wantsLive = (id, data) => pendingOf(listenRoot).ids.has(id) || isLiveCase({ ...data, id }, { currentId: app?.current?.id });
 function listenCase(id) {
   listenRoutes(id);
   listenTracks(id);
@@ -426,6 +466,10 @@ function listenTracks(caseId) {
 //   新雲端沒有的航跡 → 改成只在這支手機
 // 核對完才刪那一份。中途斷線或關掉 App，下次接著做。
 const stash = new Set(); // 還沒核對的案件 ID
+// 練習案件只核對未登入時改過的，另外放：正式和練習的案件代號可能一樣，換雲端的核對也不等它們
+const PRACTICE_STASH = 'practiceStash:';
+const practiceStash = new Set();
+const pendingOf = (root) => (root === PRACTICE_ROOT ? { ids: practiceStash, key: PRACTICE_STASH } : { ids: stash, key: STASH });
 let casesOk = false; // 伺服器確認過案件清單
 const notChecked = async () => !!(await kv.get('checkMirror')) || (await local.keys('kv')).some((k) => String(k).startsWith(STASH));
 
@@ -433,19 +477,27 @@ const notChecked = async () => !!(await kv.get('checkMirror')) || (await local.k
 const switchPending = async () => (await notChecked()) && !!((await kv.get('checkMirror')) || (await kv.get('staleCloudCache')));
 
 // 手機上還有沒核對過的正式案件（登入到學員帳號時不能清）
+const formal = (c) => c?._sync?.source === 'cloud' && (c._sync.root || 'cases') === 'cases'; // 練習資料、只在這支手機的案件不會被清，不用擋
 async function hasUnchecked() {
   if (!(await switchPending())) return false;
-  const formal = (c) => c?._sync?.source === 'cloud' && (c._sync.root || 'cases') === 'cases'; // 練習資料、只在這支手機的案件不會被清，不用擋
   if ((await local.all('cases')).some(formal)) return true;
   for (const k of await local.keys('kv')) if (String(k).startsWith(STASH) && formal(await kv.get(k))) return true;
   return false;
 }
 
-// 登出但留著手機資料，並在登入頁說明原因
-async function keepAndSignOut(msg) {
-  log.warn('同步', '還沒核對完，登出並保留手機資料', email());
+// 手機上有未登入時改過、還沒和雲端核對的正式案件，或已經另存的版本
+async function hasFormalEdits() {
+  if ((await local.all('cases')).some((c) => (c._localEdit && formal(c)) || copyOf(c) === 'cases')) return true;
+  for (const k of await local.keys('kv')) if (String(k).startsWith(STASH) && formal(await kv.get(k))) return true;
+  return false;
+}
+
+// 登出但留著手機資料，並在登入頁說明原因。
+// needRelogin 有值時下次登入可以重選帳號；true 還會在上方提示「雲端已更換」（app.js），選錯帳號時用 'account'，不提示
+async function keepAndSignOut(msg, { why = '還沒核對完', relogin = true } = {}) {
+  log.warn('同步', `${why}，登出並保留手機資料`, email());
   await signOut({ wipe: false });
-  await kv.set('needRelogin', true);
+  await kv.set('needRelogin', relogin);
   loginMsg = msg;
   emit();
 }
@@ -456,8 +508,11 @@ async function stashPhone() {
   const pending = await notChecked();
   for (const c of await local.all('cases')) {
     if ((c._sync?.root || 'cases') !== 'cases') {
-      // 練習案件不核對，但舊專案下載過的不算新專案的
-      if (first && c._sync.loaded) await local.put('cases', { ...c, _sync: { ...c._sync, loaded: {} } });
+      // 練習案件不整批核對，但舊專案下載過的不算新專案的
+      const fresh = first && c._sync.loaded ? { ...c, _sync: { ...c._sync, loaded: {} } } : c;
+      if (fresh !== c) await local.put('cases', fresh);
+      // 未登入時改過的例外：登入後會被雲端蓋掉，先留一份
+      if (c._localEdit && c._sync.source === 'cloud') await restash(c, PRACTICE_STASH);
       continue;
     }
     // 存過之後、核對完成前又在未登入時改的，也要換成最新的。
@@ -465,8 +520,10 @@ async function stashPhone() {
     if (first || (c._localEdit && (pending || c._sync?.source === 'cloud'))) await restash(c);
   }
   if (first) await kv.set('checkMirror', 'stashed');
-  stash.clear();
-  for (const k of await local.keys('kv')) if (String(k).startsWith(STASH)) stash.add(k.slice(STASH.length));
+  for (const { ids, key } of [pendingOf('cases'), pendingOf(PRACTICE_ROOT)]) {
+    ids.clear();
+    for (const k of await local.keys('kv')) if (String(k).startsWith(key)) ids.add(k.slice(key.length));
+  }
 }
 
 async function keepTrack(t) {
@@ -481,42 +538,94 @@ const phoneOnly = ({ _sync, _localEdit, _base, _pendingUpload, ...rest }) => res
 async function keepOld(old, c) {
   if (old && old._sync?.stamp !== c?._sync?.stamp && hasPhoneEdits(old, c)) await saveCopy(old);
 }
-async function restash(c) {
-  await keepOld(await kv.get(STASH + c.id), c);
-  await kv.set(STASH + c.id, c);
+async function restash(c, key = STASH) {
+  const old = await kv.get(key + c.id);
+  await keepOld(old, c);
+  // 練習的先取好副本的代號：核對到一半關掉 App，重做時才不會又多一份
+  if (key === PRACTICE_STASH) c = { ...c, _sync: { ...c._sync, copyId: (old?._sync?.stamp === c._sync.stamp && old?._sync?.copyId) || practiceCopyId(c.id) } };
+  await kv.set(key + c.id, c);
 }
+
+// 改成只在這支手機的案件要記的：內容從雲端來的（被移出名單時才清得掉，見 clearCopies）、是不是練習資料（不能傳到正式案件）、
+// 沒下載完整的部分（lack）。_sync 不會上傳也不會匯出
+function copySync(c, lack = c) {
+  const sync = phoneCopySync(lack)._sync;
+  // updatedAt、stamp 都沒有：離線新增、還沒真的上過雲端的案件，是自己的
+  const from = c._sync?.from || (c._sync?.source === 'cloud' && (c._sync.updatedAt || c._sync.stamp)) ? { from: 'cloud' } : null;
+  const root = c._sync?.root === PRACTICE_ROOT ? { root: PRACTICE_ROOT } : null;
+  return sync || from || root ? { _sync: { source: 'phone', ...sync, ...from, ...root } } : {};
+}
+// 練習版本的代號另外取：同代號的正式案件才不會蓋掉它；全班一起上課，傳回練習資料時也不會互相蓋掉
+const practiceCopyId = (id) => `${id}-practice-phone-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+const isPractice = (c) => c?._sync?.root === PRACTICE_ROOT;
+const copyLabel = (c) => (c._sync?.root === PRACTICE_ROOT ? '（練習，手機上的版本）' : '（手機上的版本）');
 
 // 手機的版本另存成一個只在這支手機的案件
 async function saveCopy(phone) {
   const { id } = phone;
   const name = phone.meta?.name || id;
-  let copyId = `${id}-phone`;
+  let copyId = isPractice(phone) ? phone._sync.copyId || practiceCopyId(id) : `${id}-phone`;
+  if (isPractice(phone) && (await local.get('cases', copyId))) return; // 上次已經存好了
   if (await local.get('cases', copyId)) copyId += `-${Date.now().toString(36)}`;
-  await local.put('cases', { ...phoneOnly(phone), routes: copyRoutes(phone, caseCache.get(id)?.routes), ...(caseCache.get(id)?.routes ? {} : phoneCopySync({ _sync: { loaded: { routes: phone._sync?.loaded?.routes } } })), id: copyId, meta: { ...phone.meta, name: `${name}（手機上的版本）` } });
+  const cloudRoutes = caseCache.get(id)?.routes;
+  const lack = cloudRoutes ? null : { _sync: { loaded: { routes: phone._sync?.loaded?.routes } } };
+  await local.put('cases', { ...phoneOnly(phone), routes: copyRoutes(phone, cloudRoutes), ...copySync(phone, lack), id: copyId, meta: { ...phone.meta, name: name + copyLabel(phone) } });
   log.warn('同步', '手機上有新雲端沒有的修改，另存一份', id);
-  toast(`「${name}」在手機上的修改和雲端不同，已另存成「${name}（手機上的版本）」`, 8000);
+  toast(`「${name}」在手機上的修改和雲端不同，已另存成「${name}${copyLabel(phone)}」`, 8000);
   scheduleRefresh();
 }
 
-async function release(id) {
-  const kept = await kv.get(STASH + id);
-  const cur = await local.get('cases', id);
+// 練習案件改成只在這支手機：換代號並標明是練習（正式模式的目錄也看得到）。
+// 做到一半關掉 App 會重做：代號用備份裡記的那個，已經有的不再存一次
+async function releasePractice(c, id) {
+  const old = c.id;
+  // 航跡和標記點沒有記是正式還是練習的：用複製的，同代號的正式案件才不會少東西。id 不帶，由資料庫重新編號
+  const body = ({ id: _id, cloudId, caseId, ...x }) => x;
+  for (const store of ['tracks', 'points']) {
+    const have = new Set((await local.byCase(store, id)).map((x) => JSON.stringify(body(x))));
+    for (const x of await local.byCase(store, old)) if (!have.has(JSON.stringify(body(x)))) await local.put(store, { ...body(x), caseId: id });
+  }
+  for (const k of ['checklist', 'coords']) {
+    const v = await kv.get(`${k}:${old}`); // 裝備清單的勾選、自己補的座標
+    if (v !== undefined && (await kv.get(`${k}:${id}`)) === undefined) await kv.set(`${k}:${id}`, v);
+  }
+  if (!(await local.get('cases', id))) await local.put('cases', { ...phoneOnly(c), ...copySync(c), id, meta: { ...c.meta, name: (c.meta?.name || old) + copyLabel(c) } });
+  if (isPractice(await local.get('cases', old))) await local.delete('cases', old);
+}
+
+const releasing = new Set(); // 通知連續到時，同一個案件不要同時處理兩次
+async function release(id, root = 'cases') {
+  const busy = `${root}/${id}`;
+  if (releasing.has(busy)) return;
+  releasing.add(busy);
+  try {
+    await doRelease(id, root);
+  } finally {
+    releasing.delete(busy);
+  }
+}
+async function doRelease(id, root) {
+  const kept = await kv.get(pendingOf(root).key + id);
+  let cur = await local.get('cases', id);
+  if (root === PRACTICE_ROOT && !isPractice(cur)) cur = undefined; // 同代號的正式案件，不能動
   // 備份之後又改過的話，用比較新的那份
   const c = cur && (cur._localEdit || String(cur.updatedAt || '') > String(kept?.updatedAt || '')) ? cur : kept;
   if (c === cur) await keepOld(kept, cur);
   if (c?._sync || c?._localEdit) {
-    await local.put('cases', { ...phoneOnly(c), ...phoneCopySync(c) });
+    if (root === PRACTICE_ROOT) await releasePractice(c, kept?._sync?.copyId || practiceCopyId(id));
+    else await local.put('cases', { ...phoneOnly(c), ...copySync(c) });
     log.warn('同步', '新的雲端沒有這個案件，改為只在這支手機', id);
     scheduleRefresh();
   }
-  for (const t of await local.byCase('tracks', id)) if (t.cloudId) await keepTrack(t);
-  await unstash(id);
+  for (const t of await local.byCase('tracks', id)) if (t.cloudId) await (root === PRACTICE_ROOT ? local.delete('tracks', t.id) : keepTrack(t));
+  await unstash(id, root);
 }
 
-async function unstash(id) {
-  await kv.del(STASH + id);
-  stash.delete(id);
-  await finishCheck();
+async function unstash(id, root = 'cases') {
+  const { ids, key } = pendingOf(root);
+  await kv.del(key + id);
+  ids.delete(id);
+  if (root === 'cases') await finishCheck();
 }
 
 async function finishCheck() {
@@ -529,38 +638,43 @@ async function checkPhone(root, ids) {
   if (root !== listenRoot || HELD) return;
   const first = !casesOk;
   casesOk = true;
-  if (root === 'cases') {
-    for (const id of [...stash]) if (!ids.has(id)) await release(id);
-  }
+  const pending = pendingOf(root).ids;
+  for (const id of [...pending]) if (!ids.has(id)) await release(id, root);
+  if (root === PRACTICE_ROOT) await reconcileAll(root); // 不等正式案件的核對
   if (await notChecked()) {
     if (root !== 'cases' && !isTrainee()) return; // 隊員還在練習模式：正式案件的備份留著，關掉練習模式後再核對
     if (root !== 'cases') {
       // 學員：練習資料不用保留，只收掉新雲端沒有的；只在這支手機的案件本來就不動，備份可以刪
       for (const id of [...stash]) await kv.del(STASH + id);
       stash.clear();
-      for (const c of await local.all('cases')) if (c._sync?.root === root && !ids.has(c.id)) await local.delete('cases', c.id);
+      for (const c of await local.all('cases')) if (c._sync?.root === root && c._sync.source === 'cloud' && !ids.has(c.id)) await local.delete('cases', c.id);
       scheduleRefresh();
     }
     await kv.del('checkMirror');
   }
-  for (const id of [...stash]) {
+  if (root === 'cases') await reconcileAll(root);
+  if (first) await finishCheck();
+  flushCarry(); // 每次都試：上次可能剛好斷線沒送成
+}
+
+async function reconcileAll(root) {
+  for (const id of [...pendingOf(root).ids]) {
     followCase(id);
     await reconcile(id, root);
   }
-  if (first) await finishCheck();
-  flushCarry(); // 每次都試：上次可能剛好斷線沒送成
 }
 
 const checking = new Set();
 async function reconcile(id, root) {
   const entry = caseCache.get(id);
-  if (root !== 'cases' || root !== listenRoot || !casesOk || !entry?.routesOk || !entry.tracksOk || !stash.has(id) || checking.has(id)) return;
+  const { ids, key } = pendingOf(root);
+  if (root !== listenRoot || !casesOk || !entry?.routesOk || !entry.tracksOk || !ids.has(id) || checking.has(id)) return;
   checking.add(id);
   try {
-    const phone = await kv.get(STASH + id);
+    const phone = await kv.get(key + id);
     const unsure = !!(await kv.get('keepOldCache'));
     if (phone && hasPhoneEdits(phone, { ...entry.data, routes: [...entry.routes.values()] }, { unsure })) await saveCopy(phone);
-    await unstash(id);
+    await unstash(id, root);
   } catch (e) {
     log.warn('同步', '核對手機上的案件失敗', e.message);
   } finally {
@@ -622,6 +736,8 @@ async function sendCarried(root) {
 }
 
 function startCaseListener(root) {
+  const me = email();
+  let owned = null;
   caseUnsub = onSnapshot(
     collection(fs, root),
     // 也要收「伺服器確認資料沒變」的通知，否則先讀到手機快取後狀態會一直停在「連線中」
@@ -638,7 +754,7 @@ function startCaseListener(root) {
           trackUnsubs.get(id)?.();
           trackUnsubs.delete(id);
           const c = await local.get('cases', id);
-          if (stash.has(id)) await release(id);
+          if (pendingOf(root).ids.has(id)) await release(id, root).catch((e) => log.warn('同步', '保留手機上的案件失敗，下次再試', e.message));
           else if (c?._sync?.source === 'cloud' && !(HELD && c._localEdit)) await Promise.all([local.delete('cases', id), local.deleteByCase('tracks', id)]);
           scheduleRefresh();
           continue;
@@ -650,9 +766,15 @@ function startCaseListener(root) {
         await writeMirror(id, root);
       }
       if (!snap.metadata.fromCache) await checkPhone(root, new Set(snap.docs.map((d) => d.id))).catch((e) => log.warn('同步', '核對手機上的案件失敗', e.message));
+      // 不看 status：手動同步（syncNow）會先把它設成 synced。處理期間可能已登出、換帳號：那時不能再記
+      if (!snap.metadata.fromCache && !owned && root === listenRoot && email() === me) {
+        owned = recordOwner(me, root).catch(() => {});
+      }
       if (!snap.metadata.fromCache && state.status !== 'synced') {
         setState({ status: 'synced', error: null, lastSync: new Date().toISOString() });
-        kv.set('cloudLast', { email: email(), at: new Date().toISOString() }).catch(() => {});
+        // 沒記成下載的人時，登入狀態遺失後也不能拿這筆補記
+        const last = { email: email(), at: new Date().toISOString(), ...((await owned) === false ? { confirmed: false } : {}) };
+        if (email() === me) kv.set('cloudLast', last).catch(() => {});
         maybeUploadLogs();
       }
     },
@@ -661,6 +783,7 @@ function startCaseListener(root) {
 }
 
 async function handleError(err) {
+  const who = email();
   if (err.code === 'permission-denied' && (HELD || (await switchPending()))) {
     // 換專案還沒核對完：可能只是選錯帳號或名單漏了，手機資料都留著
     const mail = email();
@@ -675,11 +798,17 @@ async function handleError(err) {
     log.warn('同步', '測試站沒有權限，自動登出', email());
     gateMsg = `${email() || '這個帳號'} 不能使用這個網址，已自動登出`;
     signOut({ wipe: false }); // 只擋登入，不清手機資料：可能只是選錯帳號
+  } else if (err.code === 'permission-denied' && !who) {
+    // 已經登出才到的錯誤：不知道是哪個帳號被拒，不能清資料。下次登入會再檢查
+  } else if (err.code === 'permission-denied' && (await ownedByOther(who))) {
+    if (email() !== who) return; // 已經處理過
+    await keepAndSignOut(`${who} 不在成員名單內，已登出，手機上的資料都還在。請改用登記過的 Gmail，或請管理員把這個帳號加入名單`, { why: '選到別的帳號', relogin: 'account' });
   } else if (err.code === 'permission-denied') {
     log.warn('同步', '沒有權限讀取案件，可能已被移出成員名單或學員帳號到期', email());
     setState({ status: 'denied', error: isTrainee() ? '學員帳號已到期或已被移除，請洽管理員' : '你的帳號不在成員名單內，請把 Gmail 告訴管理員' });
     stopListeners();
-    wipeCloudData('沒有權限');
+    await clearCopies(who);
+    await wipeCloudData('沒有權限');
   } else {
     log.warn('同步', '雲端同步發生問題', err.message);
     setState({ status: 'error', error: err.message });
@@ -744,6 +873,8 @@ export function start(appState) {
       log.warn('登入', '登入狀態遺失，需要重新登入', `上次登入 ${last.email}・${navigator.onLine ? '連線中' : '離線'}`);
       kv.del('cloudLast').catch(() => {});
     }
+    // 舊版升級上來還沒記過是誰下載的：登入狀態遺失時，上次同步的就是。只登入過、還沒讀到案件的（confirmed: false）不算
+    if (!user && last?.email && last.confirmed !== false && !(await kv.get(OWNER).catch(() => null))) await kv.set(OWNER, last.email.toLowerCase()).catch(() => {});
     knownRoot = (await kv.get('mirrorRoot').catch(() => null)) || null;
     setState({ user, role: null, status: user ? 'connecting' : 'signed-out', error: null, authKnown: true, tester: null, practice: !!(await kv.get('practice').catch(() => false)) });
     if (user) gateMsg = '';
@@ -849,7 +980,8 @@ export async function saveAndUpload(c, routeChange, { base, norm, ask = conflict
   // 不同一份的案件不上傳：練習模式下，手機上原本就有、還沒上傳的案件（多半是正式案件）不能送進練習資料；
   // 從另一份鏡像來的也一樣（切換中晚到的）
   const root = casesRoot();
-  if ((root === PRACTICE_ROOT && prev.id && prev._sync?.source !== 'cloud') || (prev._sync?.root && prev._sync.root !== root)) {
+  // （練習案件另存的版本有記 root，可以再傳回練習資料）
+  if ((root === PRACTICE_ROOT && prev.id && prev._sync?.source !== 'cloud' && prev._sync?.root !== root) || (prev._sync?.root && prev._sync.root !== root)) {
     await local.put('cases', { ...mine, _sync: prev._sync });
     return { uploaded: false, reason: root === PRACTICE_ROOT ? '這是手機上的正式案件，練習模式下不會上傳。請先關掉練習模式再儲存' : '這是練習資料的案件，不會上傳到正式案件' };
   }

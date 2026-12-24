@@ -282,7 +282,7 @@ test('新雲端沒有的案件：改成只在這支手機，之後儲存會上�
   await settle();
   await settle();
   const page = await local();
-  assert.equal(page._sync, undefined);
+  assert.deepEqual(page._sync, { source: 'phone', from: 'cloud' }); // 記得內容從雲端來的，被移出名單時才清得掉
   const r = await cloud.saveAndUpload(edits.編輯案件(page));
   assert.equal(r.uploaded, true);
   assert.deepEqual(cloudRoutes(), { r1: '我的路線', r2: '隊友的路線' });
