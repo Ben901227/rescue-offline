@@ -32,18 +32,25 @@ function ready(root, title) {
 let stop = () => {};
 function start(el, draw) {
   destroy();
-  const p = page(el);
-  const again = () => p.alive() && draw(p);
+  const base = page(el);
+  let turn = 0;
+  // 每次重畫都是新的一輪：上一輪晚回來的結果不能蓋掉現在的畫面
+  const run = () => {
+    const mine = ++turn;
+    return draw({ ...base, alive: () => mine === turn && base.alive(), redraw: run });
+  };
+  const again = () => base.alive() && run();
   window.addEventListener('offline', again);
   window.addEventListener('online', again);
-  const wipe = () => p.root.replaceChildren(); // 關掉分頁或被瀏覽器暫存時也清掉
+  const wipe = () => base.root.replaceChildren(); // 關掉分頁或被瀏覽器暫存時也清掉
   window.addEventListener('pagehide', wipe);
   window.addEventListener('pageshow', again);
   stop = () => {
+    document.removeEventListener('copy', oneOnly);
     for (const [k, fn] of [['offline', again], ['online', again], ['pagehide', wipe], ['pageshow', again]]) window.removeEventListener(k, fn);
-    p.root.replaceChildren();
+    base.root.replaceChildren();
   };
-  return draw(p);
+  return run();
 }
 function destroy() {
   stop();
@@ -89,7 +96,7 @@ async function drawMine(p) {
     [data, ins] = await Promise.all([getPerson(pid), getMyInsurance()]);
   } catch (e) {
     if (alive()) root.innerHTML = `<h1 ${H1}>${title}</h1>${errBox(e)}<div class="btn-row"><button type="button" class="btn" id="insRetry">再試一次</button>${backHtml}</div>`;
-    root.querySelector('#insRetry')?.addEventListener('click', () => drawMine(p));
+    root.querySelector('#insRetry')?.addEventListener('click', p.redraw);
     return;
   }
   if (!alive() || !navigator.onLine) return;
@@ -124,7 +131,12 @@ async function drawMine(p) {
       <button type="button" class="btn" id="insEdit" style="width:100%" data-net>修改保險資料</button>
       <details class="card fold"><summary><h2>個人資料怎麼使用</h2></summary><div class="fold-body">${consentHtml(CONSENT.purpose)}</div></details>
       ${removeHtml}${back && !missing.length ? '' : backHtml}`;
-    root.querySelector('#insEdit').onclick = form;
+    root.querySelector('#insEdit').onclick = () => {
+      form();
+      const h = root.querySelector('#insForm h2');
+      h.focus({ preventScroll: true });
+      h.scrollIntoView({ block: 'start' });
+    };
     if (missing.some((k) => ['idNo', 'birthday', 'beneficiary', 'beneficiaryId'].includes(k))) form();
   }
   root.querySelector('#insDelete')?.addEventListener('click', remove);
@@ -133,14 +145,14 @@ async function drawMine(p) {
   // 填寫。沒有改的號碼可以留空
   function form() {
     root.innerHTML = `<h1 ${H1} tabindex="-1">${title}</h1>${list}
-      <form class="card" id="insForm" novalidate autocomplete="off"><h2>${ins?.beneficiary ? '修改' : '填寫'}</h2>
+      <form class="card" id="insForm" novalidate autocomplete="off"><h2 tabindex="-1">${ins?.beneficiary ? '修改' : '填寫'}</h2>
         ${fieldsHtml(ins, '我的')}
         <div class="form-msg" aria-live="polite"></div>
         <div class="btn-row" style="margin-top:14px"><button type="submit" class="btn primary" data-net>儲存</button>${agreed ? '<button type="button" class="btn" id="insCancel">取消</button>' : ''}</div>
       </form>${agreed ? '' : backHtml}`;
     refresh();
     const f = root.querySelector('#insForm');
-    f.querySelector('#insCancel')?.addEventListener('click', () => drawMine(p));
+    f.querySelector('#insCancel')?.addEventListener('click', p.redraw);
     f.onsubmit = async (e) => {
       e.preventDefault();
       const input = valuesOf(f);
@@ -158,7 +170,7 @@ async function drawMine(p) {
       if (!alive()) return;
       const contactOk = !missing.some((k) => ['name', 'phone', 'emergencyName', 'emergencyPhone'].includes(k));
       if (back && contactOk) location.hash = back;
-      else drawMine(p);
+      else p.redraw();
     };
   }
 
@@ -168,7 +180,7 @@ async function drawMine(p) {
     try {
       await busy(btn, '刪除中…', deleteMyInsurance);
       toast('保險資料已刪除');
-      if (alive()) drawMine(p);
+      if (alive()) p.redraw();
     } catch (err) {
       toast(`沒有刪除：${err.message}`, 8000);
     }
@@ -209,7 +221,7 @@ async function drawList(p) {
       <section class="card"><h2>${esc(c?.title || '這次召集')}</h2><p>${c ? `${esc(c.startDate)}～${esc(c.endDate)}・` : ''}共 ${rows.length} 人${bad ? `，<b>${bad} 人資料或簽名不完整</b>` : ''}</p>
         <p class="muted small" style="margin-top:4px">這次查看已經留下紀錄。離開這一頁，內容就會清掉。點一下內容可以單獨選取。</p></section>
       <div class="insured">${rows.map(rowHtml).join('') || card('<p>還沒有人報名。</p>')}</div>${back}`;
-    root.querySelector('.insured').addEventListener('copy', oneOnly);
+    document.addEventListener('copy', oneOnly);
   } catch (e) {
     if (alive()) root.innerHTML = `<h1 ${H1}>${title}</h1>${errBox(e)}${back}`;
   }
@@ -224,9 +236,11 @@ function rowHtml(r) {
     ${r.image?.startsWith('data:image/') ? `<img class="sign-img" src="${esc(r.image)}" alt="${esc(r.name)}的簽名"><p class="muted small">${r.signedAt ? `${esc(fmtTime(new Date(r.signedAt)))} 簽名` : ''}</p>` : `<p style="margin-top:10px"><span class="chip err">沒有簽名圖</span> <span class="muted small">${r.signedAt ? `${esc(fmtTime(new Date(r.signedAt)))} 簽過，圖檔已刪除` : ''}</span></p>`}
   </article>`;
 }
-// 一次只能複製一格，不能把整份名單複製出去
+// 一次只能複製一格，不能把整份名單複製出去。掛在 document：全選時事件不會經過名單
 function oneOnly(e) {
   const s = getSelection();
+  const box = document.querySelector('.insured');
+  if (!box || !s.rangeCount || !s.getRangeAt(0).intersectsNode(box)) return;
   const at = (n) => (n?.nodeType === 1 ? n : n?.parentElement)?.closest('.one');
   if (at(s.anchorNode) && at(s.anchorNode) === at(s.focusNode)) return;
   e.preventDefault();
@@ -234,41 +248,54 @@ function oneOnly(e) {
 }
 
 // ---------- 給召集報名用的面板 ----------
+// 會回傳結果的面板。按取消、點背景、換頁、或被別的面板蓋掉都是 null，不會卡著沒有結果。
+// body(open, finish)：open(html) 打開（或換成）一個有取消鈕的面板，finish(值) 結束
+function panel(body) {
+  return new Promise((resolve) => {
+    let shown = null;
+    const watch = new MutationObserver(() => shown && !shown.isConnected && finish(null));
+    function finish(v) {
+      if (!shown) return;
+      const open = shown.isConnected;
+      shown = null;
+      watch.disconnect();
+      if (open) closeSheet();
+      resolve(v);
+    }
+    const open = (html) => {
+      shown = sheet(html);
+      shown.querySelector('[data-cancel]').onclick = () => finish(null);
+      return shown;
+    };
+    const quit = () => finish(null);
+    window.addEventListener('hashchange', quit, { once: true });
+    watch.observe(document.body, { childList: true });
+    body(open, finish);
+  });
+}
 // 看同意內容並簽名。回傳簽名圖（data URL），關掉就是 null。
 //   title 案名、dates 出勤日期、group 組別、name 簽名的人
 //   onBehalf  在帶隊官的手機上簽：先請他把手機交給本人，並多顯示個人資料怎麼使用
 export function askSignature({ title, dates, group = '', name, onBehalf = false }) {
-  return new Promise((resolve) => {
-    let done = false;
-    const finish = (v) => {
-      if (done) return;
-      done = true;
-      window.removeEventListener('hashchange', quit);
-      closeSheet();
-      resolve(v);
-    };
-    const quit = () => finish(null);
-    window.addEventListener('hashchange', quit);
-    const open = (html) => {
-      const s = sheet(html);
-      document.querySelector('.sheet-backdrop')?.addEventListener('click', quit);
-      s.querySelector('[data-cancel]').onclick = quit;
-      return s;
-    };
+  return panel((open, finish) => {
     const sign = () => {
       const s = open(`<h2>看過內容再簽名</h2>
         <dl class="kv"><dt>任務</dt><dd><b>${esc(title)}</b></dd><dt>姓名</dt><dd>${esc(name)}</dd>${GROUPS[group] ? `<dt>組別</dt><dd>${GROUPS[group]}</dd>` : ''}<dt>出勤日期</dt><dd><b>${esc(dateText(dates))}</b>（${dates.length} 天）</dd></dl>
         ${onBehalf ? consentHtml(CONSENT.purpose) : ''}${consentHtml(CONSENT.insure)}
         <h3 id="signLabel" style="margin-top:14px">在白色框裡簽名</h3>
         <div id="signBox" style="margin-top:6px"></div>
-        <p class="muted small" style="margin-top:6px">${onBehalf ? '沒辦法自己寫的人，請帶隊官扶著一起簽。' : '沒辦法自己寫的話，請找帶隊官幫忙。'}</p>
+        <p class="small" id="signShort" role="status" style="margin-top:6px;color:var(--danger);font-weight:600"></p><p class="muted small" style="margin-top:6px">${onBehalf ? '沒辦法自己寫的人，請帶隊官扶著一起簽。' : '沒辦法自己寫的話，請找帶隊官幫忙。'}</p>
         <div class="form-msg" aria-live="polite"></div>
         <div class="btn-row" style="margin-top:12px"><button type="button" class="btn primary" id="signOk" disabled>同意並簽名</button><button type="button" class="btn" id="signClear" disabled>清除重簽</button><button type="button" class="btn" data-cancel>取消</button></div>`);
       const ok = s.querySelector('#signOk');
       const clear = s.querySelector('#signClear');
       const pad = openSignaturePad(s.querySelector('#signBox'), {
         label: `${name}的簽名欄，請用手指簽名`,
-        onChange: () => { ok.disabled = clear.disabled = pad.isEmpty(); },
+        onChange: () => {
+          ok.disabled = pad.isEmpty();
+          clear.disabled = pad.isBlank();
+          s.querySelector('#signShort').textContent = pad.isEmpty() && !pad.isBlank() ? '太短了，請簽完整的姓名。' : '';
+        },
       });
       clear.onclick = () => pad.clear();
       ok.onclick = () => {
@@ -287,22 +314,10 @@ export function askSignature({ title, dates, group = '', name, onBehalf = false 
 // 在帶隊官的手機上，替沒有資料的人填保險資料。回傳 { idNo, birthday, beneficiary, beneficiaryId }，取消是 null。
 // 內容直接交給 submitSignup 的 insurance，不要存起來
 export function askInsurance({ name }) {
-  return new Promise((resolve) => {
-    let done = false;
-    const finish = (v) => {
-      if (done) return;
-      done = true;
-      window.removeEventListener('hashchange', quit);
-      closeSheet();
-      resolve(v);
-    };
-    const quit = () => finish(null);
-    window.addEventListener('hashchange', quit);
-    const s = sheet(`<h2>${esc(name)}的保險資料</h2><p class="muted">請本人看過下面的說明再填。送出後，這支手機就看不到了。</p>${consentHtml(CONSENT.purpose)}
+  return panel((open, finish) => {
+    const s = open(`<h2>${esc(name)}的保險資料</h2><p class="muted">請本人看過下面的說明再填。送出後，這支手機就看不到了。</p>${consentHtml(CONSENT.purpose)}
       <form novalidate autocomplete="off" style="margin-top:12px">${fieldsHtml(null, '')}
         <div class="btn-row" style="margin-top:14px"><button type="submit" class="btn primary">同意，下一步</button><button type="button" class="btn" data-cancel>取消</button></div></form>`);
-    document.querySelector('.sheet-backdrop')?.addEventListener('click', quit);
-    s.querySelector('[data-cancel]').onclick = quit;
     s.querySelector('form').onsubmit = (e) => {
       e.preventDefault();
       const input = valuesOf(e.currentTarget);

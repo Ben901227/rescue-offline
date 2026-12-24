@@ -24,7 +24,7 @@ function paint(ctx, strokes, width) {
   for (const s of strokes) drawStroke(ctx, s, width);
 }
 
-// 在 el 裡放一個簽名板。onChange：筆跡有變動（給按鈕判斷能不能按）
+// 在 el 裡放一個簽名板。onChange：畫完一筆或清除（給按鈕判斷能不能按）
 //   toImage()  簽名圖（data URL，不超過 200 KB）；還沒簽是 null
 export function openSignaturePad(el, { onChange = () => {}, label = '簽名欄，請用手指簽名' } = {}) {
   const canvas = document.createElement('canvas');
@@ -80,6 +80,7 @@ export function openSignaturePad(el, { onChange = () => {}, label = '簽名欄�
   const isEmpty = () => strokes.map(strokeLength).filter((n) => n >= MIN_STROKE).reduce((a, b) => a + b, 0) < MIN_LENGTH;
   return {
     isEmpty,
+    isBlank: () => !strokes.length, // 一筆都沒有；有筆跡但太短時 isEmpty 是 true、這個是 false
     clear() {
       strokes = [];
       now = null;

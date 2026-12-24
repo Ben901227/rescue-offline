@@ -19,7 +19,7 @@ import * as backup from './views/backup.js';
 import * as people from './views/people.js';
 import * as bind from './views/bind.js';
 import * as insurance from './views/insurance.js';
-import { flushSignups } from './insurance.js';
+import { flushSignups, pendingSignups } from './insurance.js';
 import { checkUpdate, applyUpdate } from './update.js';
 import * as cloud from './cloud.js';
 import { HELD } from './config.js';
@@ -290,8 +290,24 @@ cloud.onChange((s) => {
   if (currentTab() === 'cases' || (rightsChanged && SAFE_RERENDER.includes(currentTab())) || (roleChanged && ['report', 'admin', 'backup', 'settings', 'people', 'person', 'activity', 'insurance', 'insured'].includes(currentTab()))) route({ keepScroll: true });
   else if (roleChanged) peopleNotice();
 });
-// 還沒送達的報名：確認身分後、連上網路、回到 App 時各試一次
-const sendSignups = () => flushSignups().catch((e) => log.warn('報名', '補送報名時發生問題', e.code || e.name));
+// 還沒送達的報名：確認身分後、連上網路、回到 App 時各試一次。
+// 訊號弱時手機不一定會通知「連上了」，所以還有待送的就每隔一段時間再試，間隔從 30 秒拉長到 5 分鐘
+let signupTimer = null;
+let signupWait = 0;
+async function sendSignups() {
+  clearTimeout(signupTimer);
+  signupTimer = null;
+  await flushSignups().catch((e) => log.warn('報名', '補送報名時發生問題', e.code || e.name));
+  await retrySignups();
+}
+async function retrySignups() {
+  if (signupTimer) return;
+  if (!(await pendingSignups().catch(() => [])).some((x) => !x.error)) return void (signupWait = 0);
+  if (signupTimer || document.visibilityState !== 'visible') return;
+  signupWait = Math.min(signupWait * 2 || 30, 300);
+  signupTimer = setTimeout(sendSignups, signupWait * 1000);
+}
+window.addEventListener('signup-outbox', retrySignups);
 let signupsFor = null;
 cloud.onChange((s) => {
   const who = s.role ? s.user?.email : null;

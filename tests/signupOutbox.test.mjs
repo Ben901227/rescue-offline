@@ -369,3 +369,108 @@ test('待送有變動會通知畫面；使用記錄沒有簽名、姓名、案�
   assert.doesNotMatch(JSON.stringify((await db.all('logs')).filter((l) => l.cat === '報名')), /SIGNATURE|王小明|c1|p1/);
   assert.ok((await db.all('logs')).some((l) => l.cat === '報名'));
 });
+
+// ---------- 審查後補的 ----------
+// 讓下一次送出停在半路，回傳放行的函式
+const holdNext = () => {
+  const realFetch = globalThis.fetch;
+  let go;
+  const gate = new Promise((r) => { go = r; });
+  globalThis.fetch = async (url, o) => { await gate; return realFetch(url, o); };
+  return () => { globalThis.fetch = realFetch; go(); };
+};
+
+test('補送到一半登出：已經刪掉的不會寫回手機，下次登入也不會送', async () => {
+  offline();
+  await ins.submitSignup(FORM);
+  await ins.submitSignup({ ...FORM, caseId: 'c2' });
+  online();
+  const go = holdNext();
+  const run = ins.flushSignups();
+  await settle();
+  const out = cloud.signOut();
+  await settle();
+  cloud.auth.currentUser = null;
+  go();
+  await Promise.all([run, out]);
+  assert.doesNotMatch(await onPhone(), /SIGNATURE/);
+  await signIn(ME);
+  await ins.flushSignups();
+  assert.equal(remote.get(SIGNUP), undefined);
+});
+
+test('雲端忙線或額度用完：不算次數，簽名留著繼續試', async () => {
+  rest.mode = 'busy';
+  assert.equal(await ins.submitSignup(FORM), 'queued');
+  for (let i = 0; i < 8; i++) await ins.flushSignups();
+  assert.equal((await ins.pendingSignups())[0].error, undefined);
+  rest.mode = null;
+  await ins.flushSignups();
+  assert.ok(remote.get(SIGNUP));
+});
+
+test('排隊期間帶隊官改了日期：不蓋掉', async () => {
+  const seen = existing({ dates: [D[0], D[1]], signedDates: [D[0], D[1]] });
+  offline();
+  await ins.submitSignup({ ...FORM, dates: D, prev: seen });
+  online();
+  existing({ dates: [D[0]], signedDates: [D[0], D[1]] });
+  await ins.flushSignups();
+  assert.match((await ins.pendingSignups())[0].error, /已經改過/);
+  assert.deepEqual(remote.get(SIGNUP).dates, [D[0]]);
+});
+
+test('送到一半 App 被關掉：重開後補送一樣會檢查有沒有被改過', async () => {
+  const go = holdNext();
+  const run = ins.submitSignup(FORM);
+  await settle();
+  const left = (await db.all('kv')).find((x) => x?.signature);
+  assert.equal(left.queued, true);
+  go();
+  await run;
+});
+
+test('新的報名被拒絕：原本還沒送出的那筆留著', async () => {
+  offline();
+  await ins.submitSignup({ ...FORM, prev: null });
+  online();
+  await assert.rejects(ins.submitSignup({ ...FORM, group: 'drone', prev: null }), /空拍/);
+  assert.deepEqual((await ins.pendingSignups()).map((x) => x.group), ['field']);
+});
+
+test('代填不確定有沒有送到，改了內容再按：說清楚修改沒有存', async () => {
+  await signIn(LEAD);
+  const realFetch = globalThis.fetch;
+  rest.mode = 'lost';
+  globalThis.fetch = async (url, o) => {
+    if (!o.body && rest.commits.length) throw new TypeError('Failed to fetch');
+    return realFetch(url, o);
+  };
+  await assert.rejects(ins.submitSignup(GUEST), /不確定/);
+  globalThis.fetch = realFetch;
+  rest.mode = null;
+  await assert.rejects(ins.submitSignup({ ...GUEST, dates: [D[1]] }), /上次其實已經送到/);
+  assert.deepEqual(remote.get('cases/c1/signups/guest-1').dates, [D[0]]);
+});
+
+test('補上保險資料後送達：之前沒有送出的紀錄一起清掉', async () => {
+  await signIn(LEAD);
+  remote.delete('insuranceStatus/p1');
+  offline();
+  await ins.submitSignup({ ...FORM, kind: 'added', reason: '協助' });
+  online();
+  await ins.flushSignups();
+  assert.match((await ins.pendingSignups())[0].error, /保險/);
+  await ins.submitSignup({ ...FORM, kind: 'added', reason: '協助', insurance: GUEST.insurance });
+  assert.deepEqual(await ins.pendingSignups(), []);
+});
+
+test('幹部加入隊員時抄聯絡資料；被加入的人自己改日期也會補上', async () => {
+  await signIn(LEAD); // 這個帳號是幹部
+  await ins.submitSignup({ ...FORM, kind: 'added', reason: '' });
+  assert.equal(remote.get('cases/c1/contacts/p1').phone, '0900000000');
+  remote.delete('cases/c1/contacts/p1');
+  await signIn(ME);
+  await ins.submitSignup({ ...FORM, dates: [D[0]], signature: null });
+  assert.equal(remote.get('cases/c1/contacts/p1').phone, '0900000000');
+});

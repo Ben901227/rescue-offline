@@ -27,9 +27,10 @@ function commit(writes) {
   return reply(200);
 }
 
-// mode：offline 連不上；lost 寫進去了但沒收到回覆；dropped 沒寫進去也沒收到回覆；server 伺服器拒絕
+// mode：offline 連不上；lost 寫進去了但沒收到回覆；dropped 沒寫進去也沒收到回覆；server 伺服器拒絕；busy 伺服器忙線
 globalThis.fetch = async (url, { body } = {}) => {
   if (rest.mode === 'offline') throw new TypeError('Failed to fetch');
+  if (rest.mode === 'busy') return reply(body ? 429 : 503, { error: { status: 'UNAVAILABLE' } });
   if (!body) {
     const path = pathOf(url);
     rest.reads.push(path);

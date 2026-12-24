@@ -5,7 +5,7 @@
 //   offline  連不上。寫入時代表還沒送出，一定沒有寫進去
 //   denied   沒登入、帳號已換人，或規則不允許
 //   exists   create 的文件已經存在，整批都沒有寫
-//   server   其他原因被拒絕，寫入時整批都沒有寫
+//   server   其他原因被拒絕，寫入時整批都沒有寫。busy 是 true 時只是暫時忙線或額度用完，之後可以再試
 //   unknown  只有寫入會有：已經送出，但不知道有沒有寫成功。要先讀回來確認，不能直接當成失敗或成功，也不能盲目重送
 import { FIREBASE } from './config.js';
 import { auth } from './cloud.js';
@@ -19,15 +19,17 @@ const MESSAGES = {
   unknown: '不確定有沒有送出',
 };
 export class SensitiveError extends Error {
-  constructor(kind) {
+  constructor(kind, busy = false) {
     super(MESSAGES[kind]);
     this.name = 'SensitiveError';
     this.kind = kind;
+    this.busy = busy;
   }
 }
-const fail = (kind) => {
-  throw new SensitiveError(kind);
+const fail = (kind, busy) => {
+  throw new SensitiveError(kind, busy);
 };
+const isBusy = (status) => status >= 500 || status === 408 || status === 429;
 
 const rootName = () => `projects/${FIREBASE.projectId}/databases/(default)/documents`;
 // 文件路徑：集合與文件編號成對，不能有空的或會往上一層的部分
@@ -51,7 +53,8 @@ async function request(url, init, uid, signal, sent) {
     try {
       token = await user.getIdToken(again);
     } catch (e) {
-      fail(e?.code === 'auth/network-request-failed' ? 'offline' : 'denied');
+      // 帳號確定不能用了才算沒有權限；其他（斷線、要求太多次）之後再試就好
+      fail(['auth/user-token-expired', 'auth/user-disabled', 'auth/user-not-found', 'auth/invalid-user-token'].includes(e?.code) ? 'denied' : 'offline');
     }
     sameUser(sent.uid); // 等憑證時換人登入
     if (signal.aborted) fail('offline'); // 已經回報逾時，不能再送出去
@@ -90,7 +93,7 @@ export function readSensitive(path, { ms = 10000, uid } = {}) {
     const res = await request(url, {}, uid, signal, sent);
     if (res.status === 404) return null;
     if (res.status === 401 || res.status === 403) fail('denied');
-    if (!res.ok) fail('server');
+    if (!res.ok) fail('server', isBusy(res.status));
     let body;
     try {
       body = await res.json();
@@ -140,6 +143,6 @@ export async function commitSensitive(writes, { ms = 20000, uid } = {}) {
     if (res.status >= 500 || res.status === 408) fail('unknown'); // 可能寫完才出錯
     // 409 有兩種：文件已經存在，或同時有人在寫（ABORTED）。後者可以重試，不能當成已經存在
     const status = await res.json().then((r) => r?.error?.status, () => null);
-    fail(status === 'ALREADY_EXISTS' ? 'exists' : 'server');
+    fail(status === 'ALREADY_EXISTS' ? 'exists' : 'server', isBusy(res.status) || status === 'ABORTED');
   }, 'unknown');
 }

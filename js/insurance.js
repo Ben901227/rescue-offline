@@ -132,16 +132,15 @@ export async function insuredList(caseId) {
   const snap = await fresh(() => getDocsFromServer(collection(fs, 'cases', caseId, 'signups')));
   const people = snap.docs.map((d) => ({ ...d.data(), id: d.id })).filter((s) => active(s) || Object.keys(s.actual || {}).length)
     .sort((a, b) => (b.status === 'approved') - (a.status === 'approved') || a.name.localeCompare(b.name, 'zh-Hant'));
-  // 還沒有的簽名讀起來是「沒有權限」，當成沒有；連不上就整份不顯示，不要看起來像沒填
-  const read = (path) => readSensitive(path, { uid }).catch((e) => {
-    if (e.kind === 'denied' && me() === uid) return null;
-    throw explain(e);
-  });
+  // 有任何一份讀不到就整份不顯示，不要看起來像沒填
+  const read = (path) => readSensitive(path, { uid }).catch((e) => { throw explain(e); });
   const rows = [];
   for (let i = 0; i < people.length; i += 5) {
     rows.push(...(await Promise.all(people.slice(i, i + 5).map(async (s) => {
       const id = `${caseId}_${s.id}_${s.signSeq}`;
-      const [contact, full, signature, image] = await Promise.all([`cases/${caseId}/contacts/${s.id}`, `insurance/${s.id}`, `signatures/${id}`, `signatureImages/${id}`].map(read));
+      const [copied, full, signature, image] = await Promise.all([`cases/${caseId}/contacts/${s.id}`, `insurance/${s.id}`, `signatures/${id}`, `signatureImages/${id}`].map(read));
+      // 帶隊官加入的隊員，聯絡資料可能還沒抄過來；幹部可以直接看人員檔
+      const contact = copied || (s.kind !== 'guest' && isStaff() ? await read(`peoplePrivate/${s.id}`) : null);
       const row = {
         personId: s.id, name: s.name, kind: s.kind, status: s.status, dates: s.approvedDates?.length ? s.approvedDates : s.dates,
         phone: contact?.phone || '', emergency: contact?.emergency || {}, idNo: full?.idNo || '', birthday: full?.birthday || '', beneficiary: full?.beneficiary || '', beneficiaryId: full?.beneficiaryId || '',
@@ -216,13 +215,13 @@ async function buildSignup(item) {
   if (cur?.submitId === item.submitId) return null;
   const known = item.replaced.includes(cur?.submitId); // 是自己前一次送的，只是當時沒收到回覆
   const moved = known ? false
-    : item.base !== undefined ? (cur?.submitId ?? null) !== (item.base?.submitId ?? null) || (!!cur && !active(cur) && active(item.base))
+    : item.base !== undefined ? (cur?.submitId ?? null) !== (item.base?.submitId ?? null) || (!!cur && !!item.base && ((!active(cur) && active(item.base)) || cur.group !== item.base.group || String(cur.dates) !== String(item.base.dates)))
       : item.queued && !!cur && Date.parse(cur.updatedAt) > Date.parse(item.at);
   if (moved) throw refuse('這筆報名在別的地方已經改過，沒有送出。請重新打開召集頁確認。');
 
   const self = kind === 'self';
-  if (!self && active(cur)) throw refuse('這個人已經在名單上，請重新打開名單。');
-  const priv = self ? await read(`peoplePrivate/${pid}`) : null;
+  if (!self && active(cur)) throw refuse(known ? '上次其實已經送到了，這次改的內容沒有存。要改的話，請先移除這個人再重新加入。' : '這個人已經在名單上，請重新打開名單。');
+  const priv = self || (kind === 'added' && isStaff()) ? await read(`peoplePrivate/${pid}`) : null;
   if (self && state.role && !(isStaff() || (priv?.expiry && todayTW() <= priv.expiry))) throw refuse('效期已過，不能自行報名，請聯絡帶隊官');
   const [notice, person, status] = await Promise.all([
     read(`notices/${caseId}`), kind === 'guest' ? { name: item.name } : read(`people/${pid}`), item.insurance ? { filled: true } : read(`insuranceStatus/${pid}`),
@@ -232,7 +231,7 @@ async function buildSignup(item) {
   // 帶隊官在召集結束後仍可補加
   const errors = signupErrors(item, !self && notice.status === 'ended' ? { ...notice, status: 'open' } : notice, { valid: true, insured: status?.filled === true, prev: cur });
   if (first(errors)) throw refuse(first(errors));
-  if (self && !(priv.phone && priv.emergency?.name && priv.emergency?.phone)) throw refuse('請先到「我的資料」填好電話與緊急聯絡人');
+  if (priv && !(priv.phone && priv.emergency?.name && priv.emergency?.phone)) throw refuse(self ? '請先到「我的資料」填好電話與緊急聯絡人' : '這個人還沒有填電話與緊急聯絡人，請他先到「我的資料」填好。');
 
   const { group, dates } = item;
   const by = myMail();
@@ -261,8 +260,8 @@ async function buildSignup(item) {
     );
     if (self) writes.push({ path: `pushJobs/signup~${caseId}~${pid}~${seq}`, create: true, serverTime: ['at'], set: { type: 'signup', caseId, personId: pid, status: 'pending', by } });
   }
-  if (!again && self) {
-    // 要和人員檔完全相同，沒有的欄位不寫。重新報名時拿掉以前抄過、現在沒有的
+  if (priv && (!again || cur.kind !== 'self')) {
+    // 帶隊官加入的人可能還沒有聯絡資料，本人改日期時補上。要和人員檔完全相同，沒有的欄位不寫。重新報名時拿掉以前抄過、現在沒有的
     const copied = ['phone', 'emergency', 'expiry', 'validFrom'];
     writes.push({ path: `cases/${caseId}/contacts/${pid}`, set: Object.fromEntries(copied.filter((k) => priv[k] !== undefined).map((k) => [k, priv[k]])), remove: copied.filter((k) => priv[k] === undefined) });
   }
@@ -289,30 +288,36 @@ async function deliver(item) {
   return 'sent';
 }
 
+// 送出期間可能已經登出（刪掉了）、或另一個分頁換成新的內容：手機上還是同一筆才能改，不要把刪掉的寫回去
+async function replaceBox(item, next) {
+  const now = await kv.get(boxKey(item));
+  if (now?.submitId !== item.submitId || me() !== item.uid) return;
+  await (next ? putBox(next) : kv.del(boxKey(item)));
+}
+
 // 送出待送的一筆並更新手機上的紀錄
 async function settle(item) {
-  const key = boxKey(item);
   try {
     await deliver(item);
-    await kv.del(key);
+    await replaceBox(item, null);
     log.info('報名', '報名已送達');
     if (item.kind === 'self') pokeBackend();
     return 'sent';
   } catch (e) {
-    const tries = (item.tries || 0) + (e.kind === 'server' || e.kind === 'exists' ? 1 : 0);
+    const tries = (item.tries || 0) + ((e.kind === 'server' || e.kind === 'exists') && !e.busy ? 1 : 0);
     if (e.code !== 'refused' && tries < MAX_TRIES) {
-      await kv.set(key, { ...item, queued: true, tries });
+      await replaceBox(item, { ...item, queued: true, tries });
       return e;
     }
     const error = e.code === 'refused' ? e.message : REFUSED;
-    await kv.set(key, { uid: item.uid, caseId: item.caseId, personId: item.personId, name: item.name, kind: item.kind, group: item.group, dates: item.dates, at: item.at, error });
+    await replaceBox(item, { uid: item.uid, caseId: item.caseId, personId: item.personId, name: item.name, kind: item.kind, group: item.group, dates: item.dates, at: item.at, error });
     log.warn('報名', '報名沒有送出', e.code === 'refused' ? '不符合條件' : e.message);
     return refuse(error);
   }
 }
 
 // 帶身分證字號的不排隊，只在這次開 App 期間記得送過什麼，再按一次時才認得出上次其實有送到
-const unsure = new Map();
+const unsure = new Map(); // boxKey → { submitId, form }，form 用來判斷內容有沒有改
 
 // 送出報名。回傳 'sent' 已送達、'queued' 還在手機上（連線後自動送）；不符合條件就丟錯，手機上不留。
 //   signature  簽名圖（data URL）；只減少日期時不用
@@ -336,34 +341,45 @@ export function submitSignup({ caseId, personId, group, dates, signature = null,
     const item = {
       uid, caseId, personId, group, dates: list, signature, kind, reason, name, submitId: crypto.randomUUID(), at: new Date().toISOString(),
       consentVersion: CONSENT.version, consentText: CONSENT.insure, replaced: before?.submitId ? [...before.replaced, before.submitId] : [],
-      ...(prev === undefined ? {} : { base: prev && { submitId: prev.submitId, status: prev.status } }),
+      ...(prev === undefined ? {} : { base: prev && { submitId: prev.submitId, status: prev.status, group: prev.group, dates: prev.dates } }),
     };
 
     if (insurance) {
       const key = boxKey(item);
       if (!navigator.onLine) throw fail('這次要送出身分證字號，不能先存在手機。請連上網路後再送。', 'offline');
-      item.submitId = unsure.get(key) || item.submitId;
+      const form = JSON.stringify([group, list, signature, kind, reason, name, contact, insurance]);
+      const last = unsure.get(key);
+      if (last?.form === form) item.submitId = last.submitId;
+      else if (last) item.replaced = [last.submitId];
       try {
         const done = await deliver({ ...item, contact, insurance });
         unsure.delete(key);
+        if (before) {
+          await kv.del(key);
+          changedBox();
+        }
         log.info('報名', '報名已送達');
         return done;
       } catch (e) {
-        if (e.code === 'refused') throw fail(e.message);
+        if (e.code === 'refused') {
+          unsure.delete(key);
+          throw fail(e.message);
+        }
         if (e.kind === 'offline') throw fail('這次要送出身分證字號，不能先存在手機。請連上網路後再送。', 'offline');
-        if (e.kind !== 'unknown') throw fail(REFUSED);
-        unsure.set(key, item.submitId);
+        if (e.kind !== 'unknown') throw fail(e.busy ? '雲端忙線中，沒有送出。請等一下再按一次。' : REFUSED);
+        unsure.set(key, { submitId: item.submitId, form });
         throw fail('訊號不好，不確定有沒有送到。請到訊號好的地方再按一次送出，不會重複。', 'unknown');
       }
     }
 
     // 只有減少日期、又還不知道雲端現在的狀態時，簽名缺不缺要連線才知道
     if (!signature && prev === undefined && !navigator.onLine) throw fail('請簽名');
-    await putBox(item); // 先存起來：送到一半 App 被關掉也不會不見
-    const result = navigator.onLine ? await settle(item) : (await kv.set(boxKey(item), { ...item, queued: true }), 'queued');
+    await putBox({ ...item, queued: true }); // 先存起來：送到一半 App 被關掉也不會不見
+    const result = navigator.onLine ? await settle(item) : 'queued';
     if (result === 'sent') return changedBox(), 'sent';
     if (result.code === 'refused') {
-      await kv.del(boxKey(item));
+      // 新的沒有送出：原本還在等的那筆放回去，沒有就清掉
+      if (me() === uid) await (before && !before.error ? putBox(before) : kv.del(boxKey(item)));
       changedBox();
       throw fail(result.message);
     }
@@ -380,8 +396,9 @@ export function flushSignups() {
     for (const x of all) if (x.uid !== me() && x.at < old) await kv.del(boxKey(x));
     if (!navigator.onLine || !state.role) return;
     let changed = false;
-    for (const item of ownItems(all)) {
-      if (item.error) continue;
+    for (const { caseId, personId } of ownItems(all)) {
+      const item = await kv.get(boxKey({ caseId, personId })); // 前一筆送出期間可能已經登出或改過
+      if (!item || item.error || item.uid !== me()) continue;
       const result = await settle(item);
       if (result === 'sent' || result.code === 'refused') changed = true;
       else if (result.kind === 'offline') break;

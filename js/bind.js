@@ -4,6 +4,7 @@
 import { fs, state, email, onChange, recheckAccess } from './cloud.js';
 import { col, ref, iso, fail, fresh, send, sendOps, audit } from './people.js';
 import { pokeBackend } from './backend.js';
+import { readSensitive } from './sensitive.js';
 import { HELD, OWNER_EMAIL } from './config.js';
 import { validUntilOf, todayTW } from './lib/roster.js';
 import { normName } from './lib/bindMatch.js';
@@ -151,7 +152,7 @@ export { needsHelp };
 // 名冊上的生日。只有保險承辦人讀得到，讀不到回傳 undefined，沒有資料回傳 null
 export async function birthdayOf(pid) {
   try {
-    return dataOf(await getDocFromServer(ref('insurance', pid)))?.birthday ?? null;
+    return (await readSensitive(`insurance/${pid}`))?.birthday ?? null; // 同一份裡有身分證字號，不能進離線資料庫
   } catch {
     return undefined;
   }

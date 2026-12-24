@@ -125,6 +125,13 @@ test('投保名單：八個欄位、出勤日期與簽名；取消的人不列�
   assert.doesNotMatch(await onPhone(), new RegExp(`${SECRET.source}|SIGNATURE`, 'i'));
 });
 
+test('中途讀不到（例如剛被取消承辦人）：不顯示名單，不能看起來像沒填', async () => {
+  await listed();
+  await signIn(BOSS);
+  rest.deny = (p) => p.startsWith('insurance/');
+  await assert.rejects(ins.insuredList('c1'), fails(/權限/));
+});
+
 test('沒有留下查看紀錄就不給看；不是承辦人不能看', async () => {
   await listed();
   await assert.rejects(ins.insuredList('c1'), fails(/承辦人/));
