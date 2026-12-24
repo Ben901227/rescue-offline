@@ -83,6 +83,31 @@ service cloud.firestore {
         && request.resource.data.googleName.size() <= 60;
     }
 
+    // Gmail 綁定申請：文件 ID 是申請人的小寫 email，名單外的人登入後也能送。內有手機與生日，只有本人和管理員讀得到。
+    // 本人只能送出（pending）和在「資料不符」後重送；結果、錯誤次數 attempts、人員編號只有後端和管理員能寫。
+    // 重送時 attempts 要原封不動（所以 App 要用 updateDoc，不能整份覆寫），本人也不能刪除，否則錯誤次數就能歸零
+    match /bindRequests/{email} {
+      function formKeys() { return ['name', 'cohort', 'phone', 'birthday', 'status', 'at']; }
+      function okForm(d) {
+        return d.status == 'pending' && d.at == request.time
+          && d.name is string && d.name.size() > 0 && d.name.size() <= 60
+          && d.cohort is int && d.cohort >= 0 && d.cohort <= 8
+          && d.phone is string && d.phone.matches('^09[0-9]{8}$')
+          && d.birthday is string && d.birthday.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+      }
+      allow get: if isAdmin() || (signedIn() && email == myEmail());
+      allow list: if isAdmin();
+      allow create: if signedIn() && email == myEmail()
+        && request.resource.data.keys().hasOnly(formKeys())
+        && okForm(request.resource.data);
+      allow update: if signedIn() && email == myEmail()
+        && resource.data.status == 'mismatch'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(formKeys())
+        && okForm(request.resource.data);
+      allow update: if isAdmin() && request.resource.data.status in ['pending', 'linked', 'mismatch', 'manual', 'rejected'];
+      allow delete: if isAdmin();
+    }
+
     // 案件：成員可讀寫，只有管理員能刪除。
     // {root} 是 cases（正式）或 trainingCases（練習），兩邊規則相同，誰能用由 canUse(root) 決定；
     // 其他最上層集合（members、logs、logTexts）的 canUse 一定是 false，不會因為這段多開權限。

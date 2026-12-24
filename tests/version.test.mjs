@@ -19,7 +19,7 @@ test('sw.js 的 SHELL 包含所有 App 檔案（漏掉的話離線會打不開�
   const shell = new Set(shellFiles(sw));
   // 這裡列的是 App 離線時用不到的東西；其他檔案（包含新資料夾）一律要在 SHELL 裡
   const notApp = [
-    /^\./, /^(node_modules|tests|rules-tests|tools|docs|private|test-data)(\/|$)/,
+    /^\./, /^(node_modules|tests|rules-tests|tools|scripts|gas|docs|private|test-data)(\/|$)/,
     /^(README\.md|LICENSE|NOTICE|THIRD_PARTY_NOTICES\.txt|package(-lock)?\.json|eslint\.config\.mjs|firebase\.json|firestore\.rules)$/,
     /^firestore-debug\.log$|^firebase-debug\.log$|(^|\/)\.DS_Store$/,
     /^vendor\/[^/]+\/(LICENSE|README\.txt)$/,
