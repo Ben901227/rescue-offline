@@ -3,7 +3,7 @@ import { reportText } from '../log.js';
 import { icon } from '../icons.js';
 import { APP_VERSION, APP_CHANNEL, APP_DATE } from '../version.js';
 import { checkUpdate, applyUpdate } from '../update.js';
-import { state as cloud, signOut, isAdmin, isStaff, roleChipHtml } from '../cloud.js';
+import { state as cloud, signOut, isAdmin, isStaff, isTrainee, roleChipHtml } from '../cloud.js';
 
 
 export async function render(el, app) {
@@ -22,6 +22,14 @@ export async function render(el, app) {
           <button class="btn danger" id="signOutBtn" ${cloud.user ? '' : 'disabled'}>登出</button>
         </div>
       </section>
+      ${cloud.role && !isTrainee() ? `<section class="card" id="peopleCard">
+        <h2>人員與積分</h2>
+        <nav class="link-list" aria-label="人員與積分">
+          <a href="#/person">我的資料（效期、積分、電話）<span aria-hidden="true">›</span></a>
+          <a href="#/people">人員名單<span aria-hidden="true">›</span></a>
+          ${isStaff() ? '<a href="#/activity">登記活動<span aria-hidden="true">›</span></a>' : ''}
+        </nav>
+      </section>` : ''}
       <section class="card" id="themeCard">
         <h2>外觀</h2>
         <div class="seg" role="group" aria-label="顯示模式">

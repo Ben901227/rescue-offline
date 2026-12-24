@@ -2,7 +2,7 @@
 // 每筆可以有連線時間 at（手機實際握手的時間），清單依時間排序；地圖上逐筆上色或聯集顯示。
 // 手機離線時從 Firestore 快取讀。
 // 讀 TIFF、算視域都在 handshakeWorker.js 背景執行緒做。
-import { fs, email, casesRoot, flushCarry } from './cloud.js';
+import { fs, email, casesRoot, flushCarry, trackWrite, deniedText } from './cloud.js';
 import { encodeBits, decodeBits } from './lib/mask.js';
 import { wgs84ToTwd97, twd97ToWgs84 } from './lib/twd97.js';
 import { sortHandshakes } from './lib/handshakeOrder.js';
@@ -50,12 +50,14 @@ export async function addHandshake(caseId, { name, at = null, source, station = 
   const data = { name, at, source, station, params, grid, mask: Bytes.fromUint8Array(mask), by: email(), created: new Date().toISOString() };
   await remember([casesRoot(), caseId, 'handshakes', id], data);
   const p = setDoc(doc(col(caseId), id), data);
+  const sent = trackWrite(p, { id: caseId, what: [`握手範圍「${name}」`], check: { path: `${casesRoot()}/${caseId}/handshakes/${id}` } });
   log.info('握手範圍', `新增「${name}」（${source === 'compute' ? '計算' : '匯入'}，${Math.round(mask.length / 1024)} KB）`);
   if (!navigator.onLine || HELD) {
     p.catch((e) => log.warn('握手範圍', `「${name}」上傳失敗`, e.message));
     return false;
   }
-  await Promise.race([p, new Promise((r) => setTimeout(r, 20000))]);
+  await Promise.race([p, new Promise((r) => setTimeout(r, 20000))]).catch(async (e) => { throw new Error(await deniedText(e, caseId), { cause: e }); });
+  sent.waiting = false;
   return true;
 }
 
@@ -64,13 +66,15 @@ export async function setHandshakeAt(caseId, id, at) {
   if (await remember([casesRoot(), caseId, 'handshakes', id], { at }, { merge: true })) return changed();
   log.info('握手範圍', `修改連線時間 ${id}：${at || '（清空）'}`);
   const p = setDoc(doc(col(caseId), id), { at }, { merge: true });
-  if (!HELD) return p;
+  const sent = trackWrite(p, { id: caseId, what: ['握手範圍的連線時間'], check: { path: `${casesRoot()}/${caseId}/handshakes/${id}`, fields: { at } } });
+  if (!HELD) return p.catch(async (e) => { throw new Error(await deniedText(e, caseId), { cause: e }); }).finally(() => (sent.waiting = false));
   p.catch((e) => log.warn('握手範圍', '連線時間修改被舊雲端退回，登入新雲端後補傳', e.message));
 }
 
 export async function deleteHandshake(caseId, id) {
   if (await remember([casesRoot(), caseId, 'handshakes', id], null, { remove: true })) return changed();
   const p = deleteDoc(doc(col(caseId), id));
+  trackWrite(p, { id: caseId, what: ['刪除握手範圍'], check: { path: `${casesRoot()}/${caseId}/handshakes/${id}`, gone: true } });
   if (HELD) p.catch((e) => log.warn('握手範圍', '舊雲端沒有刪除，登入新雲端後補刪', e.message));
   else await p;
   log.info('握手範圍', '刪除', id);

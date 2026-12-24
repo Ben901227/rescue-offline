@@ -68,7 +68,7 @@ for (const quiet of [false, true]) {
     }, { quiet });
     const r = await save(page, (x) => (x.subject.age = 41));
     assert.equal(r.uploaded, true);
-    assert.deepEqual(sent().map((c) => [c.op, c.fields]), [['update', ['subject.age', 'updatedAt', 'updatedBy']]]);
+    assert.deepEqual(sent().map((c) => [c.op, c.fields]), [['update', ['subject.age', 'updatedAt', 'updatedBy', 'lastRev']]]);
     for (const c of [server(), await local()]) {
       assert.deepEqual(c.subject, { age: 41, hair: '長髮' });
       assert.equal(c.log.length, 2);
@@ -206,7 +206,7 @@ test('未登入時改的內容：登入後再存會一起送，不蓋掉隊友�
   // 用同步前開的頁面再存一次
   const r = await save(page2, (x) => (x.subject.age = 41));
   assert.equal(r.uploaded, true);
-  assert.deepEqual([...sent()[0].fields].sort(), ['report', 'subject.age', 'updatedAt', 'updatedBy']);
+  assert.deepEqual([...sent()[0].fields].sort(), ['lastRev', 'report', 'subject.age', 'updatedAt', 'updatedBy']);
   assert.deepEqual([server().report, server().subject.hair, server().subject.age], ['未登入時寫的', '長髮', 41]);
   const l = await local();
   assert.ok(!l._base && !l._localEdit);

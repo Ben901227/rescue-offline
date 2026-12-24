@@ -5,7 +5,7 @@ import { wgs84ToTwd97, parseCoordinate } from '../lib/twd97.js';
 import { toGpx, mergeTracks } from '../lib/gpx.js';
 import { routeLength, ROUTE_COLORS, applyRouteChange } from '../lib/route.js';
 import { validateCase, caseStatus } from '../lib/caseSchema.js';
-import { saveAndUpload, shareTrack, deleteTrack, setTrackColor, setTrackTags, email, isStaff, state as cloud, onChange as onCloudChange } from '../cloud.js';
+import { saveAndUpload, caps, shareTrack, deleteTrack, setTrackColor, setTrackTags, email, isStaff, state as cloud, onChange as onCloudChange } from '../cloud.js';
 import { watchPhotos, personLabel, photoImg, sensLabel, openLightbox, releaseUrls, pickAndUpload } from '../photos.js';
 import * as log from '../log.js';
 import { subscribe } from '../geo.js';
@@ -307,6 +307,8 @@ export async function render(el, app) {
 
   // 搜救路線（存在案件 JSON 的 routes，儲存時上傳雲端與全隊共享）
   const routeById = {};
+  const mayEdit = () => !c || caps(c).edit; // 結案後只能看
+  const drawTools = () => el.querySelector('#routeBtn')?.classList.toggle('hidden', !mayEdit());
   let drawing = null; // 規劃中的路線 { id, points: [[lat, lng]], base }
   function drawRoutes() {
     routeLayer.clearLayers();
@@ -320,9 +322,9 @@ export async function render(el, app) {
         `<b>${esc(r.name)}</b>${r.team ? `<br>負責：${esc(r.team)}` : ''}<br>長度 ${fmtDist(routeLength(r.points))}・${r.points.length} 點
          ${r.note ? `<br><span class="small">${linkify(r.note)}</span>` : ''}
          <div class="btn-row" style="margin-top:8px">
-           <button class="btn small" data-route-edit="${esc(r.id)}">編輯</button>
+           ${mayEdit() ? `<button class="btn small" data-route-edit="${esc(r.id)}">編輯</button>` : ''}
            <button class="btn small" data-route-gpx="${esc(r.id)}">GPX</button>
-           <button class="btn small danger" data-route-del="${esc(r.id)}">刪除</button>
+           ${mayEdit() ? `<button class="btn small danger" data-route-del="${esc(r.id)}">刪除</button>` : ''}
          </div>`
       );
       routeById[r.id] = line;
@@ -379,7 +381,10 @@ export async function render(el, app) {
     refreshHandshakeSection();
   }
   startHandshakes();
-  cloudUnsub = onCloudChange(() => startHandshakes());
+  cloudUnsub = onCloudChange(() => {
+    startHandshakes();
+    drawTools();
+  });
   if (c && map === thisMap) stopPhotos = watchPhotos(c.id, drawPhotos);
 
   // 別人分享的航跡同步進來時重畫
@@ -405,12 +410,13 @@ export async function render(el, app) {
     box.classList.toggle('hidden', !text);
   }
   // 雲端的路線同步進來時重畫（地圖頁不會整頁重畫）
-  const routeState = (x) => JSON.stringify([x.routes, x._sync?.loaded]);
+  const routeState = (x) => JSON.stringify([x.routes, x._sync?.loaded, caps(x).edit]);
   onCloudData = () => {
     drawRouteNote(); // 上線、離線時文字不同
     if (app.current?.id !== c?.id || routeState(app.current) === routeState(c)) return;
-    const changed = JSON.stringify(app.current.routes) !== JSON.stringify(c.routes);
+    const changed = JSON.stringify([app.current.routes, caps(app.current).edit]) !== JSON.stringify([c.routes, caps(c).edit]);
     c = app.current;
+    drawTools();
     drawRouteNote();
     if (changed) drawRoutes();
     refreshTrackList?.();
@@ -418,6 +424,7 @@ export async function render(el, app) {
   };
   for (const ev of ['cloud-data', 'online', 'offline']) window.addEventListener(ev, onCloudData);
 
+  drawTools();
   await Promise.all([drawMarkers(), drawTracks()]);
   drawRouteNote();
   drawRoutes();
@@ -653,7 +660,7 @@ export async function render(el, app) {
       <p class="mono">${coordText(lat, lng)}</p>
       <div class="btn-row" style="margin-top:12px">
         <button class="btn primary" id="addMark">加標記</button>
-        ${cloud.user ? `<button class="btn" id="addPhoto">${icon('camera', { size: 18 })}拍照／加照片</button>` : ''}
+        ${cloud.user && mayEdit() ? `<button class="btn" id="addPhoto">${icon('camera', { size: 18 })}拍照／加照片</button>` : ''}
         <button class="btn" id="copyPt">複製座標</button>
       </div>
       ${missing.length ? `
@@ -696,14 +703,14 @@ export async function render(el, app) {
     const canShare = canShareTracks(c);
     const trackInfo = (t) => (t.cloudId ? `已分享・${esc((t.by || '').split('@')[0])}` : '只在這支手機');
     const trackColor = (t) => trackColorAt(t, tracks.indexOf(t));
-    const canDelete = (t) => !t.cloudId || (!HELD && (t.by === email() || isStaff()));
+    const canDelete = (t) => !t.cloudId || (!HELD && mayEdit() && (t.by === email() || isStaff()));
     const s = sheet(`
       <h2>航跡與標記</h2>
       <p class="small" id="trackNote" role="note"></p>
       <div id="trackFilter"></div>
       <div id="trackList"></div>
       <div class="btn-row" style="margin-top:10px"><button class="btn primary" id="importTrack">匯入 GPX / KML</button>${tracks.length >= 2 ? '<button class="btn" id="mergeTrack">合併航跡</button>' : ''}</div>
-      <p class="muted small" style="margin-top:6px">可以一次選多個檔案。${canShare ? '匯入的航跡會分享給全隊（點數太多時會精簡）。' : cloud.user ? '這個案件還沒上傳雲端，航跡只存在這支手機。' : '登入後匯入的航跡才會分享給全隊，目前只存在這支手機。'}</p>
+      <p class="muted small" style="margin-top:6px">可以一次選多個檔案。${canShare ? '匯入的航跡會分享給全隊（點數太多時會精簡）。' : !mayEdit() ? '這個案件已結案，匯入的航跡只存在這支手機。' : cloud.user ? '這個案件還沒上傳雲端，航跡只存在這支手機。' : '登入後匯入的航跡才會分享給全隊，目前只存在這支手機。'}</p>
       ${missing.length ? `<h3 style="margin-top:16px">座標待補</h3><ul style="margin:6px 0 0;padding-left:18px">${missing.map((m) => `<li>${esc(m.name)}${m.note ? ` <span class="muted small">${esc(m.note)}</span>` : ''}</li>`).join('')}</ul><p class="muted small" style="margin-top:6px">在地圖上長按該位置即可補上。</p>` : ''}
       <h3 style="margin-top:16px">IPP 輔助標示</h3>
       <div style="margin-top:6px">${AIDS.map(([k, label]) => `<label class="check"><input type="checkbox" data-aid="${k}" ${aidOn(k) ? 'checked' : ''}>${k === 'ippRings' ? `<button type="button" class="track-swatch" data-ringcolor style="background:${ringColor(pref.get('ippRingColor'))}" aria-label="更換距離圈的顏色" title="更換顏色"></button>` : ''}<span>${label}</span></label>`).join('')}</div>
@@ -932,7 +939,7 @@ export async function render(el, app) {
     function drawRows() {
       const list = filterTracks(tracks, trackFilter);
       s.querySelector('#trackList').innerHTML = list.length
-        ? list.map((t) => `<label class="check"><input type="checkbox" data-track="${esc(t.id)}" ${t.hidden ? '' : 'checked'}><button type="button" class="track-swatch" data-trackcolor="${esc(t.id)}" style="background:${esc(trackColor(t))}" aria-label="更換「${esc(t.name)}」的顏色" title="更換顏色"></button><span class="track-name">${esc(t.name)}<br><button type="button" class="tag-btn" data-tagtrack="${esc(t.id)}" aria-label="修改「${esc(t.name)}」的隊伍與日期">${tagLine(t) ? esc(tagLine(t)) : '標隊伍／日期'}</button><br><span class="muted small">${trackInfo(t)}</span></span>${canShare && !t.cloudId ? `<button class="btn small" data-sharetrack="${esc(t.id)}">分享給全隊</button>` : ''}<button type="button" class="btn small" data-gotrack="${esc(t.id)}" aria-label="移到「${esc(t.name)}」" title="移到這份航跡">${icon('locate')}</button><button type="button" class="btn small" data-dltrack="${esc(t.id)}" aria-label="下載「${esc(t.name)}」GPX" title="下載 GPX">${icon('download')}</button>${canDelete(t) ? `<button class="btn small danger" data-deltrack="${esc(t.id)}">刪除</button>` : ''}</label>`).join('')
+        ? list.map((t) => `<label class="check"><input type="checkbox" data-track="${esc(t.id)}" ${t.hidden ? '' : 'checked'}><button type="button" class="track-swatch" data-trackcolor="${esc(t.id)}" ${t.cloudId && !mayEdit() ? 'disabled' : ''} style="background:${esc(trackColor(t))}" aria-label="更換「${esc(t.name)}」的顏色" title="更換顏色"></button><span class="track-name">${esc(t.name)}<br><button type="button" class="tag-btn" data-tagtrack="${esc(t.id)}" ${t.cloudId && !mayEdit() ? 'disabled' : ''} aria-label="修改「${esc(t.name)}」的隊伍與日期">${tagLine(t) ? esc(tagLine(t)) : '標隊伍／日期'}</button><br><span class="muted small">${trackInfo(t)}</span></span>${canShare && !t.cloudId ? `<button class="btn small" data-sharetrack="${esc(t.id)}">分享給全隊</button>` : ''}<button type="button" class="btn small" data-gotrack="${esc(t.id)}" aria-label="移到「${esc(t.name)}」" title="移到這份航跡">${icon('locate')}</button><button type="button" class="btn small" data-dltrack="${esc(t.id)}" aria-label="下載「${esc(t.name)}」GPX" title="下載 GPX">${icon('download')}</button>${canDelete(t) ? `<button class="btn small danger" data-deltrack="${esc(t.id)}">刪除</button>` : ''}</label>`).join('')
         : `<p class="muted">${tracks.length ? '沒有符合篩選條件的航跡' : notYet('tracks', 0) ? '' : '尚未匯入航跡'}</p>`;
       s.querySelector('#trackNote').textContent = notYet('tracks', tracks.length);
       const n = s.querySelector('#trackCount');
@@ -993,15 +1000,16 @@ export async function render(el, app) {
   function handshakeSection() {
     if (!cloudCase()) return '<p class="muted small">上傳到雲端後才能使用握手範圍</p>';
     const canDel = isStaff();
+    const edit = mayEdit();
     const hidden = hsHidden();
-    const row = (h, i) => `<label class="check"><input type="checkbox" data-hsvis="${esc(h.id)}" ${hidden.has(h.id) ? '' : 'checked'} aria-label="顯示第 ${i + 1} 筆 ${esc(h.name)}"><span class="hs-chip" style="background:${handshakeColor(i)}">${i + 1}</span><span style="flex:1;min-width:0;overflow-wrap:anywhere">${esc(h.name)}<br><span class="muted small">${esc(hsWhen(h))}・${h.source === 'compute' ? '計算' : '匯入'}・${esc((h.by || '').split('@')[0])}</span></span><button type="button" class="btn small" data-hsedit="${esc(h.id)}" aria-label="修改「${esc(h.name)}」的連線時間">時間</button>${canDel ? `<button type="button" class="btn small danger" data-hsdel="${esc(h.id)}">刪除</button>` : ''}</label>`;
+    const row = (h, i) => `<label class="check"><input type="checkbox" data-hsvis="${esc(h.id)}" ${hidden.has(h.id) ? '' : 'checked'} aria-label="顯示第 ${i + 1} 筆 ${esc(h.name)}"><span class="hs-chip" style="background:${handshakeColor(i)}">${i + 1}</span><span style="flex:1;min-width:0;overflow-wrap:anywhere">${esc(h.name)}<br><span class="muted small">${esc(hsWhen(h))}・${h.source === 'compute' ? '計算' : '匯入'}・${esc((h.by || '').split('@')[0])}</span></span>${edit ? `<button type="button" class="btn small" data-hsedit="${esc(h.id)}" aria-label="修改「${esc(h.name)}」的連線時間">時間</button>` : ''}${canDel ? `<button type="button" class="btn small danger" data-hsdel="${esc(h.id)}">刪除</button>` : ''}</label>`;
     return `
       <label class="check"><input type="checkbox" id="hsShow" ${pref.get('handshake') !== '0' ? 'checked' : ''}><span>顯示握手範圍</span></label>
       <label class="check"><input type="checkbox" id="hsUnion" ${hsUnion() ? 'checked' : ''}><span>全部聯集（合成一個紅色範圍）</span></label>
       ${handshakes.length
         ? `${notYet('handshakes', handshakes.length) ? `<p class="small" role="note">${notYet('handshakes', handshakes.length)}</p>` : ''}${handshakes.map(row).join('')}<p class="muted small" style="margin-top:6px">依連線時間由早到晚編號，沒填時間的排在最後。每筆可以各自勾選要不要顯示。</p>`
         : `<p class="muted">${notYet('handshakes', 0) || '尚無握手資料'}</p>`}
-      <div class="btn-row" style="margin-top:10px"><button class="btn" id="hsImport">匯入 TIFF</button><button class="btn" id="hsCompute">計算</button></div>`;
+      ${edit ? '<div class="btn-row" style="margin-top:10px"><button class="btn" id="hsImport">匯入 TIFF</button><button class="btn" id="hsCompute">計算</button></div>' : ''}`;
   }
 
   function bindHandshakeSection(s) {

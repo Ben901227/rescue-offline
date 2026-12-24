@@ -1,10 +1,12 @@
 // 儲存案件時只送有改的欄位，並找出隊友也改了的欄位。純邏輯，測試在 tests/caseDiff.test.mjs。
 // 物件一層一層比（meta.name、ipp.pls.note…），陣列整欄比（每日紀錄、分組、裝備清單沒有可靠的 id，不逐筆合併）。
 
+import { ACCESS_KEYS } from './caseAccess.js';
+
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const blank = (v) => v == null || v === '';
-// 這些由儲存時另外處理，不算使用者改的欄位
-const SKIP = new Set(['id', 'routes', 'updatedAt', 'updatedBy', '_sync', '_localEdit', '_pendingUpload', '_base']);
+// 這些由儲存時另外處理，不算使用者改的欄位（參與者名單、結案時間只由各自的按鈕改）
+const SKIP = new Set(['id', 'routes', 'updatedAt', 'updatedBy', '_sync', '_localEdit', '_pendingUpload', '_base', ...ACCESS_KEYS]);
 
 // 欄位順序不同、或「沒有這一欄」和「空白」都算一樣
 export function sameValue(a, b) {

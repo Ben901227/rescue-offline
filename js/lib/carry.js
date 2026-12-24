@@ -2,6 +2,8 @@
 // 照片與握手範圍只存在 Firestore 的離線快取，換專案後 SDK 讀不到舊快取，
 // 所以直接讀快取裡「待送寫入」（IndexedDB 的 mutations，內容是 Firestore REST 格式）。
 
+import { omitAccess } from './caseAccess.js';
+
 const CARRY_SUBS = ['photos', 'photoFull', 'handshakes', 'tracks'];
 
 const fromBase64 = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
@@ -105,7 +107,7 @@ export function applyCarried(list, carried) {
 const canon = (v) =>
   Array.isArray(v) ? v.map(canon) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().filter((k) => v[k] !== undefined).map((k) => [k, canon(v[k])])) : v;
 const same = (a, b) => JSON.stringify(canon(a)) === JSON.stringify(canon(b));
-const body = ({ _sync, _pendingUpload, _localEdit, _base, routes, updatedAt, updatedBy, ...rest }) => rest;
+const body = ({ _sync, _pendingUpload, _localEdit, _base, routes, updatedAt, updatedBy, ...rest }) => omitAccess(rest);
 const routeBody = ({ created, by, ...rest }) => rest;
 const newer = (a, b) => String(a || '') > String(b || '');
 

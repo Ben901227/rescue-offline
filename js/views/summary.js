@@ -4,7 +4,8 @@ import { caseStatus, foundDistance, foundDays, hasDebrief, debriefForEdit, signa
 import { wgs84ToTwd97 } from '../lib/twd97.js';
 import { KEY_POINTS } from '../lib/mapLabels.js';
 import { watchPhotos, PARTIAL_TEXT, thumbsHtml, bindThumbs, releaseUrls, photoImg, upgradeImg, swapHtml, sensLabel, pickAndUpload } from '../photos.js';
-import { state as cloud } from '../cloud.js';
+import { state as cloud, caps } from '../cloud.js';
+import { showAccess, accessHref, readOnlyBanner } from './caseaccess.js';
 import { isLoaded } from '../lib/liveCase.js';
 import { createFoldState } from '../lib/foldState.js';
 
@@ -34,10 +35,11 @@ const EDIT_SEC = {
   photos: 'photos',
 };
 let currentId = '';
+let can = {}; // 自己對這個案件能做什麼（js/lib/caseAccess.js）
 
 function fold(key, title, body, { cls = '', style = '', extra = '' } = {}) {
   const open = folds[key] !== false;
-  const edit = EDIT_SEC[key] ? `<a class="btn small fold-edit" href="#/edit?id=${encodeURIComponent(currentId)}&sec=${EDIT_SEC[key]}&from=${key}" aria-label="編輯「${title}」">編輯</a>` : '';
+  const edit = EDIT_SEC[key] && (can.edit || (key === 'debrief' && can.debrief)) ? `<a class="btn small fold-edit" href="#/edit?id=${encodeURIComponent(currentId)}&sec=${EDIT_SEC[key]}&from=${key}" aria-label="編輯「${title}」">編輯</a>` : '';
   return `
     <details class="card fold ${cls}" data-fold="${key}" ${style ? `style="${style}"` : ''} ${open ? 'open' : ''}>
       <summary><h2>${title}${extra}</h2>${edit}</summary>
@@ -160,7 +162,7 @@ function ippCard(c) {
         ${hasCoord ? `<dt>IPP 初始搜索計畫點</dt><dd><span class="mono">${lat}, ${lng}<br>TWD97 ${Math.round(t.x)}, ${Math.round(t.y)}</span><br><span class="muted small">${esc(KEY_POINTS.ipp.desc)}</span></dd>` : ''}
         ${extra}
       </dl>
-      ${hasCoord ? `<div class="btn-row" style="margin-top:10px"><a class="btn small" href="${mapHref}">${icon('map', { size: 18 })}在地圖上看</a></div>` : '<p class="muted small" style="margin-top:8px">還沒有 IPP 座標，按右上角「編輯」可以在地圖上選。</p>'}`
+      ${hasCoord ? `<div class="btn-row" style="margin-top:10px"><a class="btn small" href="${mapHref}">${icon('map', { size: 18 })}在地圖上看</a></div>` : `<p class="muted small" style="margin-top:8px">還沒有 IPP 座標${can.edit ? '，按右上角「編輯」可以在地圖上選' : ''}。</p>`}`
   );
 }
 
@@ -302,10 +304,12 @@ export function render(el, app) {
   const c = app.current;
   if (!c) return;
   currentId = c.id;
+  can = caps(c);
   folds = foldState.load(); // 每次畫都重讀，拿到另一個分頁改過的狀態
   el.innerHTML = `
     <div class="stack">
       ${c.meta.notice ? `<div class="banner" role="note">${icon('alert')}<span>${esc(c.meta.notice)}</span></div>` : ''}
+      ${readOnlyBanner(c)}
       ${statusCard(c)}
       ${taskCard(c)}
       ${foundCard(c)}
@@ -319,7 +323,7 @@ export function render(el, app) {
       ${areaCard(c)}
       ${debriefCard(c)}
       ${cloud.user ? fold('photos', '現場照片', '<div id="scenePhotos"><p class="muted small">讀取中…</p></div>') : ''}
-      <div class="btn-row"><a class="btn" href="#/edit?id=${encodeURIComponent(c.id)}">編輯案件資料</a><a class="btn" href="#/case">案件設定</a></div>
+      <div class="btn-row">${can.edit ? `<a class="btn" href="#/edit?id=${encodeURIComponent(c.id)}">編輯案件資料</a><a class="btn" href="#/case">案件設定</a>` : can.debrief ? `<a class="btn" href="#/edit?id=${encodeURIComponent(c.id)}&sec=debrief">補寫行後檢討</a>` : ''}${showAccess(c) ? `<a class="btn" href="${accessHref(c)}">參與的人</a>` : ''}</div>
       <p class="muted small" style="text-align:center">資料來源：${esc(c.meta.source || '')}　更新：${esc(c.meta.updated || '')}</p>
     </div>`;
 
@@ -383,9 +387,9 @@ function drawPhotos(wrap, c, list, partial) {
           <button type="button" class="portrait" data-photo="${esc(main.id)}" aria-label="放大失蹤者照片${sensLabel(main)}">${photoImg(main, { which: 'image', alt: main.caption || '失蹤者照片' })}</button>
           ${more.length ? `<div class="portrait-more">${thumbsHtml(more)}</div>` : ''}
         </div>
-        <button type="button" class="btn small" id="addSubjectPhoto">${icon('camera', { size: 18 })}再加一張</button>`
+        ${can.edit ? `<button type="button" class="btn small" id="addSubjectPhoto">${icon('camera', { size: 18 })}再加一張</button>` : ''}`
       : `<div class="portrait-empty">${icon('camera', { size: 28 })}<span>${partial ? PARTIAL_TEXT : '還沒有失蹤者照片'}</span>
-          <button type="button" class="btn small primary" id="addSubjectPhoto">上傳失蹤者照片</button></div>`;
+          ${can.edit ? '<button type="button" class="btn small primary" id="addSubjectPhoto">上傳失蹤者照片</button>' : ''}</div>`;
     bindThumbs(sp, subject);
     if (swapHtml(sp, html)) {
       if (main) upgradeImg(sp.querySelector('.portrait img'), main);
@@ -400,7 +404,7 @@ function drawPhotos(wrap, c, list, partial) {
           .filter((p) => p.caption || p.lat != null || p.sensitive)
           .map((p) => `<li>${p.sensitive ? '<span class="chip warn">敏感</span> ' : ''}${esc(p.caption || '（無說明）')}${p.lat != null ? `　<a href="#/map?lat=${p.lat}&lng=${p.lng}">在地圖上看</a>` : ''}</li>`)
           .join('')}</ul>`
-      : `<p class="muted small">${partial ? PARTIAL_TEXT : '還沒有現場照片。在地圖上按住某個位置，可以拍照並標在那裡。'}</p>`);
+      : `<p class="muted small">${partial ? PARTIAL_TEXT : `還沒有現場照片。${can.edit ? '在地圖上按住某個位置，可以拍照並標在那裡。' : ''}`}</p>`);
     bindThumbs(sc, scene);
   }
 }

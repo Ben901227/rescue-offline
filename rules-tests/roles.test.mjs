@@ -173,7 +173,10 @@ test('settings：開放設定登入就讀得到，其他文件只有幹部以上
   await assertFails(setDoc(doc(as(ADMIN), 'settings', 'access'), { cases: 'closed' }));
 });
 
-test('切換設定還不影響現在的案件規則', async () => {
+test('切換設定決定隊員看不看得到全部案件（細節在 access.test.mjs）', async () => {
+  assert.equal((await assertSucceeds(getDocs(collection(as(MEMBER), 'cases')))).size, 1);
   await seed((db) => setDoc(doc(db, 'settings', 'access'), { cases: 'restricted' }));
+  await assertFails(getDocs(collection(as(MEMBER), 'cases')));
+  await seed((db) => setDoc(doc(db, 'settings', 'access'), { cases: 'open' }));
   assert.equal((await assertSucceeds(getDocs(collection(as(MEMBER), 'cases')))).size, 1);
 });

@@ -5,7 +5,9 @@ import { icon } from '../icons.js';
 import { db, kv } from '../db.js';
 import { caseStatus, foundDays } from '../lib/caseSchema.js';
 import { isLoaded } from '../lib/liveCase.js';
-import { isAdmin, isStaff, deleteCase, saveAndUpload, state as cloud } from '../cloud.js';
+import { isAdmin, isStaff, deleteCase, saveAndUpload, caps, canCreate, inPractice, lostCardHtml, bindLostCard, state as cloud } from '../cloud.js';
+import { hasPeople } from '../lib/caseAccess.js';
+import { showAccess, accessHref } from './caseaccess.js';
 import { coverPhoto, photoImg, releaseUrls } from '../photos.js';
 
 const FILTERS = [
@@ -16,6 +18,8 @@ const FILTERS = [
 ];
 let filter = 'all';
 let keyword = '';
+let noPeople = false; // 幹部：只列還沒設定參與者的正式案件
+const lacksPeople = (c) => c._sync?.source === 'cloud' && !hasPeople(c);
 const PAGE = 20; // 一次顯示的案件數，其餘按「顯示更多」
 let limit = PAGE;
 
@@ -26,6 +30,7 @@ function daysSince(dateStr) {
 
 const matches = (c) => {
   const s = caseStatus(c);
+  if (noPeople && isStaff() && !inPractice() && !lacksPeople(c)) return false;
   if (filter === 'active' && s !== '搜索中') return false;
   if (filter === 'found' && s !== '已尋獲') return false;
   if (filter === 'other' && (s === '搜索中' || s === '已尋獲')) return false;
@@ -54,7 +59,7 @@ function cardHtml(c, current) {
         <span class="dir-title"><b>${esc(c.meta.name)}</b> <span class="chip ${s === '已尋獲' ? 'ok' : s === '搜索中' ? '' : 'muted'}">${esc(s)}</span>${current ? ' <span class="chip muted">目前</span>' : ''}</span>
         ${c.meta.title && c.meta.title !== c.meta.name ? `<span class="small">${esc(c.meta.title)}</span>` : ''}
         <span class="muted small">${esc([c.meta.reportDate, c.meta.location, days ? `搜索第 ${days} 天` : foundDays(c)].filter(Boolean).join('・'))}</span>
-        <span class="muted small">${c._sync?.source === 'cloud' ? `雲端・全隊共用${isLoaded(c, 'routes') ? '' : c.routes.length ? '・路線可能不是全部，打開後自動更新' : '・路線還沒下載，打開後自動下載'}` : '只在這支手機'}</span>
+        <span class="muted small">${c._sync?.source === 'cloud' ? `雲端・${cloud.restricted && !inPractice() ? '參與的人共用' : '全隊共用'}${isLoaded(c, 'routes') ? '' : c.routes.length ? '・路線可能不是全部，打開後自動更新' : '・路線還沒下載，打開後自動下載'}` : '只在這支手機'}</span>
       </span>
     </button>
     <button type="button" class="btn small dir-more" data-more="${esc(c.id)}" aria-label="「${esc(c.meta.name)}」更多操作">${icon('more')}</button>
@@ -68,15 +73,29 @@ export async function render(el, app) {
 
   root.innerHTML = `
     <h1 style="font-size:1.3rem">案件目錄</h1>
+    ${lostCardHtml()}
     <input type="search" id="dirSearch" placeholder="搜尋案件名稱、地點、失聯者" value="${esc(keyword)}" aria-label="搜尋案件">
     <div class="seg" role="group" aria-label="依狀態篩選">${FILTERS.map(([k, label]) => `<button type="button" class="btn small" data-filter="${k}" aria-pressed="${k === filter}">${label}</button>`).join('')}</div>
+    <button type="button" class="btn small hidden" id="dirNoPeople" style="width:100%"></button>
     <div id="dirList" class="stack"></div>
     <button type="button" class="btn hidden" id="dirMore" style="width:100%"></button>
-    <div class="btn-row"><a class="btn" href="#/edit">${icon('plus', { size: 18 })}新增案件</a><a class="btn" href="#/cases">${icon('cloud', { size: 18 })}同步與登入</a></div>`;
+    <div class="btn-row">${canCreate() ? `<a class="btn" href="#/edit">${icon('plus', { size: 18 })}新增案件</a>` : ''}<a class="btn" href="#/cases">${icon('cloud', { size: 18 })}同步與登入</a></div>`;
 
+  bindLostCard(root);
   const list = root.querySelector('#dirList');
+  const pick = root.querySelector('#dirNoPeople');
+  const emptyText = () => {
+    if (!cloud.user) return '按下方「同步與登入」用 Google 帳號登入，就會取得案件。';
+    if (canCreate()) return '雲端上沒有你能看到的案件，可以按「新增案件」建立。';
+    return cloud.personId ? '目前沒有你參與的案件。要加入案件，請找那個案件的帶隊官或幹部。' : '你的帳號還沒有對應到人員名冊，所以看不到案件。請找管理員設定。';
+  };
   const more = root.querySelector('#dirMore');
   const draw = () => {
+    const lacking = isStaff() && !inPractice() ? app.cases.filter(lacksPeople).length : 0;
+    if (!lacking) noPeople = false;
+    pick.classList.toggle('hidden', !lacking);
+    pick.setAttribute('aria-pressed', String(noPeople));
+    pick.textContent = noPeople ? '顯示全部案件' : `還沒設定參與者（${lacking}）`;
     const matched = app.cases.filter(matches);
     const shown = matched.slice(0, limit);
     const rest = matched.length - shown.length;
@@ -86,7 +105,7 @@ export async function render(el, app) {
       ? shown.length
         ? shown.map((c) => cardHtml(c, app.current?.id === c.id)).join('') + (matched.length > PAGE ? `<p class="muted small" style="text-align:center">顯示 ${shown.length} / ${matched.length} 個案件</p>` : '')
         : '<p class="muted" style="text-align:center">沒有符合的案件</p>'
-      : `<div class="card empty"><p style="font-size:1.1rem;color:var(--text);font-weight:700">還沒有案件</p><p style="margin-top:6px">${cloud.user ? '雲端上沒有你能看到的案件，可以按「新增案件」建立。' : '按下方「同步與登入」用 Google 帳號登入，就會取得案件。'}</p></div>`;
+      : `<div class="card empty"><p style="font-size:1.1rem;color:var(--text);font-weight:700">還沒有案件</p><p style="margin-top:6px">${emptyText()}</p></div>`;
     loadPhotos(shown);
   };
 
@@ -104,6 +123,11 @@ export async function render(el, app) {
     }
   }
 
+  pick.onclick = () => {
+    noPeople = !noPeople;
+    limit = PAGE;
+    draw();
+  };
   more.onclick = () => {
     limit += PAGE;
     draw();
@@ -131,14 +155,16 @@ export async function render(el, app) {
       return app.go('summary');
     }
     const c = app.cases.find((x) => x.id === t.dataset.more);
+    const can = caps(c);
     const s = sheet(`
       <h2>${esc(c.meta.name)}</h2>
       <div class="stack">
-        <a class="btn" style="width:100%" href="#/edit?id=${encodeURIComponent(c.id)}">編輯案件資料</a>
-        <a class="btn" style="width:100%" href="#/case?id=${encodeURIComponent(c.id)}">案件設定（裝備清單、無線電）</a>
+        ${can.edit ? `<a class="btn" style="width:100%" href="#/edit?id=${encodeURIComponent(c.id)}">編輯案件資料</a>
+        <a class="btn" style="width:100%" href="#/case?id=${encodeURIComponent(c.id)}">案件設定（裝備清單、無線電）</a>` : `<p class="muted">已結案，只能看</p>${can.debrief ? `<a class="btn" style="width:100%" href="#/edit?id=${encodeURIComponent(c.id)}&sec=debrief">補寫行後檢討</a>` : ''}`}
+        ${showAccess(c) ? `<a class="btn" style="width:100%" href="${accessHref(c)}">參與的人${can.close ? '、結案' : ''}</a>` : ''}
         ${isStaff() ? `<a class="btn" style="width:100%" href="#/report?id=${encodeURIComponent(c.id)}">${icon('download', { size: 18 })}匯出（協勤紀錄／存檔）</a>
         <a class="btn" style="width:100%" href="#/backup?id=${encodeURIComponent(c.id)}">${icon('download', { size: 18 })}匯出備份檔（可匯回的 JSON）</a>` : ''}
-        ${c._sync?.source !== 'cloud' && cloud.user ? '<button class="btn primary" style="width:100%" id="up">上傳到雲端，給全隊使用</button>' : ''}
+        ${c._sync?.source !== 'cloud' && cloud.user && canCreate() ? '<button class="btn primary" style="width:100%" id="up">上傳到雲端，給全隊使用</button>' : ''}
         ${c._sync?.source === 'cloud' ? (isAdmin() ? '<button class="btn danger" style="width:100%" id="delCloud">從雲端刪除（全隊都會移除）</button>' : '') : '<button class="btn danger" style="width:100%" id="del">從這支手機刪除</button>'}
       </div>`);
     s.querySelector('#up')?.addEventListener('click', async () => {
