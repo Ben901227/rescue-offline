@@ -5,6 +5,7 @@ import { wgs84ToTwd97 } from '../lib/twd97.js';
 import { KEY_POINTS } from '../lib/mapLabels.js';
 import { watchPhotos, PARTIAL_TEXT, thumbsHtml, bindThumbs, releaseUrls, photoImg, upgradeImg, swapHtml, sensLabel, pickAndUpload } from '../photos.js';
 import { state as cloud, caps } from '../cloud.js';
+import { hasHistory, historyHref } from './history.js';
 import { showAccess, accessHref, readOnlyBanner } from './caseaccess.js';
 import { isLoaded } from '../lib/liveCase.js';
 import { createFoldState } from '../lib/foldState.js';
@@ -323,7 +324,7 @@ export function render(el, app) {
       ${areaCard(c)}
       ${debriefCard(c)}
       ${cloud.user ? fold('photos', '現場照片', '<div id="scenePhotos"><p class="muted small">讀取中…</p></div>') : ''}
-      <div class="btn-row">${can.edit ? `<a class="btn" href="#/edit?id=${encodeURIComponent(c.id)}">編輯案件資料</a><a class="btn" href="#/case">案件設定</a>` : can.debrief ? `<a class="btn" href="#/edit?id=${encodeURIComponent(c.id)}&sec=debrief">補寫行後檢討</a>` : ''}${showAccess(c) ? `<a class="btn" href="${accessHref(c)}">參與的人</a>` : ''}</div>
+      <div class="btn-row">${can.edit ? `<a class="btn" href="#/edit?id=${encodeURIComponent(c.id)}">編輯案件資料</a><a class="btn" href="#/case">案件設定</a>` : can.debrief ? `<a class="btn" href="#/edit?id=${encodeURIComponent(c.id)}&sec=debrief">補寫行後檢討</a>` : ''}${!can.edit && can.read && hasHistory(c) ? `<a class="btn" href="${historyHref(c)}">修改歷史</a>` : ''}${showAccess(c) ? `<a class="btn" href="${accessHref(c)}">參與的人</a>` : ''}</div>
       <p class="muted small" style="text-align:center">資料來源：${esc(c.meta.source || '')}　更新：${esc(c.meta.updated || '')}</p>
     </div>`;
 

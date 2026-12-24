@@ -4,6 +4,7 @@ import { esc, sheet, closeSheet, toast, confirmBox } from '../ui.js';
 import { icon } from '../icons.js';
 import { state as cloud, caps, isStaff, email, setCaseAccess, closeCase, reopenCase, onChange } from '../cloud.js';
 import { listPeople } from '../people.js';
+import { peopleRows, cohortText } from '../lib/roster.js';
 import { isClosed, accessPeople, DEBRIEF_MS } from '../lib/caseAccess.js';
 
 // 案件頁要不要放「參與的人」的入口。還沒切換成只有參與的人看得到時，只有幹部看得到（先把名單補好）
@@ -34,7 +35,11 @@ function toPicked(c) {
 
 let stop = null;
 let renderToken = 0;
+let unsaved = null; // 改到一半離開的名單 { who, id, picked, base }：回到這一頁時接著改
+let keep = () => {};
 export function destroy() {
+  keep();
+  keep = () => {};
   renderToken++;
   stop?.();
   stop = null;
@@ -54,6 +59,17 @@ export async function render(el, app) {
     picked = c && toPicked(c);
   };
   let dirty = false;
+  let resumed = false;
+  if (c && unsaved?.id === id && unsaved.who === email()) {
+    ({ picked, base } = unsaved);
+    dirty = resumed = true;
+  }
+  unsaved = null;
+  keep = () => {
+    if (!dirty || busy) return;
+    unsaved = { who: email(), id, picked, base };
+    toast('名單還沒儲存。回到「參與的人」可以接著改', 5000);
+  };
   let busy = false;
   let roster = null; // null：讀取中；false：讀不到
   const root = document.createElement('div');
@@ -61,8 +77,12 @@ export async function render(el, app) {
   el.replaceChildren(root);
 
   const nameOf = (pid) => (roster || []).find((p) => p.id === pid)?.name || c.aclNames?.[pid] || '名冊上找不到這個人';
+  const cohortOf = (pid) => {
+    const p = (roster || []).find((x) => x.id === pid);
+    return p ? ` <span class="muted small">${esc(cohortText(p.cohort))}</span>` : '';
+  };
   const row = (key, pid, i, edit) => `<li>
-      <span class="acl-name"><b>${esc(nameOf(pid))}</b>${key === 'leaders' ? ` <span class="chip ${i ? 'muted' : ''}">${i ? '副' : '主'}</span>` : ''}</span>
+      <span class="acl-name"><b>${esc(nameOf(pid))}</b>${cohortOf(pid)}${key === 'leaders' ? ` <span class="chip ${i ? 'muted' : ''}">${i ? '副' : '主'}</span>` : ''}</span>
       ${edit && key === 'leaders' && i ? `<button type="button" class="btn small" data-main="${esc(pid)}" aria-label="把「${esc(nameOf(pid))}」改為主帶隊官">改為主</button>` : ''}
       ${edit ? `<button type="button" class="btn small danger" data-out="${key}" data-id="${esc(pid)}" aria-label="把「${esc(nameOf(pid))}」移出${key === 'people' ? '參與的人' : GROUPS.find(([k]) => k === key)[1]}">${icon('x')}</button>` : ''}</li>`;
 
@@ -83,6 +103,7 @@ export async function render(el, app) {
       <h1 class="page-title">參與的人</h1>
       <p class="muted">${esc(c.meta.title || c.meta.name)}</p>
       ${isClosed(c) ? `<div class="banner plain" role="note">${icon('alert')}<span><b>這個案件已結案</b>${isStaff() ? '，幹部仍然可以修改。' : '，只能看。'}</span></div>` : ''}
+      ${resumed && dirty ? '<p class="small" role="status"><b>上次改到一半、還沒儲存的名單還在</b>，確認後請按「儲存名單」。</p>' : ''}
       ${cloud.restricted ? '' : `<div class="banner plain" role="note">${icon('alert')}<span>現在所有隊員都看得到全部案件。請先把參與的人設定好，之後改成「只有參與的人看得到」時才不會漏掉人。</span></div>`}
       ${edit && roster === false ? '<p class="small" role="alert">讀不到名冊，暫時不能加人。請連上網路後重新打開這一頁。</p>' : ''}
       ${edit && roster && !roster.length ? '<p class="small" role="note"><b>名冊尚未匯入</b>，現在還不能加人。請管理員先匯入人員名冊。</p>' : ''}
@@ -123,9 +144,9 @@ export async function render(el, app) {
       <div id="aclPick" class="acl-pick"></div>
       <div class="btn-row" style="margin-top:12px"><button type="button" class="btn primary" id="aclOk" disabled>加入</button><button type="button" class="btn" id="aclNo">取消</button></div>`);
     const list = () => {
-      const q = s.querySelector('#aclFind').value.trim().toLowerCase();
-      const hit = roster.filter((p) => !already.has(p.id) && `${p.name} ${p.cohort || ''}`.toLowerCase().includes(q));
-      s.querySelector('#aclPick').innerHTML = hit.map((p) => `<label class="check"><input type="checkbox" value="${esc(p.id)}" ${chosen.has(p.id) ? 'checked' : ''}><span>${esc(p.name)}${p.cohort ? ` <span class="muted small">${esc(p.cohort)}</span>` : ''}</span></label>`).join('') || `<p class="muted" style="padding:12px 0">${q ? '找不到符合的人' : '名冊上的人都已經加入了'}</p>`;
+      const q = s.querySelector('#aclFind').value.trim();
+      const hit = peopleRows(roster.filter((p) => !already.has(p.id)), { q });
+      s.querySelector('#aclPick').innerHTML = hit.map((p) => `<label class="check"><input type="checkbox" value="${esc(p.id)}" ${chosen.has(p.id) ? 'checked' : ''}><span>${esc(p.name)} <span class="muted small">${esc(cohortText(p.cohort))}</span></span></label>`).join('') || `<p class="muted" style="padding:12px 0">${q ? '找不到符合的人' : '名冊上的人都已經加入了'}</p>`;
     };
     list();
     s.querySelector('#aclFind').addEventListener('input', list);
@@ -171,6 +192,7 @@ export async function render(el, app) {
     if (b.id === 'aclBack') {
       e.preventDefault();
       if (dirty && !(await confirmBox('名單還沒儲存，要放棄修改嗎？', { ok: '放棄修改' }))) return;
+      dirty = false;
       if (c && app.current?.id !== c.id) await app.select(c.id);
       return app.go('summary');
     }

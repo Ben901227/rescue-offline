@@ -128,6 +128,12 @@ test('結案、重新開案：同時改狀態與結案時間', async () => {
   await cloud.reopenCase(MINE);
   assert.equal(server().meta.status, '搜索中');
   assert.equal('closedAtMs' in server(), false);
+  // 找到人但沒填座標的案件，重新開案不能變回搜索中
+  remote.set(`cases/${MINE}`, { ...server(), found: { time: '2026-12-20', lat: null, lng: null } });
+  await wait();
+  await cloud.closeCase(MINE);
+  await cloud.reopenCase(MINE);
+  assert.equal(server().meta.status, '已尋獲');
   online(false);
   await assert.rejects(cloud.closeCase(MINE), /連上網路/);
 });
