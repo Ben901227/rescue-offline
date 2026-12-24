@@ -3,7 +3,7 @@ import { reportText } from '../log.js';
 import { icon } from '../icons.js';
 import { APP_VERSION, APP_CHANNEL, APP_DATE } from '../version.js';
 import { checkUpdate, applyUpdate } from '../update.js';
-import { state as cloud, signOut, isAdmin, isStaff, isTrainee, roleChipHtml } from '../cloud.js';
+import { state as cloud, signOut, isAdmin, isStaff, isTrainee, isInsurer, roleChipHtml } from '../cloud.js';
 import { pendingSignups } from '../insurance.js';
 
 export async function render(el, app) {
@@ -26,6 +26,8 @@ export async function render(el, app) {
         <h2>人員與積分</h2>
         <nav class="link-list" aria-label="人員與積分">
           <a href="#/person">我的資料（效期、積分、電話）<span aria-hidden="true">›</span></a>
+          <a href="#/insurance">我的保險資料<span aria-hidden="true">›</span></a>
+          ${isInsurer() ? '<a href="#/insured">投保名單（保險承辦人）<span aria-hidden="true">›</span></a>' : ''}
           <a href="#/people">人員名單<span aria-hidden="true">›</span></a>
           ${isStaff() ? '<a href="#/activity">登記活動<span aria-hidden="true">›</span></a>' : ''}
         </nav>

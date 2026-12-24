@@ -105,3 +105,16 @@ test('召集結束後：本人不能報名，帶隊官還能補加', async () =>
   assert.equal(await send(form('p4', { kind: 'added' })), 'sent');
   assert.equal((await signupOf('p4')).name, nameOf('p4'));
 });
+
+test('本人填保險資料、只補受益人、刪除', async () => {
+  await signIn('fresh');
+  await ins.saveInsurance('p4', { ...insurance, birthday: '1991-02-03' }, { consent: true });
+  assert.equal((await t.read('insurance/p4')).birthday, '1991-02-03');
+  await ins.saveInsurance('p4', { birthday: '1991-02-03', beneficiary: '另一位', beneficiaryId: ID2 }, { consent: true });
+  assert.equal((await t.read('insurance/p4')).idNo, ID1);
+  assert.equal((await ins.getMyInsurance()).beneficiary, '另一位');
+  await assert.rejects(ins.saveInsurance('p5', insurance, { consent: true }));
+  await ins.deleteMyInsurance();
+  assert.equal(await ins.isInsured('p4'), false);
+  await assert.rejects(ins.submitSignup(form('p4')), /先填保險資料/);
+});

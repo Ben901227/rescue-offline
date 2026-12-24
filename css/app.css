@@ -661,3 +661,14 @@ input[type="search"] { -webkit-appearance: none; appearance: none; }
 .back-link { display: inline-flex; align-items: center; min-height: 44px; }
 #bindBox details.fold > summary { min-height: 44px; }
 #bindBox .banner, #bindBox .chip.warn { color: var(--text); } /* 淺色時原本的字色對比只有 4.4 */
+
+/* 保險資料與簽名 */
+.consent { white-space: pre-line; padding: 12px 14px; border-radius: 10px; background: var(--surface-2); margin-top: 10px; max-width: 70ch; }
+.sign-pad { display: block; width: 100%; max-width: min(640px, 120vh); aspect-ratio: 2 / 1; border: 2px solid var(--muted); border-radius: 10px; background: #fff; touch-action: none; cursor: crosshair; }
+.sign-img { display: block; width: 100%; max-width: 360px; margin-top: 10px; border: 1px solid var(--line); border-radius: 10px; background: #fff; -webkit-touch-callout: none; pointer-events: none; }
+.banner.ok { background: var(--ok-soft); color: var(--text); }
+.banner.ok .ico { flex: none; color: var(--ok); }
+.insured { -webkit-user-select: none; user-select: none; }
+.insured > * + * { margin-top: 12px; }
+.insured .one { -webkit-user-select: all; user-select: all; }
+@media print { .insured { display: none; } }

@@ -5,36 +5,162 @@
 //   { uid, caseId, personId, …報名內容, signature, submitId, replaced, base, at, tries }   還沒送達
 //   { uid, caseId, personId, name, kind, at, error }                                      沒有送出，簽名已經刪掉
 // 帶身分證字號的（當場代填保險資料）不能存在手機，所以不排隊，一定要連線才能送。
-import { auth, state, onChange, beforeSignOut, isStaff } from './cloud.js';
+import { auth, fs, state, onChange, beforeSignOut, isStaff, isAdmin, isInsurer } from './cloud.js';
 import { kv, db as local } from './db.js';
 import * as log from './log.js';
 import { HELD } from './config.js';
-import { fail } from './people.js';
+import { fail, fresh, myPid, ref, sendOps, audit } from './people.js';
+import { unlink } from './bind.js';
 import { pokeBackend } from './backend.js';
 import { todayTW } from './lib/roster.js';
 import { GROUPS, signupErrors, needsNewSignature } from './lib/callout.js';
-import { CONSENT, normId, last4, insuranceErrors } from './lib/insurance.js';
+import { CONSENT, normId, last4, insuranceErrors, missingFields } from './lib/insurance.js';
 import { readSensitive, commitSensitive } from './sensitive.js';
+import { collection, query, where, getDocFromServer, getDocsFromServer } from '../vendor/firebase/firebase.js';
 
 const me = () => auth.currentUser?.uid || null;
 const myMail = () => auth.currentUser?.email?.toLowerCase() || '';
 const first = (errors) => Object.values(errors)[0];
+const active = (s) => ['pending', 'approved'].includes(s?.status);
 
 // ---------- 保險資料的三份文件，一定同一批寫 ----------
 // value 可以只有一部分（只補受益人）：沒列出的欄位雲端保留原本的，mine 是本人看得到的那份原本的內容
-function insuranceWrites(pid, value, { mine = {}, extra = {}, keepConsent = false } = {}) {
+function insuranceWrites(pid, value, { mine, extra = {} } = {}) {
   const set = Object.fromEntries(Object.entries({
-    idNo: value.idNo && normId(value.idNo), birthday: value.birthday, beneficiary: value.beneficiary?.trim(), beneficiaryId: value.beneficiaryId && normId(value.beneficiaryId),
+    idNo: normId(value.idNo), birthday: value.birthday, beneficiary: value.beneficiary?.trim(), beneficiaryId: normId(value.beneficiaryId),
   }).filter(([, v]) => v));
   const shown = {
-    last4: set.idNo ? last4(set.idNo) : mine.last4, birthday: set.birthday || mine.birthday,
-    beneficiary: set.beneficiary || mine.beneficiary, beneficiaryLast4: set.beneficiaryId ? last4(set.beneficiaryId) : mine.beneficiaryLast4,
+    last4: set.idNo ? last4(set.idNo) : mine?.last4, birthday: set.birthday || mine?.birthday,
+    beneficiary: set.beneficiary || mine?.beneficiary, beneficiaryLast4: set.beneficiaryId ? last4(set.beneficiaryId) : mine?.beneficiaryLast4,
   };
   return [
     { path: `insurance/${pid}`, set: { ...set, ...extra, by: myMail() }, serverTime: ['updatedAt'] },
-    { path: `insuranceMine/${pid}`, set: { ...shown, ...(keepConsent ? {} : { consentVersion: CONSENT.version }) }, serverTime: keepConsent ? [] : ['consentAt'] },
+    { path: `insuranceMine/${pid}`, set: { ...shown, consentVersion: CONSENT.version }, serverTime: ['consentAt'] },
     { path: `insuranceStatus/${pid}`, set: { filled: true }, serverTime: ['at'] },
   ];
+}
+
+// ---------- 我的保險資料 ----------
+const THREE = ['insurance', 'insuranceMine', 'insuranceStatus'];
+// 敏感資料讀寫的錯誤，換成看得懂的說明
+function explain(e, denied = '沒有權限。你的身分可能已經改變，請重新打開 App 再試。') {
+  if (!e.kind) return e;
+  const text = {
+    offline: '要連上網路才能查看或修改保險資料。', denied, unknown: '訊號不好，不確定有沒有存好。請重新打開這一頁確認。',
+  }[e.kind] || '雲端沒有接受，沒有完成。請稍後再試一次。';
+  return fail(text, e.kind);
+}
+async function myPerson() {
+  if (!navigator.onLine) throw fail('要連上網路才能查看或修改保險資料。', 'offline');
+  const pid = await myPid();
+  if (!pid) throw fail('你的帳號還沒有連到名冊，請先申請綁定。', 'nobody');
+  return pid;
+}
+
+// 本人看得到的那份：{ last4, birthday, beneficiary, beneficiaryLast4, consentAt, consentVersion }，沒填過是 null。
+// 名冊匯入的可能只有 last4 和 birthday。要連線，手機不留
+export async function getMyInsurance() {
+  const pid = await myPerson();
+  return readSensitive(`insuranceMine/${pid}`).catch((e) => { throw explain(e); });
+}
+export const isInsured = async (pid) => {
+  const s = await readSensitive(`insuranceStatus/${pid}`).catch((e) => { throw explain(e); });
+  return s?.filled === true;
+};
+
+// 填寫的檢查：{ 欄位: 錯誤 }。已經有的號碼可以留空，表示不改；換受益人時號碼一定要重打
+export function formErrors(input, mine) {
+  const errors = insuranceErrors(input, todayTW());
+  if (mine?.last4 && !normId(input.idNo)) delete errors.idNo;
+  if (mine?.beneficiaryLast4 && !normId(input.beneficiaryId) && input.beneficiary?.trim() === mine.beneficiary) delete errors.beneficiaryId;
+  return errors;
+}
+
+// 本人儲存保險資料。號碼留空表示不改。consent：看過用途並同意
+export async function saveInsurance(pid, input, { consent = false } = {}) {
+  if (!consent) throw fail('請先看過個人資料怎麼使用，並按同意');
+  if (!navigator.onLine) throw fail('要連上網路才能儲存，沒有存進去。', 'offline');
+  const uid = me();
+  let mine;
+  try {
+    mine = await readSensitive(`insuranceMine/${pid}`, { uid });
+  } catch (e) {
+    throw explain(e);
+  }
+  const errors = formErrors(input, mine);
+  if (first(errors)) throw fail(first(errors));
+  const writes = insuranceWrites(pid, input, { mine });
+  try {
+    await commitSensitive(writes, { uid });
+  } catch (e) {
+    const want = writes[1].set;
+    const now = e.kind === 'unknown' && (await readSensitive(`insuranceMine/${pid}`, { uid }).catch(() => null));
+    if (!now || Object.keys(want).some((k) => now[k] !== want[k]) || now.consentAt === mine?.consentAt) throw explain(e, '沒有存進去。請確認受益人不是你自己，再重新打開這一頁試一次。');
+  }
+  log.info('保險', '保險資料已儲存');
+}
+
+// 本人刪除。已經送出的簽名不會刪
+export async function deleteMyInsurance() {
+  const pid = await myPerson();
+  await commitSensitive(THREE.map((c) => ({ path: `${c}/${pid}`, delete: true })), { uid: me() }).catch((e) => { throw explain(e); });
+  log.info('保險', '保險資料已刪除');
+}
+
+// ---------- 投保名單（保險承辦人） ----------
+const needInsurer = () => {
+  if (!isInsurer()) throw fail('只有保險承辦人可以看投保名單。');
+  if (!navigator.onLine) throw fail('要連上網路才能看投保名單。', 'offline');
+};
+// 可以選的召集，新的在前：[{ id, title, startDate, endDate, status }]
+export async function insuredCases() {
+  needInsurer();
+  const pid = await myPid();
+  const snap = await fresh(() => getDocsFromServer(query(collection(fs, 'notices'), where('audience', 'array-contains-any', ['all', ...(pid ? [pid] : [])]), where('status', 'in', ['open', 'cancelled', 'ended']))));
+  return snap.docs.map((d) => ({ id: d.id, title: d.data().title, startDate: d.data().startDate, endDate: d.data().endDate, status: d.data().status }))
+    .sort((a, b) => b.startDate.localeCompare(a.startDate));
+}
+
+// 一個案件要投保的人：八個欄位、出勤日期、簽名。取消和移除的不列（已經出勤的還是要列）；核准的在前。
+// 先寫查看紀錄，寫不進去就不讀。內容只交給畫面，不存在手機
+export async function insuredList(caseId) {
+  needInsurer();
+  const uid = me();
+  await sendOps([audit('insurance.view', caseId, {})], '查看投保名單').catch((e) => {
+    throw e.code === 'permission-denied' ? fail('沒辦法留下查看紀錄，所以不能顯示名單。請告訴管理員。', e.code) : e;
+  });
+  const snap = await fresh(() => getDocsFromServer(collection(fs, 'cases', caseId, 'signups')));
+  const people = snap.docs.map((d) => ({ ...d.data(), id: d.id })).filter((s) => active(s) || Object.keys(s.actual || {}).length)
+    .sort((a, b) => (b.status === 'approved') - (a.status === 'approved') || a.name.localeCompare(b.name, 'zh-Hant'));
+  // 還沒有的簽名讀起來是「沒有權限」，當成沒有；連不上就整份不顯示，不要看起來像沒填
+  const read = (path) => readSensitive(path, { uid }).catch((e) => {
+    if (e.kind === 'denied' && me() === uid) return null;
+    throw explain(e);
+  });
+  const rows = [];
+  for (let i = 0; i < people.length; i += 5) {
+    rows.push(...(await Promise.all(people.slice(i, i + 5).map(async (s) => {
+      const id = `${caseId}_${s.id}_${s.signSeq}`;
+      const [contact, full, signature, image] = await Promise.all([`cases/${caseId}/contacts/${s.id}`, `insurance/${s.id}`, `signatures/${id}`, `signatureImages/${id}`].map(read));
+      const row = {
+        personId: s.id, name: s.name, kind: s.kind, status: s.status, dates: s.approvedDates?.length ? s.approvedDates : s.dates,
+        phone: contact?.phone || '', emergency: contact?.emergency || {}, idNo: full?.idNo || '', birthday: full?.birthday || '', beneficiary: full?.beneficiary || '', beneficiaryId: full?.beneficiaryId || '',
+        signedAt: signature?.at || null, image: image?.image || null,
+      };
+      return { ...row, missing: missingFields({ ...row, insurance: row }) };
+    }))));
+  }
+  return rows;
+}
+
+// ---------- 離隊（管理員） ----------
+// 先解除帳號，本人就不能再填；再刪保險資料。名冊、出勤與積分都留著。中途失敗可以再按一次
+export async function leaveTeam(pid) {
+  if (!isAdmin()) throw fail('只有管理員可以辦理離隊。');
+  const priv = await fresh(() => getDocFromServer(ref('peoplePrivate', pid)));
+  const mail = priv.exists() && priv.data().email;
+  if (mail) await unlink(mail);
+  await sendOps([...THREE.map((c) => (b) => b.delete(ref(c, pid))), audit('person.leave', pid, {})], '辦理離隊');
 }
 
 // ---------- 待送的報名 ----------
@@ -51,13 +177,13 @@ async function boxItems() {
   for (const k of await local.keys('kv')) if (String(k).startsWith(BOX)) items.push(await kv.get(k));
   return items.filter(Boolean).sort((a, b) => a.at.localeCompare(b.at));
 }
-const mineOnly = (items, uid = me()) => items.filter((x) => uid && x.uid === uid);
+const ownItems = (items, uid = me()) => items.filter((x) => uid && x.uid === uid);
 const putBox = (item) => kv.set(boxKey(item), item);
 
 // 自己還沒送達的報名：[{ caseId, personId, name, kind, at, error? }]。有 error 的是沒有送出，不會再試。不含簽名。
 // 有變動時 window 會收到 'signup-outbox'
 export const pendingSignups = async () =>
-  mineOnly(await boxItems()).map(({ caseId, personId, name, kind, group, dates, at, error }) => ({ caseId, personId, name, kind, group, dates, at, ...(error ? { error } : {}) }));
+  ownItems(await boxItems()).map(({ caseId, personId, name, kind, group, dates, at, error }) => ({ caseId, personId, name, kind, group, dates, at, ...(error ? { error } : {}) }));
 
 // 不送了，或看過「沒有送出」的原因
 export async function dropSignup(caseId, personId) {
@@ -144,7 +270,6 @@ async function buildSignup(item) {
   if (item.insurance) writes.push(...insuranceWrites(pid, item.insurance, { extra: { caseId } }));
   return writes;
 }
-const active = (s) => ['pending', 'approved'].includes(s?.status);
 
 // 送一次。回傳 'sent'；連不上或結果不明丟出 SensitiveError；再試也沒用的丟出 refused
 async function deliver(item) {
@@ -255,7 +380,7 @@ export function flushSignups() {
     for (const x of all) if (x.uid !== me() && x.at < old) await kv.del(boxKey(x));
     if (!navigator.onLine || !state.role) return;
     let changed = false;
-    for (const item of mineOnly(all)) {
+    for (const item of ownItems(all)) {
       if (item.error) continue;
       const result = await settle(item);
       if (result === 'sent' || result.code === 'refused') changed = true;
@@ -267,7 +392,7 @@ export function flushSignups() {
 
 // 刪掉一個帳號待送的全部
 async function clearBox(uid) {
-  const items = mineOnly(await boxItems(), uid);
+  const items = ownItems(await boxItems(), uid);
   for (const x of items) await kv.del(boxKey(x));
   if (items.length) changedBox();
 }

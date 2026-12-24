@@ -6,6 +6,7 @@ import { icon } from '../icons.js';
 import { kv } from '../db.js';
 import { state as cloud, isAdmin, isStaff, isTrainee, email, myName } from '../cloud.js';
 import { listPeople, listActivities, getPerson, myPid, staleSince, hasPending, saveMyContact, savePerson, addPerson, newPersonId, resetValidity, addActivity, newActivityId, voidPoint, settleAll, exportPeople } from '../people.js';
+import { leaveTeam } from '../insurance.js';
 import { RATES, addYears, settle } from '../lib/points.js';
 import { CATEGORIES, MAX_DAYS, NEED, cohortText, peopleRows, contactErrors, activityErrors, newPersonErrors, myStatus, noticeFor, todayTW } from '../lib/roster.js';
 
@@ -328,7 +329,7 @@ export const person = {
           ${points ? `<p style="margin-top:8px">歷年總分 <b>${total} 分</b></p>` : ''}
         </section>
         ${mine ? contactForm(priv) : priv ? contactHtml(priv) : ''}
-        ${isAdmin() && p ? `<section class="card"><h2>管理員</h2><div class="btn-row"><button type="button" class="btn" id="pEdit" data-net>修改姓名、期別</button><button type="button" class="btn" id="pReset" data-net>調整效期</button></div></section>` : ''}
+        ${isAdmin() && p ? `<section class="card"><h2>管理員</h2><div class="btn-row"><button type="button" class="btn" id="pEdit" data-net>修改姓名、期別</button><button type="button" class="btn" id="pReset" data-net>調整效期</button>${mine ? '' : '<button type="button" class="btn danger" id="pLeave" data-net>辦理離隊</button>'}</div></section>` : ''}
         <section class="card"><h2>積分紀錄${points?.length ? ` <span class="chip muted">${points.length}</span>` : ''}</h2>${pointsHtml(points)}</section>
         ${back}`;
       refresh();
@@ -340,9 +341,21 @@ export const person = {
       root.querySelector('#contactForm')?.addEventListener('submit', saveContact);
       root.querySelector('#pEdit')?.addEventListener('click', () => editSheet(pid, p, again));
       root.querySelector('#pReset')?.addEventListener('click', () => resetSheet(pid, p, priv, points || [], again));
+      root.querySelector('#pLeave')?.addEventListener('click', (e) => leaving(e.currentTarget, p));
       for (const b of root.querySelectorAll('[data-void]')) b.onclick = () => voidSheet(points.find((x) => x.id === b.dataset.void), again);
     }
     const again = () => alive() && draw();
+
+    async function leaving(btn, who) {
+      if (!(await confirmBox(`「${who.name}」要離隊嗎？會刪除保險資料，並解除 Gmail 的綁定，不能復原。名冊、出勤和積分都會留著。`, { ok: '確定離隊' })) || !alive()) return;
+      try {
+        await busy(btn, '辦理中…', () => leaveTeam(who.id));
+        toast('已刪除保險資料並解除綁定。如果成員名單上還有他，請到管理頁移出。', 9000);
+        again();
+      } catch (err) {
+        toast(`離隊沒有辦完：${err.message} 請再按一次。`, 9000);
+      }
+    }
 
     async function saveContact(e) {
       e.preventDefault();

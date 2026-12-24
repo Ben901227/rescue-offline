@@ -1,0 +1,150 @@
+// 保險資料的讀寫、投保名單、離隊刪除：跑真正的 js/insurance.js，雲端是記憶體版。人物是虛構的，身分證字號是用公開公式算的
+import { test, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { settle } from './fixtures/cloudEnv.mjs';
+import { remote, signInAs, rules } from './fixtures/fakeFirebase.mjs';
+import './fixtures/peopleFirebase.mjs';
+import { rest, resetRest } from './fixtures/restFirestore.mjs';
+import { db, resetDb } from './fixtures/memoryDb.mjs';
+
+const cloud = await import('../js/cloud.js');
+const ins = await import('../js/insurance.js');
+cloud.start({ current: null, reload: async () => {} });
+
+const ME = 'ming@example.com';
+const BOSS = 'boss@example.com';
+const VALUE = { idNo: 'a100000001', birthday: '1990-01-01', beneficiary: ' 虛構受益人 ', beneficiaryId: 'B200000004' };
+const SECRET = /[ab]100000001|b200000004|1990-01-01|虛構受益人/i;
+const onPhone = async () => JSON.stringify([await db.all('kv'), await db.all('logs')]);
+const signIn = async (mail) => {
+  cloud.auth.currentUser = mail ? { uid: `uid-${mail}`, email: mail, getIdToken: async () => 'T' } : null;
+  await signInAs(mail);
+  await settle();
+};
+// 錯誤的說明不能帶出內容
+const fails = (why) => (e) => {
+  assert.match(e.message, why);
+  assert.doesNotMatch(`${e.message} ${e.stack} ${JSON.stringify(e)}`, SECRET);
+  return true;
+};
+
+beforeEach(async () => {
+  navigator.onLine = true;
+  rules.write = null;
+  resetRest();
+  await signIn(null);
+  remote.reset();
+  resetDb();
+  remote.set(`members/${ME}`, { role: 'member', personId: 'p1' });
+  remote.set(`members/${BOSS}`, { role: 'admin', personId: 'p9', insurer: true });
+  remote.set('people/p1', { name: '王小明' });
+  remote.set('peoplePrivate/p1', { email: ME, phone: '0900000000', emergency: { name: '虛構親友', phone: '0900000001', relation: '' }, expiry: '2099-01-01' });
+  await signIn(ME);
+});
+
+test('第一次填：三份同一批，號碼整理過；本人只讀得到末四碼', async () => {
+  assert.equal(await ins.getMyInsurance(), null);
+  assert.equal(await ins.isInsured('p1'), false);
+  await ins.saveInsurance('p1', VALUE, { consent: true });
+  assert.equal(rest.commits.length, 1);
+  assert.equal(remote.get('insurance/p1').idNo, 'A100000001');
+  const mine = await ins.getMyInsurance();
+  assert.ok(mine.consentAt);
+  assert.deepEqual({ ...mine, consentAt: 0 }, { last4: '0001', birthday: '1990-01-01', beneficiary: '虛構受益人', beneficiaryLast4: '0004', consentAt: 0, consentVersion: 1 });
+  assert.equal(await ins.isInsured('p1'), true);
+  assert.doesNotMatch(await onPhone(), SECRET);
+});
+
+test('沒有同意、資料不對、離線都不寫', async () => {
+  await assert.rejects(ins.saveInsurance('p1', VALUE, { consent: false }), fails(/同意/));
+  await assert.rejects(ins.saveInsurance('p1', { ...VALUE, idNo: 'A100000002' }, { consent: true }), fails(/身分證/));
+  await assert.rejects(ins.saveInsurance('p1', { ...VALUE, beneficiaryId: 'A100000001' }, { consent: true }), fails(/本人/));
+  navigator.onLine = false;
+  await assert.rejects(ins.saveInsurance('p1', VALUE, { consent: true }), fails(/網路/));
+  await assert.rejects(ins.getMyInsurance(), fails(/網路/));
+  assert.equal(rest.commits.length, 0);
+  assert.doesNotMatch(await onPhone(), SECRET);
+});
+
+test('名冊匯入的人只補受益人：自己的號碼和生日不用再打，雲端原本的不動', async () => {
+  remote.set('insurance/p1', { idNo: 'A100000001', birthday: '1990-01-01' });
+  remote.set('insuranceMine/p1', { last4: '0001', birthday: '1990-01-01' });
+  await ins.saveInsurance('p1', { idNo: '', birthday: '1990-01-01', beneficiary: '虛構受益人', beneficiaryId: 'B200000004' }, { consent: true });
+  assert.equal(remote.get('insurance/p1').idNo, 'A100000001');
+  assert.equal(remote.get('insuranceMine/p1').last4, '0001');
+  assert.equal(remote.get('insuranceStatus/p1').filled, true);
+});
+
+test('換受益人一定要重打號碼，不會名字和號碼對不起來', async () => {
+  const mine = { last4: '0001', birthday: '1990-01-01', beneficiary: '虛構受益人', beneficiaryLast4: '0004' };
+  const keep = { idNo: '', birthday: '1990-01-01', beneficiary: '虛構受益人', beneficiaryId: '' };
+  assert.deepEqual(ins.formErrors(keep, mine), {});
+  assert.deepEqual(Object.keys(ins.formErrors({ ...keep, beneficiary: '另一位' }, mine)), ['beneficiaryId']);
+  assert.deepEqual(Object.keys(ins.formErrors({ ...keep, birthday: '' }, mine)), ['birthday']);
+  assert.deepEqual(Object.keys(ins.formErrors({}, null)).sort(), ['beneficiary', 'beneficiaryId', 'birthday', 'idNo']);
+});
+
+test('結果不明時讀回來確認；沒存到就說不確定', async () => {
+  rest.mode = 'lost';
+  await ins.saveInsurance('p1', VALUE, { consent: true });
+  remote.delete('insuranceMine/p1');
+  rest.mode = 'dropped';
+  await assert.rejects(ins.saveInsurance('p1', VALUE, { consent: true }), fails(/不確定/));
+});
+
+test('本人刪除：三份一起', async () => {
+  await ins.saveInsurance('p1', VALUE, { consent: true });
+  await ins.deleteMyInsurance();
+  for (const c of ['insurance', 'insuranceMine', 'insuranceStatus']) assert.equal(remote.get(`${c}/p1`), undefined);
+  assert.equal(rest.commits.length, 2);
+});
+
+const listed = async () => {
+  await ins.saveInsurance('p1', VALUE, { consent: true });
+  remote.set('cases/c1/signups/p1', { personId: 'p1', name: '王小明', status: 'approved', dates: ['2030-01-01', '2030-01-02'], approvedDates: ['2030-01-01'], signSeq: 2, kind: 'self' });
+  remote.set('cases/c1/signups/p2', { personId: 'p2', name: '林小華', status: 'cancelled', dates: ['2030-01-01'], approvedDates: [], signSeq: 1, kind: 'self' });
+  remote.set('cases/c1/signups/p3', { personId: 'p3', name: '陳阿山', status: 'pending', dates: ['2030-01-01'], approvedDates: [], signSeq: 1, kind: 'added' });
+  remote.set('cases/c1/contacts/p1', { phone: '0900000000', emergency: { name: '虛構親友', phone: '0900000001' }, expiry: '2099-01-01' });
+  remote.set('signatures/c1_p1_2', { at: '2029-12-01T00:00:00.000Z', dates: ['2030-01-01'], consentVersion: 1 });
+  remote.set('signatureImages/c1_p1_2', { caseId: 'c1', image: 'data:image/png;base64,SIGNATURE' });
+};
+
+test('投保名單：八個欄位、出勤日期與簽名；取消的人不列；先留下查看紀錄', async () => {
+  await listed();
+  await signIn(BOSS);
+  const rows = await ins.insuredList('c1');
+  assert.deepEqual(rows.map((r) => r.name), ['王小明', '陳阿山']); // 核准的在前面
+  const { at, ...log } = remote.get(`audit/${remote.ids('audit')[0]}`);
+  assert.ok(at);
+  assert.deepEqual(log, { by: BOSS, action: 'insurance.view', target: 'c1', detail: {} });
+  const [r] = rows;
+  assert.deepEqual([r.idNo, r.birthday, r.phone, r.emergency.name, r.emergency.phone, r.beneficiary, r.beneficiaryId], ['A100000001', '1990-01-01', '0900000000', '虛構親友', '0900000001', '虛構受益人', 'B200000004']);
+  assert.deepEqual([r.dates, r.image, r.missing], [['2030-01-01'], 'data:image/png;base64,SIGNATURE', []]);
+  assert.deepEqual(rows[1].missing, ['idNo', 'birthday', 'phone', 'emergencyName', 'emergencyPhone', 'beneficiary', 'beneficiaryId']);
+  assert.equal(rows[1].image, null);
+  assert.doesNotMatch(await onPhone(), new RegExp(`${SECRET.source}|SIGNATURE`, 'i'));
+});
+
+test('沒有留下查看紀錄就不給看；不是承辦人不能看', async () => {
+  await listed();
+  await assert.rejects(ins.insuredList('c1'), fails(/承辦人/));
+  await signIn(BOSS);
+  rules.write = (path) => !path.startsWith('audit/');
+  rest.reads.length = 0;
+  await assert.rejects(ins.insuredList('c1'), fails(/紀錄/));
+  assert.deepEqual(rest.reads, []);
+});
+
+test('離隊：先解除帳號，再刪三份保險資料，留下紀錄；出勤與積分不動', async () => {
+  await ins.saveInsurance('p1', VALUE, { consent: true });
+  remote.set('points/x_p1', { personId: 'p1', points: 2 });
+  await assert.rejects(ins.leaveTeam('p1'), fails(/管理員/));
+  await signIn(BOSS);
+  await ins.leaveTeam('p1');
+  for (const c of ['insurance', 'insuranceMine', 'insuranceStatus']) assert.equal(remote.get(`${c}/p1`), undefined);
+  assert.equal(remote.get('peoplePrivate/p1').email, undefined);
+  assert.equal(remote.get(`members/${ME}`)?.personId, undefined);
+  assert.ok(remote.get('points/x_p1'));
+  assert.ok(remote.ids('audit').map((id) => remote.get(`audit/${id}`)).some((a) => a.action === 'person.leave' && a.target === 'p1'));
+  await ins.leaveTeam('p1'); // 再按一次也不會失敗
+});

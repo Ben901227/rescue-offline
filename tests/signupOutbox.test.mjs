@@ -357,14 +357,14 @@ test('被移出成員名單：待送的簽名一起清掉', async () => {
 test('待送有變動會通知畫面；使用記錄沒有簽名、姓名、案件', async () => {
   let n = 0;
   const count = () => n++;
-  window.addEventListener('signup-outbox', count);
+  globalThis.addEventListener('signup-outbox', count);
   offline();
   await ins.submitSignup(FORM);
   assert.equal(n, 1);
   online();
   await ins.flushSignups();
   assert.equal(n, 2);
-  window.removeEventListener('signup-outbox', count);
+  globalThis.removeEventListener('signup-outbox', count);
   await settle();
   assert.doesNotMatch(JSON.stringify((await db.all('logs')).filter((l) => l.cat === '報名')), /SIGNATURE|王小明|c1|p1/);
   assert.ok((await db.all('logs')).some((l) => l.cat === '報名'));
