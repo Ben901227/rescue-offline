@@ -117,7 +117,7 @@ const SHELL = [
 const HASHES = {
   './': '3e656ae4dfd61792',
   'index.html': '3e656ae4dfd61792',
-  'guide.html': '6db3df064258f6b4',
+  'guide.html': '9dca2ee3875e441b',
   'manifest.webmanifest': '226050f8eb992580',
   'css/app.css': '12c1a563777b959a',
   'js/boot.js': '214e5945dff582ca',
