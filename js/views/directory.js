@@ -59,7 +59,7 @@ function cardHtml(c, current) {
         <span class="dir-title"><b>${esc(c.meta.name)}</b> <span class="chip ${s === '已尋獲' ? 'ok' : s === '搜索中' ? '' : 'muted'}">${esc(s)}</span>${current ? ' <span class="chip muted">目前</span>' : ''}</span>
         ${c.meta.title && c.meta.title !== c.meta.name ? `<span class="small">${esc(c.meta.title)}</span>` : ''}
         <span class="muted small">${esc([c.meta.reportDate, c.meta.location, days ? `搜索第 ${days} 天` : foundDays(c)].filter(Boolean).join('・'))}</span>
-        <span class="muted small">${c._sync?.source === 'cloud' ? `雲端・全隊共用${isLoaded(c, 'routes') ? '' : c.routes.length ? '・路線可能不是全部，打開後自動更新' : '・路線還沒下載，打開後自動下載'}` : '只在這支手機'}</span>
+        <span class="muted small">${c._sync?.source === 'cloud' ? `雲端・${cloud.restricted && !inPractice() ? '參與的人共用' : '全隊共用'}${isLoaded(c, 'routes') ? '' : c.routes.length ? '・路線可能不是全部，打開後自動更新' : '・路線還沒下載，打開後自動下載'}` : '只在這支手機'}</span>
       </span>
     </button>
     <button type="button" class="btn small dir-more" data-more="${esc(c.id)}" aria-label="「${esc(c.meta.name)}」更多操作">${icon('more')}</button>

@@ -3,7 +3,7 @@ import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
-import { doc, getDoc, getDocs, collection, query, where, setDoc, updateDoc, deleteDoc, deleteField, writeBatch, Bytes, Timestamp } from 'firebase/firestore';
+import { doc, getDoc, getDocs, collection, query, where, setDoc, updateDoc, deleteDoc, deleteField, writeBatch, serverTimestamp, Bytes, Timestamp } from 'firebase/firestore';
 import { encode } from '../js/lib/fsCodec.js';
 
 const DAY = 86400000;
@@ -24,6 +24,16 @@ const as = (n) => env.authenticatedContext(n, { email: mail(n), email_verified: 
 const seed = (fn) => env.withSecurityRulesDisabled((ctx) => fn(ctx.firestore()));
 const at = (n, ...p) => doc(as(n), 'cases', ...p);
 const setMode = (cases) => seed((db) => (cases ? setDoc(doc(db, 'settings', 'access'), { cases }) : deleteDoc(doc(db, 'settings', 'access'))));
+// 切換後改案件或路線都要附上修改歷史（細節在 history.test.mjs）。more：同一批的其他寫入
+let revs = 0;
+const save = (n, id, data, { kind = 'edit', create = false, more } = {}) => {
+  const [db, rev] = [as(n), `rev${++revs}`];
+  const [b, ref] = [writeBatch(db), (...p) => doc(db, 'cases', id, ...p)];
+  create ? b.set(ref(), { ...data, lastRev: rev }) : b.update(ref(), { ...data, lastRev: rev });
+  b.set(ref('history', rev), { by: mail(n), byName: '', at: serverTimestamp(), kind, changes: [], routes: [] });
+  more?.(b, ref);
+  return b.commit();
+};
 const patch = (id, data) => seed((db) => updateDoc(doc(db, 'cases', id), data));
 
 before(async () => {
@@ -92,53 +102,53 @@ test('案件清單：隊員只能查自己參與的，幹部以上可以查全�
 
 test('參與者能改內容，不能改名單、結案時間；沒參與的什麼都不能寫', async () => {
   for (const n of ['recorder', 'joined', 'lapsed']) {
-    await assertSucceeds(updateDoc(at(n, 'mine'), { report: n, lastRev: n }));
-    for (const x of [{ aclPeople: ['p1', 'p2', 'p3', 'p4', 'p5'] }, { aclLeaders: ['p1', 'p3'] }, { aclRecorders: [] }, { aclNames: {} }, { closedAtMs: Date.now() }]) await assertFails(updateDoc(at(n, 'mine'), x));
-    await assertFails(updateDoc(at(n, 'mine'), { aclNames: deleteField() }));
+    await assertSucceeds(save(n, 'mine', { report: n }));
+    for (const x of [{ aclPeople: ['p1', 'p2', 'p3', 'p4', 'p5'] }, { aclLeaders: ['p1', 'p3'] }, { aclRecorders: [] }, { aclNames: {} }, { closedAtMs: Date.now() }]) for (const kind of ['edit', 'access', 'close']) await assertFails(save(n, 'mine', x, { kind }));
+    await assertFails(save(n, 'mine', { aclNames: deleteField() }, { kind: 'access' }));
   }
   const by = (n) => mail(n);
-  await assertSucceeds(setDoc(at('joined', 'mine', 'routes', 'r2'), route()));
+  await assertSucceeds(save('joined', 'mine', {}, { more: (b, ref) => b.set(ref('routes', 'r2'), route()) }));
   await assertSucceeds(setDoc(at('joined', 'mine', 'tracks', 't2'), track(by('joined'))));
   await assertSucceeds(setDoc(at('joined', 'mine', 'handshakes', 'h2'), shake(by('joined'))));
   for (const n of OUT) {
-    await assertFails(updateDoc(at(n, 'mine'), { report: 'x' }));
-    await assertFails(setDoc(at(n, 'mine', 'routes', 'r3'), route()));
-    await assertFails(deleteDoc(at(n, 'mine', 'routes', 'r1')));
+    await assertFails(save(n, 'mine', { report: 'x' }));
+    await assertFails(save(n, 'mine', {}, { more: (b, ref) => b.set(ref('routes', 'r3'), route()) }));
+    await assertFails(save(n, 'mine', {}, { more: (b, ref) => b.delete(ref('routes', 'r1')) }));
     await assertFails(setDoc(at(n, 'mine', 'photos', 'ph3'), photo(by(n))));
     await assertFails(setDoc(at(n, 'mine', 'photoFull', 'ph3'), { image: bytes(4), by: by(n) }));
     await assertFails(setDoc(at(n, 'mine', 'tracks', 't3'), track(by(n))));
     await assertFails(setDoc(at(n, 'mine', 'handshakes', 'h3'), shake(by(n))));
   }
-  await assertFails(updateDoc(at('joined', 'old'), { aclPeople: ['p3'], aclLeaders: ['p3'] })); // 不能把自己加進舊案
+  await assertFails(save('joined', 'old', { aclPeople: ['p3'], aclLeaders: ['p3'] }, { kind: 'access' })); // 不能把自己加進舊案
 });
 
 test('帶隊官：可以改名單，至少留一位帶隊官，參與者一定包含帶隊官與記錄人', async () => {
-  const ref = at('leader', 'mine');
-  await assertSucceeds(updateDoc(ref, { aclPeople: ['p1', 'p2', 'p3', 'p5'], aclNames: { p5: '戊' } }));
-  await assertSucceeds(updateDoc(ref, { aclLeaders: ['p1', 'p3'] }));
-  await assertFails(updateDoc(ref, { aclLeaders: [] }));
-  await assertFails(updateDoc(ref, { aclLeaders: deleteField() }));
-  await assertFails(updateDoc(ref, { aclLeaders: 'p1' }));
-  await assertFails(updateDoc(ref, { aclPeople: ['p2', 'p3'] }));
-  await assertFails(updateDoc(ref, { aclLeaders: ['p9'] }));
-  await assertFails(updateDoc(ref, { aclRecorders: ['p9'] }));
-  await assertFails(updateDoc(ref, { aclPeople: ['p1', 'p2', 'p3', null] }));
+  const set = (x) => save('leader', 'mine', x, { kind: 'access' });
+  await assertSucceeds(set({ aclPeople: ['p1', 'p2', 'p3', 'p5'], aclNames: { p5: '戊' } }));
+  await assertSucceeds(set({ aclLeaders: ['p1', 'p3'] }));
+  await assertFails(set({ aclLeaders: [] }));
+  await assertFails(set({ aclLeaders: deleteField() }));
+  await assertFails(set({ aclLeaders: 'p1' }));
+  await assertFails(set({ aclPeople: ['p2', 'p3'] }));
+  await assertFails(set({ aclLeaders: ['p9'] }));
+  await assertFails(set({ aclRecorders: ['p9'] }));
+  await assertFails(set({ aclPeople: ['p1', 'p2', 'p3', null] }));
 });
 
 test('幹部：可以補舊案的名單，也可以整個清空；格式一樣要對', async () => {
-  const ref = at('staff', 'old');
-  await assertSucceeds(updateDoc(ref, { ...acl, aclLeaders: ['p3'] }));
+  const set = (x) => save('staff', 'old', x, { kind: 'access' });
+  await assertSucceeds(set({ ...acl, aclLeaders: ['p3'] }));
   await assertSucceeds(getDoc(at('joined', 'old')));
-  await assertFails(updateDoc(ref, { aclLeaders: [] })); // 有參與者就要有帶隊官
-  await assertSucceeds(updateDoc(ref, { aclLeaders: [], aclRecorders: [], aclPeople: [], aclNames: {} }));
+  await assertFails(set({ aclLeaders: [] })); // 有參與者就要有帶隊官
+  await assertSucceeds(set({ aclLeaders: [], aclRecorders: [], aclPeople: [], aclNames: {} }));
   await assertFails(getDoc(at('joined', 'old')));
 });
 
 test('結案：帶隊官、幹部可以，時間要在伺服器時間前後 5 分鐘內；其他參與者不行', async () => {
-  for (const n of ['recorder', 'joined', 'other']) await assertFails(updateDoc(at(n, 'mine'), { closedAtMs: Date.now(), 'meta.status': '結案' }));
+  for (const n of ['recorder', 'joined', 'other']) await assertFails(save(n, 'mine', { closedAtMs: Date.now(), 'meta.status': '結案' }, { kind: 'close' }));
   for (const n of ['leader', 'staff']) {
-    for (const v of [Date.now() - 6 * 60000, Date.now() + 6 * 60000, 'x', 0]) await assertFails(updateDoc(at(n, 'mine'), { closedAtMs: v }));
-    await assertSucceeds(updateDoc(at(n, 'mine'), { closedAtMs: Date.now(), 'meta.status': '結案' }));
+    for (const v of [Date.now() - 6 * 60000, Date.now() + 6 * 60000, 'x', 0]) await assertFails(save(n, 'mine', { closedAtMs: v }, { kind: 'close' }));
+    await assertSucceeds(save(n, 'mine', { closedAtMs: Date.now(), 'meta.status': '結案' }, { kind: 'close' }));
     await patch('mine', { closedAtMs: deleteField() });
   }
 });
@@ -148,15 +158,15 @@ test('結案後：非幹部只能改行後檢討，而且 30 天內', async () =
   for (const n of ['leader', 'recorder', 'joined']) {
     const by = mail(n);
     await assertSucceeds(getDoc(at(n, 'mine')));
-    await assertSucceeds(updateDoc(at(n, 'mine'), { debrief: { cause: n }, updatedAt: 'x', updatedBy: by, lastRev: n }));
-    await assertFails(updateDoc(at(n, 'mine'), { debrief: { cause: 'y' }, report: 'x' }));
-    await assertFails(updateDoc(at(n, 'mine'), { 'meta.name': 'x' }));
-    await assertFails(updateDoc(at(n, 'mine'), { aclPeople: ['p1', 'p2', 'p3'] }));
-    for (const x of [{ closedAtMs: deleteField() }, { closedAtMs: null }, { closedAtMs: Date.now() }]) await assertFails(updateDoc(at(n, 'mine'), x)); // 不能重新開案，也不能延長
+    await assertSucceeds(save(n, 'mine', { debrief: { cause: n }, updatedAt: 'x', updatedBy: by }));
+    await assertFails(save(n, 'mine', { debrief: { cause: 'y' }, report: 'x' }));
+    await assertFails(save(n, 'mine', { 'meta.name': 'x' }));
+    await assertFails(save(n, 'mine', { aclPeople: ['p1', 'p2', 'p3'] }, { kind: 'access' }));
+    for (const x of [{ closedAtMs: deleteField() }, { closedAtMs: null }, { closedAtMs: Date.now() }]) for (const kind of ['close', 'reopen']) await assertFails(save(n, 'mine', x, { kind })); // 不能重新開案，也不能延長
     await assertFails(setDoc(at(n, 'mine', 'photos', 'ph9'), photo(by)));
     await assertFails(setDoc(at(n, 'mine', 'photoFull', 'ph9'), { image: bytes(4), by }));
-    await assertFails(setDoc(at(n, 'mine', 'routes', 'r1'), route()));
-    await assertFails(deleteDoc(at(n, 'mine', 'routes', 'r1')));
+    await assertFails(save(n, 'mine', { debrief: { cause: 'z' } }, { more: (b, ref) => b.set(ref('routes', 'r1'), route()) }));
+    await assertFails(save(n, 'mine', { debrief: { cause: 'z' } }, { more: (b, ref) => b.delete(ref('routes', 'r1')) }));
     await assertFails(setDoc(at(n, 'mine', 'tracks', 't9'), track(by)));
     await assertFails(updateDoc(at(n, 'mine', 'tracks', 't1'), { color: '#112233' }));
     await assertFails(updateDoc(at(n, 'mine', 'handshakes', 'h1'), { at: null }));
@@ -164,17 +174,16 @@ test('結案後：非幹部只能改行後檢討，而且 30 天內', async () =
   await assertFails(updateDoc(at('joined', 'mine', 'photos', 'ph1'), { sensitive: true }));
   await assertFails(deleteDoc(at('joined', 'mine', 'photos', 'ph1')));
   await patch('mine', { closedAtMs: Date.now() - 30 * DAY - 1000 });
-  await assertFails(updateDoc(at('joined', 'mine'), { debrief: { cause: 'late' } }));
-  await assertSucceeds(updateDoc(at('staff', 'mine'), { report: '幹部仍可改' }));
-  await assertSucceeds(setDoc(at('staff', 'mine', 'routes', 'r1'), route()));
-  await assertSucceeds(updateDoc(at('staff', 'mine'), { closedAtMs: deleteField(), 'meta.status': '搜索中' }));
-  await assertSucceeds(updateDoc(at('joined', 'mine'), { report: '重新開案後又能改' }));
+  await assertFails(save('joined', 'mine', { debrief: { cause: 'late' } }));
+  await assertSucceeds(save('staff', 'mine', { report: '幹部仍可改' }, { more: (b, ref) => b.set(ref('routes', 'r1'), route()) }));
+  await assertSucceeds(save('staff', 'mine', { closedAtMs: deleteField(), 'meta.status': '搜索中' }, { kind: 'reopen' }));
+  await assertSucceeds(save('joined', 'mine', { report: '重新開案後又能改' }));
 });
 
 test('開案只有幹部以上；刪除只有管理員', async () => {
   const fresh = { id: 'new', meta: { name: '新案' } };
-  for (const n of [...MEMBERS, ...OUT]) await assertFails(setDoc(at(n, 'new'), { ...fresh, aclLeaders: ['p1'], aclPeople: ['p1', 'p3', 'p5'] }));
-  await assertSucceeds(setDoc(at('staff', 'new'), fresh));
+  for (const n of [...MEMBERS, ...OUT]) await assertFails(save(n, 'new', { ...fresh, aclLeaders: ['p1'], aclPeople: ['p1', 'p3', 'p5'] }, { create: true }));
+  await assertSucceeds(save('staff', 'new', fresh, { create: true }));
   for (const n of [...MEMBERS, 'staff']) await assertFails(deleteDoc(at(n, 'mine')));
   await assertSucceeds(deleteDoc(at('admin', 'mine')));
   await assertSucceeds(deleteDoc(at('admin', 'mine', 'tracks', 't1'))); // 案件先刪了，底下的仍清得掉
@@ -182,20 +191,16 @@ test('開案只有幹部以上；刪除只有管理員', async () => {
 
 test('同一批寫入案件與路線、照片，不會超過規則的讀取次數上限', async () => {
   for (const n of ['joined', 'leader', 'staff']) {
-    const db = as(n);
-    const b = writeBatch(db);
-    b.update(doc(db, 'cases', 'mine'), { report: `批次 ${n}` });
-    for (let i = 0; i < 2; i++) b.set(doc(db, 'cases', 'mine', 'routes', `b${i}`), route());
-    await assertSucceeds(b.commit());
-    const p = writeBatch(db);
-    p.update(doc(db, 'cases', 'mine'), { report: `照片 ${n}` });
-    p.set(doc(db, 'cases', 'mine', 'photoFull', `f${n}`), { image: bytes(4), by: mail(n) });
-    p.set(doc(db, 'cases', 'mine', 'photos', `f${n}`), photo(mail(n)));
-    for (let i = 0; i < 8; i++) p.set(doc(db, 'cases', 'mine', 'routes', `c${i}`), route());
-    await assertSucceeds(p.commit());
+    await assertSucceeds(save(n, 'mine', { report: `批次 ${n}` }, { more: (b, ref) => { for (let i = 0; i < 2; i++) b.set(ref('routes', `b${i}`), route()); } }));
+    await assertSucceeds(save(n, 'mine', { report: `照片 ${n}` }, {
+      more: (b, ref) => {
+        b.set(ref('photoFull', `f${n}`), { image: bytes(4), by: mail(n) });
+        b.set(ref('photos', `f${n}`), photo(mail(n)));
+        for (let i = 0; i < 8; i++) b.set(ref('routes', `c${i}`), route());
+      },
+    }));
   }
-  const db = as('other');
-  await assertFails(writeBatch(db).update(doc(db, 'cases', 'mine'), { report: 'x' }).set(doc(db, 'cases', 'mine', 'routes', 'z'), route()).commit());
+  await assertFails(save('other', 'mine', { report: 'x' }, { more: (b, ref) => b.set(ref('routes', 'z'), route()) }));
 });
 
 test('練習資料不受影響：學員與隊員照樣讀寫', async () => {

@@ -155,6 +155,29 @@ const SECTIONS = [
   },
 ];
 
+// ---- 給修改歷史用的中文名稱（js/views/history.js） ----
+const ALL_FIELDS = SECTIONS.flatMap((s) => s.fields.map((f) => ({ ...f, section: s.title })));
+const NO_LABEL = { checklist: '裝備清單', 'ipp.rings': '距離圈', schemaVersion: '資料版本', 'meta.updated': '資料更新日期', 'meta.source': '資料來源', 'subject.phoneOS': '手機系統／電信' };
+const PART = { lat: '緯度', lng: '經度', note: '依據', group: '分類', items: '項目', text: '', name: '名稱', date: '日期', source: '來源' };
+// ['subject', 'hair'] → '失聯者：髮型'；整區（['subject']）→ '失聯者'；coord：path 是座標（['ipp'] → IPP 那個點，不是整區）
+export function fieldName(path, coord = false) {
+  const p = path.join('.');
+  const f = ALL_FIELDS.find((x) => x.path === p);
+  if (!coord && path.length === 1 && !(f && f.type === 'repeat') && ALL_FIELDS.some((x) => x.path.startsWith(`${p}.`))) return SECTIONS.find((s) => s.fields.some((x) => x.path.startsWith(`${p}.`))).title;
+  if (f) return f.label === f.section || f.path === 'report' ? f.section : `${f.section}：${f.label}`;
+  return NO_LABEL[p] || (path.length > 1 ? fieldName(path.slice(0, -1)) : p);
+}
+// 一個欄位裡面的小欄位叫什麼（每日紀錄的「日期」、整區的「髮型」）。回傳函式給 valueText 用
+export function partName(path) {
+  const p = path.join('.');
+  const own = ALL_FIELDS.find((x) => x.path === p)?.fields || [];
+  const inner = ALL_FIELDS.filter((x) => x.path.startsWith(`${p}.`));
+  return (k) => {
+    const hit = own.find((x) => x.path === k) || inner.find((x) => x.path === `${p}.${k}`) || ALL_FIELDS.find((x) => x.path === k);
+    return hit ? hit.label : NO_LABEL[`${p}.${k}`] ?? PART[k] ?? inner.flatMap((x) => x.fields || []).find((x) => x.path === k)?.label ?? k;
+  };
+}
+
 function blankCase(template) {
   const today = new Date().toISOString().slice(0, 10);
   return { ...structuredClone(template), id: '', meta: { ...template.meta, name: '', reportDate: today, updated: today } };

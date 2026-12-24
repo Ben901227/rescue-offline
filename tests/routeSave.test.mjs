@@ -116,7 +116,7 @@ test('地圖頁新增一條：只寫這一條，隊友剛改的不受影響', as
   const want = { r1: '我的路線', r2: '隊友改過的路線', r3: '新路線' };
   assert.deepEqual(await localRoutes(), want);
   assert.deepEqual(cloudRoutes(), want);
-  assert.ok(!calls.some((c) => c.path === `cases/${ID}`), '案件內容沒變就不重寫');
+  assert.deepEqual(calls.filter((c) => c.path === `cases/${ID}`).map((c) => c.fields), [['lastRev']], '案件內容沒變就不重寫，只記下這次的修改歷史');
 });
 
 test('地圖頁編輯一條：只寫這一條，隊友剛新增的不受影響', async () => {

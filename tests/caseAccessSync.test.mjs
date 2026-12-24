@@ -165,11 +165,14 @@ test('上次開 App 時離線改的，這次開啟才被拒絕：也要提醒', 
   await mode('restricted');
   await signIn(ME);
   await signIn(null);
-  await kv.set('queued:old', { id: MINE, root: 'cases', me: ME, name: '示範山', what: ['通報事由'], stamp: '2026-03-01T00:00:00.000Z', path: null });
-  await kv.set('queued:sent', { id: MINE, root: 'cases', me: ME, name: '示範山', what: ['無線電'], stamp: '2026-01-01T00:00:00.000Z', path: null });
+  // 有沒有送達看那次的修改歷史在不在；案件後來被別人存過（時間比較新）不算
+  remote.set(`cases/${MINE}`, encode(demo(MINE, '示範山', acl({ updatedAt: '2026-05-01T00:00:00.000Z' }))));
+  remote.set(`cases/${MINE}/history/sent`, { by: ME });
+  await kv.set('queued:old', { id: MINE, root: 'cases', me: ME, name: '示範山', what: ['通報事由'], check: { path: `cases/${MINE}/history/lost` } });
+  await kv.set('queued:sent', { id: MINE, root: 'cases', me: ME, name: '示範山', what: ['無線電'], check: { path: `cases/${MINE}/history/sent` } });
   await signIn(ME);
   assert.match(lost(), /通報事由/);
-  assert.doesNotMatch(lost(), /無線電/, '伺服器上已經是那次或更新的版本，不用提醒');
+  assert.doesNotMatch(lost(), /無線電/, '那次的紀錄在伺服器上，不用提醒');
   assert.ok(!(await db.keys('kv')).some((k) => String(k).startsWith('queued:')));
 });
 

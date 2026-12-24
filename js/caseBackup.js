@@ -206,16 +206,17 @@ export async function importBackup(data, onProgress) {
     const ids = new Set(routes.map((r) => r.id));
     routes = [...routes, ...(((await local.get('cases', caseData.id)) || {}).routes || []).filter((r) => !ids.has(r.id))];
   }
-  const r = await saveAndUpload({ ...caseData, routes }, 'all');
-  // 路線以檔案為準：這支手機上沒有這個案件時，saveAndUpload 不知道雲端原本有哪些路線，這裡補刪檔案裡沒有的
-  if (r.uploaded && routesComplete && state.user && navigator.onLine) {
+  // 這支手機上沒有這個案件，雲端可能有：先讀到現有的路線，檔案裡沒有的才會一起刪掉並留下紀錄
+  let cloudRoutes;
+  if (routesComplete && here?._sync?.source !== 'cloud' && state.user && navigator.onLine) {
     try {
-      const keep = new Set(routes.map((x) => x.id));
-      for (const d of (await getDocs(collection(fs, casesRoot(), caseData.id, 'routes'))).docs) if (!keep.has(d.id)) await deleteDoc(d.ref);
+      cloudRoutes = (await getDocs(collection(fs, casesRoot(), caseData.id, 'routes'))).docs.map((d) => ({ ...decode(d.data()), id: d.id }));
     } catch (e) {
-      log.warn('匯入', `「${name}」清理多餘路線失敗`, e.message);
+      log.warn('匯入', `讀不到「${name}」在雲端的路線`, e.message);
+      return { name, uploaded: false, reason: '要先讀到這個案件在雲端的路線才能匯入，請到訊號好的地方再試一次', parts: null };
     }
   }
+  const r = await saveAndUpload({ ...caseData, routes }, 'all', { cloudRoutes });
   if (!r.uploaded && hasExtras) return { name, uploaded: false, reason: `${r.reason || '案件還沒上傳'}。航跡、握手範圍、照片還沒還原：等案件上傳後，請再匯入同一個檔補上`, parts: null };
   if (!hasExtras) return { name, uploaded: r.uploaded, reason: r.reason, parts: null };
   const me = email();

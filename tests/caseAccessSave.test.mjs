@@ -33,7 +33,7 @@ test('整份覆寫既有案件：參與者名單、結案時間沿用雲端現�
     assert.equal('radio' in now, false);
     assert.deepEqual(now.aclPeople, ['p-lead', PID]);
     assert.equal(now.closedAtMs, 123);
-    assert.equal(now.lastRev, 'r9');
+    assert.ok(remote.get(`cases/${MINE}/history/${now.lastRev}`), 'lastRev 指到這次新寫的紀錄，不是備份裡的');
     assert.deepEqual((await db.get('cases', MINE)).aclPeople, ['p-lead', PID]);
   }
 });
@@ -54,7 +54,8 @@ test('備份還原成新案件：不帶原本的參與者與結案時間', async
   await signIn(BOSS);
   await importBackup({ ...demo('restored', '還原的案件'), ...acl(), closedAtMs: 5, lastRev: 'r1' });
   const now = server('restored');
-  assert.deepEqual(Object.keys(now).filter((k) => /^acl|closedAtMs|lastRev/.test(k)), []);
+  assert.deepEqual(Object.keys(now).filter((k) => /^acl|closedAtMs/.test(k)), []);
+  assert.notEqual(now.lastRev, 'r1');
 });
 
 test('結案後：隊員只能補檢討報告，其他修改擋下來', async () => {
@@ -108,7 +109,7 @@ test('setCaseAccess：只寫名單的欄位；有人剛改過就不覆蓋', asyn
   const base = await db.get('cases', MINE);
   calls.length = 0;
   await cloud.setCaseAccess(MINE, { leaders: ['p-lead'], recorders: [PID], people: ['p-new'] }, { names: { 'p-new': '王阿海' }, base });
-  assert.deepEqual(calls.find((c) => c.path === `cases/${MINE}`).fields.sort(), ['aclLeaders', 'aclNames', 'aclPeople', 'aclRecorders']);
+  assert.deepEqual(calls.find((c) => c.path === `cases/${MINE}`).fields.sort(), ['aclLeaders', 'aclNames', 'aclPeople', 'aclRecorders', 'lastRev']);
   assert.deepEqual(server().aclPeople, ['p-lead', PID, 'p-new']);
   assert.deepEqual(server().aclNames, { 'p-lead': '林大山', [PID]: '陳小溪', 'p-new': '王阿海' });
   await assert.rejects(cloud.setCaseAccess(MINE, { leaders: [PID] }, { base }), /剛剛被別人改過/);

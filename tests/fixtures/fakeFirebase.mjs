@@ -71,12 +71,12 @@ export const doc = (base, ...segs) => {
   const path = join(base, segs.length ? segs : [`auto${++autoId}`]);
   return { path, id: idOf(path), isDoc: true };
 };
-// 只處理篩選；排序、筆數不處理（目前的測試用不到）
-export const query = (ref, ...by) => ({ ...ref, filters: [...(ref.filters || []), ...by.filter(Boolean)] });
-export const orderBy = () => null;
+// 篩選放在 filters；排序、筆數、接續只有一次性的查詢（getDocs）會處理
+export const query = (ref, ...by) => ({ ...ref, filters: [...(ref.filters || []), ...by.filter(Array.isArray)], page: Object.assign({}, ref.page, ...by.filter((x) => !Array.isArray(x))) });
+export const orderBy = (key, dir = 'asc') => ({ key, dir });
 export const where = (field, op, value) => [field, op, value];
-export const limit = () => null;
-export const startAfter = () => null;
+export const limit = (max) => ({ max });
+export const startAfter = (snap) => ({ after: snap });
 export const getDoc = async (ref) => {
   if (!mayRead(ref)) throw refuse();
   return snapOf(ref.path, store.get(ref.path));
@@ -94,7 +94,13 @@ export const queries = []; // 一次性的查詢（getDocs、getDocsFromServer�
 export const getDocs = async (ref) => {
   queries.push({ path: ref.path, filters: ref.filters || [] });
   if (!mayRead(ref)) throw refuse();
-  return colSnap(ref);
+  const snap = colSnap(ref);
+  const { key, dir, max, after } = ref.page || {};
+  const val = (d) => String(d.data()[key] ?? '');
+  if (key) snap.docs.sort((a, b) => (dir === 'desc' ? -1 : 1) * val(a).localeCompare(val(b)));
+  if (after?.id) snap.docs = snap.docs.slice(snap.docs.findIndex((d) => d.id === after.id) + 1);
+  if (max) snap.docs = snap.docs.slice(0, max);
+  return snap;
 };
 export const getDocsFromServer = getDocs;
 export async function setDoc(ref, data, { merge = false, mergeFields = null } = {}) {
@@ -138,7 +144,7 @@ export async function updateDoc(ref, ...args) {
   const fields = [];
   for (let i = 0; i < args.length; i += 2) fields.push([args[i] instanceof FieldPath ? args[i].path : args[i].split('.'), args[i + 1]]);
   calls.push({ op: 'update', path: ref.path, fields: fields.map(([p]) => p.join('.')) });
-  if (offline.queue) return new Promise((resolve, reject) => offline.queue.push(() => applyUpdate(ref, fields).then(resolve, reject)));
+  if (offline.queue && !inBatch) return new Promise((resolve, reject) => offline.queue.push(() => applyUpdate(ref, fields).then(resolve, reject)));
   return applyUpdate(ref, fields);
 }
 async function applyUpdate(ref, fields) {
@@ -170,15 +176,32 @@ export async function deleteDoc(ref) {
   mayWrite(ref.path, 'delete');
   write(ref.path, undefined);
 }
+// 整批一起成功或一起失敗：有一筆被拒絕就全部不寫
+let inBatch = false;
 export function writeBatch() {
   const ops = [];
   const add = (fn) => (...args) => (ops.push(() => fn(...args)), batch);
+  const send = async () => {
+    const before = new Map(store);
+    try {
+      inBatch = true;
+      const all = ops.map((op) => op()); // 同步執行完，中間不會插進別的寫入
+      inBatch = false;
+      const bad = (await Promise.allSettled(all)).find((r) => r.status === 'rejected');
+      if (bad) throw bad.reason;
+    } catch (e) {
+      store.clear();
+      for (const [k, v] of before) store.set(k, v);
+      throw e;
+    }
+  };
   const batch = {
     set: add(setDoc),
     update: add(updateDoc),
     delete: add(deleteDoc),
-    commit: async () => {
-      for (const op of ops) await op();
+    commit: () => {
+      if (!offline.queue) return send();
+      return new Promise((resolve, reject) => offline.queue.push(() => send().then(resolve, reject)));
     },
   };
   return batch;

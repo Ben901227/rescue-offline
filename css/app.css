@@ -627,3 +627,13 @@ input[type="search"] { -webkit-appearance: none; appearance: none; }
 .acl-list .chip:not(.muted) { color: var(--text); }
 .banner.plain { color: var(--text); }
 .banner.plain .ico { flex: none; color: var(--warn); }
+
+/* 修改歷史 */
+.hist > summary { min-height: 44px; }
+.hist-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.hist-head .chip:not(.muted) { color: var(--text); }
+.hist-what { flex-basis: 100%; font-weight: 400; overflow-wrap: anywhere; }
+.hist-item { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; }
+.hist-item h3 { font-size: 1rem; margin: 0; }
+.hist-side { margin-top: 8px; }
+.hist-val { white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px 10px; border-radius: 10px; background: var(--surface-2); max-height: 50vh; overflow-y: auto; }

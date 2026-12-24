@@ -12,6 +12,7 @@ import * as edit from './views/editor.js';
 import * as admin from './views/admin.js';
 import * as casesettings from './views/casesettings.js';
 import * as caseaccess from './views/caseaccess.js';
+import * as caseHistory from './views/history.js';
 import * as directory from './views/directory.js';
 import * as report from './views/report.js';
 import * as backup from './views/backup.js';
@@ -24,7 +25,7 @@ import { startTour, openTourMenu } from './tour.js';
 import { toast, confirmBox } from './ui.js';
 import { holdUrls } from './photos.js';
 
-const views = { summary, map, gps, tasks, cases, settings, edit, admin, case: casesettings, access: caseaccess, list: directory, report, backup };
+const views = { summary, map, gps, tasks, cases, settings, edit, admin, case: casesettings, access: caseaccess, history: caseHistory, list: directory, report, backup };
 const viewEl = document.getElementById('view');
 
 const app = {
@@ -115,7 +116,7 @@ async function route({ keepScroll = false } = {}) {
   active = views[name];
   if (!inPlace) window.scrollTo(0, 0);
   shownCase = ['summary', 'map', 'tasks', 'case'].includes(name) ? app.current?.id : null;
-  if (!app.current && !['cases', 'gps', 'settings', 'edit', 'admin', 'list', 'report', 'backup', 'access'].includes(name)) {
+  if (!app.current && !['cases', 'gps', 'settings', 'edit', 'admin', 'list', 'report', 'backup', 'access', 'history'].includes(name)) {
     viewEl.innerHTML = `<div class="card empty"><p>尚未選擇案件</p><a class="btn primary" href="#/list">選擇案件</a></div>`;
     return;
   }

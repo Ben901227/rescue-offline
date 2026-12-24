@@ -91,7 +91,8 @@ service cloud.firestore {
     // 切換成 restricted 之後（settings/access），正式案件只有參與的人（aclPeople）和幹部以上看得到，練習資料不受影響：
     //   參與者改內容；帶隊官（aclLeaders）另外能改名單與結案；結案（closedAtMs）後非幹部只能在 30 天內改行後檢討；
     //   開案與重新開案只有幹部以上。畫面用的同一套規定在 js/lib/caseAccess.js。
-    // 讀取次數：每次請求最多讀名單、切換設定、案件三份（照片原圖多一份），同一份只算一次，整批寫入也一樣
+    //   每次改案件或路線都要在同一批附上自己的修改歷史（案件的 lastRev 指到它）；還沒切換時舊版 App 沒附也能存
+    // 讀取次數：每次請求最多讀名單、切換設定、案件（改之前、之後）、修改歷史（照片原圖多一份），同一份只算一次，整批寫入也一樣
     match /{root}/{caseId} {
       // 名單的人員編號在不在這個案件裡。沒有編號、案件還沒設定參與者都不算
       function joined(c) { return myPid() != null && myPid() in c.aclPeople; }
@@ -142,6 +143,28 @@ service cloud.firestore {
           // 還沒切換：和以前一樣，只是不能先把自己加進名單，也不會被整份覆寫洗掉名單
           : !changedKeys().hasAny(aclKeys().concat(['closedAtMs']));
       }
+      // 這一批裡有沒有自己新寫的修改歷史。時間等於這次請求的時間＝這次才建立的，不能拿以前的紀錄充數
+      function revAfter(rev) { return getAfter(/databases/$(database)/documents/cases/$(caseId)/history/$(rev)).data; }
+      function myRev(rev) {
+        return rev is string && rev.matches('^[A-Za-z0-9]{1,40}$') && revAfter(rev).by == myEmail() && revAfter(rev).at == request.time;
+      }
+      // 案件的 lastRev：有改就一定要指到這次的紀錄（舊版整份覆寫會拿掉它，切換前允許）；沒改的話，切換後不收
+      function okRev(d) {
+        return changedKeys().hasAny(['lastRev'])
+          ? (d.get('lastRev', null) == null ? !restricted() : myRev(d.lastRev) && okKind(revAfter(d.lastRev).kind))
+          : !restricted();
+      }
+      // 紀錄寫的種類要和實際改的一致
+      function okKind(kind) {
+        return changedKeys().hasAny(['closedAtMs']) ? kind == (request.resource.data.get('closedAtMs', null) == null ? 'reopen' : 'close')
+          : changedKeys().hasAny(aclKeys()) ? kind == 'access'
+          : kind in ['edit', 'restore'];
+      }
+      // 改路線：同一批要有案件的新紀錄。管理員刪案件時會先清掉路線，不用附
+      function loggedRoute(root) {
+        return root != 'cases' || !restricted()
+          || myRev(getAfter(/databases/$(database)/documents/cases/$(caseId)).data.get('lastRev', null));
+      }
       function okCase(d) {
         return d.id == caseId && d.meta.name is string && d.meta.name.size() > 0;
       }
@@ -151,24 +174,36 @@ service cloud.firestore {
       allow create: if canUse(root) && okCase(request.resource.data)
         && (root != 'cases' || (isStaff() ? staffCreate(request.resource.data)
           // 還沒切換時隊員也能開案，但不能順便指定帶隊官或結案時間
-          : !restricted() && !request.resource.data.keys().hasAny(aclKeys().concat(['closedAtMs']))));
+          : !restricted() && !request.resource.data.keys().hasAny(aclKeys().concat(['closedAtMs'])))
+          && ('lastRev' in request.resource.data ? myRev(request.resource.data.lastRev) : !restricted()));
       allow update: if canUse(root) && okCase(request.resource.data)
-        && (root != 'cases' || (isStaff() ? staffUpdate(request.resource.data) : memberUpdate(request.resource.data)));
+        && (root != 'cases' || ((isStaff() ? staffUpdate(request.resource.data) : memberUpdate(request.resource.data)) && okRev(request.resource.data)));
       allow delete: if canUse(root) && isAdmin();
 
-      // 修改歷史：先只開放看得到案件的人讀，還沒有人能寫
+      // 修改歷史（js/lib/caseHistory.js）：只有正式案件有。只能和案件的修改一起新增，誰能改由案件那條規則決定；
+      // 不能改；案件還在就不能刪，管理員刪案件時可以在同一批或之後刪
       match /history/{revId} {
+        function okHistory(d) {
+          return d.keys().hasOnly(['by', 'byName', 'at', 'kind', 'changes', 'routes', 'truncated'])
+            && d.by == myEmail() && d.at == request.time
+            && d.byName is string && d.byName.size() <= 60
+            && d.kind in ['edit', 'restore', 'access', 'close', 'reopen']
+            && d.changes is list && d.routes is list && d.get('truncated', true) == true;
+        }
         allow read: if canSee(root);
+        allow create: if canUse(root) && root == 'cases' && okHistory(request.resource.data)
+          && getAfter(/databases/$(database)/documents/cases/$(caseId)).data.get('lastRev', null) == revId;
+        allow delete: if canUse(root) && isAdmin() && !existsAfter(/databases/$(database)/documents/$(root)/$(caseId));
       }
 
       // 搜救路線：每條一份，避免多人同時編輯互相覆蓋
       match /routes/{routeId} {
         allow read: if canSee(root);
-        allow create, update: if canEdit(root)
+        allow create, update: if canEdit(root) && loggedRoute(root)
           && request.resource.data.points is list
           && request.resource.data.points.size() >= 2
           && request.resource.data.points.size() <= 2000;
-        allow delete: if canEdit(root);
+        allow delete: if canEdit(root) && (isAdmin() || loggedRoute(root));
       }
 
       // 照片：壓縮圖與縮圖直接存在文件裡（bytes），限制大小避免塞爆

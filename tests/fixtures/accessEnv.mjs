@@ -47,7 +47,11 @@ rules.write = (path, op, old, next) => {
   if (!/^cases\//.test(path) || !strict()) return true;
   const c = remote.get(path.split('/').slice(0, 2).join('/'));
   if (!joined(c)) return false;
-  return c.closedAtMs == null || (path.split('/').length === 2 && JSON.stringify({ ...old, debrief: 0, updatedAt: 0, updatedBy: 0 }) === JSON.stringify({ ...next, debrief: 0, updatedAt: 0, updatedBy: 0 }));
+  const [, , sub] = path.split('/');
+  if (sub === 'history') return true;
+  if (!sub && old?.lastRev === next?.lastRev) return false; // 切換後每次修改都要附上修改歷史
+  const rest = (x) => JSON.stringify(Object.entries({ ...x, debrief: 0, updatedAt: 0, updatedBy: 0, lastRev: 0 }).sort());
+  return c.closedAtMs == null || (!sub && rest(old) === rest(next));
 };
 
 beforeEach(async () => {
