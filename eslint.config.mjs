@@ -7,7 +7,7 @@ import importX from 'eslint-plugin-import-x';
 const worker = ['js/handshakeWorker.js', 'js/handshakeTileWorker.js', 'js/lib/handshakeTile.js', 'js/lib/viewshed.js', 'js/lib/mask.js', 'js/lib/terrarium.js'];
 
 export default [
-  { ignores: ['vendor/', 'node_modules/', 'private/', 'test-data/', '.claude/', 'docs/'] },
+  { ignores: ['vendor/', 'node_modules/', 'private/', 'test-data/', '.claude/', 'docs/', 'gas/dist/'] },
   js.configs.recommended,
   {
     plugins: { 'import-x': importX },
@@ -33,5 +33,13 @@ export default [
   },
   { files: worker, languageOptions: { globals: globals.worker } },
   { files: ['sw.js'], languageOptions: { globals: globals.serviceworker, sourceType: 'script' } },
-  { files: ['tests/**', 'rules-tests/**', 'tools/**'], languageOptions: { globals: globals.node } },
+  // Apps Script 後端：沒有模組，共用的純函式由 scripts/build-gas.mjs 合在同一份裡
+  {
+    files: ['gas/*.js'],
+    languageOptions: {
+      sourceType: 'script',
+      globals: Object.fromEntries(['console', 'ContentService', 'LockService', 'PropertiesService', 'ScriptApp', 'UrlFetchApp', 'Utilities', 'settle', 'decideBind', 'normName', 'normPhone', 'MAX_ATTEMPTS'].map((k) => [k, 'readonly'])),
+    },
+  },
+  { files: ['tests/**', 'rules-tests/**', 'tools/**', 'scripts/**'], languageOptions: { globals: globals.node } },
 ];

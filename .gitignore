@@ -6,3 +6,5 @@ test-data/
 .claude/
 firebase-debug.log
 firestore-debug.log
+# scripts/build-gas.mjs 的輸出
+gas/dist/
