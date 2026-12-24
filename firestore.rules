@@ -123,6 +123,9 @@ service cloud.firestore {
         return (!changedKeys().hasAny(aclKeys()) || okAcl(d))
           && (!changedKeys().hasAny(['closedAtMs']) || d.get('closedAtMs', null) == null || okClosedAt(d));
       }
+      function staffCreate(d) {
+        return (!d.keys().hasAny(aclKeys()) || okAcl(d)) && (!('closedAtMs' in d) || okClosedAt(d));
+      }
       function openCaseUpdate(d) {
         return !changedKeys().hasAny(aclKeys().concat(['closedAtMs']))
           || (myPid() in resource.data.aclLeaders
@@ -146,7 +149,9 @@ service cloud.firestore {
       // 直接看 resource.data，隊員用 aclPeople array-contains 自己的編號查清單才會通過
       allow read: if canUse(root) && (root != 'cases' || isStaff() || !restricted() || joined(resource.data));
       allow create: if canUse(root) && okCase(request.resource.data)
-        && (root != 'cases' || isStaff() || !restricted());
+        && (root != 'cases' || (isStaff() ? staffCreate(request.resource.data)
+          // 還沒切換時隊員也能開案，但不能順便指定帶隊官或結案時間
+          : !restricted() && !request.resource.data.keys().hasAny(aclKeys().concat(['closedAtMs']))));
       allow update: if canUse(root) && okCase(request.resource.data)
         && (root != 'cases' || (isStaff() ? staffUpdate(request.resource.data) : memberUpdate(request.resource.data)));
       allow delete: if canUse(root) && isAdmin();

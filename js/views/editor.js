@@ -518,6 +518,13 @@ export async function render(el, app) {
         if (!keep) return;
         restored = restoreDraft({ ...from, keepPhone: keep === 'theirs' });
       }
+      if (debriefOnly) {
+        // 只能補檢討：草稿裡其他欄位存不進去，不套用，免得整份被擋下
+        draft = { ...draft, debrief: debriefForEdit(restored.draft.debrief) };
+        base = restored.base && { ...original, debrief: restored.base.debrief };
+        restoreOffer = false;
+        return draw();
+      }
       draft = restored.draft === savedDraft.data ? savedDraft.data : toForm(restored.draft);
       base = restored.base;
       draft.debrief = debriefForEdit(draft.debrief);

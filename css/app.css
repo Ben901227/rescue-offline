@@ -624,3 +624,6 @@ input[type="search"] { -webkit-appearance: none; appearance: none; }
 .lost-card { border-color: var(--warn); }
 .lost-card ul { margin: 0 0 8px; padding-left: 20px; }
 .lost-card li { margin-top: 6px; overflow-wrap: anywhere; }
+.acl-list .chip:not(.muted) { color: var(--text); }
+.banner.plain { color: var(--text); }
+.banner.plain .ico { flex: none; color: var(--warn); }

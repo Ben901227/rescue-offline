@@ -209,3 +209,94 @@ test('別的帳號留下還沒上傳的修改：登出並保留資料，不清�
   assert.match(cloud.loginMsg, /還沒上傳/);
   assert.equal((await db.get('cases', OTHER)).report, '未登入時寫的');
 });
+
+const queuedKeys = async () => (await db.keys('kv')).filter((k) => String(k).startsWith('queued:'));
+
+test('離線修改先被拒絕、手機後來才知道已經切換：仍然要提醒', async () => {
+  await signIn(ME);
+  online(false);
+  offline.start();
+  await edit(OTHER, { report: '離線寫的' });
+  remote.setQuiet('settings/access', { cases: 'restricted' });
+  online(true);
+  await offline.flush().catch(() => {});
+  await wait(6);
+  await mode('restricted');
+  assert.deepEqual(await ids(), [MINE]);
+  assert.match(lost(), /範例溪.*通報事由/);
+  assert.equal(cloud.state.lost.length, 1);
+  assert.deepEqual(await queuedKeys(), []);
+});
+
+test('被拒絕時問不到設定：紀錄留著，下次再確認', async () => {
+  await signIn(ME);
+  online(false);
+  offline.start();
+  await edit(OTHER, { report: '離線寫的' });
+  remote.setQuiet('settings/access', { cases: 'restricted' });
+  const read = remote.read;
+  remote.read = async () => { throw new Error('unavailable'); };
+  online(true);
+  await offline.flush().catch(() => {});
+  await wait();
+  assert.equal((await queuedKeys()).length, 1);
+  remote.read = read;
+});
+
+test('剛被加入的案件，不會在寫進手機的途中被舊清單刪掉', async () => {
+  await mode('restricted');
+  const more = ['zz1', 'zz2', 'zz3'];
+  for (const id of more) remote.set(`cases/${id}`, encode(demo(id, id, acl())));
+  await signIn(ME);
+  remote.setQuiet(`cases/${OTHER}`, encode(demo(OTHER, '範例溪', acl())));
+  for (const id of more) remote.setQuiet(`cases/${id}`, encode(demo(id, id, acl({ report: '新' }))));
+  const update = db.update;
+  db.update = async (...a) => { await new Promise((r) => setTimeout(r, 5)); return update(...a); };
+  try {
+    recheckRules();
+    for (let i = 0; i < 6; i++) {
+      await new Promise((r) => setTimeout(r, 4));
+      remote.set(`members/${ME}`, { role: 'member', personId: PID });
+    }
+    await new Promise((r) => setTimeout(r, 150));
+    await wait();
+  } finally {
+    db.update = update;
+  }
+  assert.ok((await ids()).includes(OTHER));
+});
+
+test('同一支手機換人登入：前一人的標記點、航跡、紀錄留著，不拿去提醒後一人', async () => {
+  await mode('restricted');
+  await signIn(ME);
+  await db.put('points', { id: 'p', caseId: MINE });
+  await db.put('tracks', { id: 't', caseId: MINE, name: '航跡' });
+  await kv.set('queued:a', { id: MINE, root: 'cases', me: ME, name: '示範山', what: ['通報事由'], check: { path: `cases/${MINE}/routes/none` }, created: false });
+  await signIn(null);
+  remote.set('members/c@example.com', { role: 'member', personId: 'p-c' });
+  actAs('c@example.com');
+  await signIn('c@example.com');
+  assert.deepEqual(await ids(), []);
+  assert.equal(lost(), '[]');
+  assert.deepEqual([(await db.byCase('points', MINE)).length, (await db.byCase('tracks', MINE)).length, (await queuedKeys()).length], [1, 1, 1]);
+  await signIn(null);
+  actAs(ME);
+  await signIn(ME);
+  assert.deepEqual(await ids(), [MINE]);
+  assert.match(lost(), /示範山.*沒有上傳/);
+});
+
+test('上次開 App 的刪除、改欄位沒有送達也要提醒；一筆讀不到不影響其他筆', async () => {
+  await mode('restricted');
+  remote.set(`cases/${MINE}/tracks/t1`, { name: 'x', color: '#111111' });
+  await signIn(ME);
+  await signIn(null);
+  const q = (check, what) => ({ id: MINE, root: 'cases', me: ME, name: '示範山', what: [what], check });
+  await kv.set('queued:1', q({ path: `cases/${OTHER}/tracks/t9` }, '讀不到的'));
+  await kv.set('queued:2', q({ path: `cases/${MINE}/tracks/t1`, gone: true }, '刪除航跡'));
+  await kv.set('queued:3', q({ path: `cases/${MINE}/tracks/t1`, fields: { color: '#222222' } }, '改顏色'));
+  await kv.set('queued:4', q({ path: `cases/${MINE}/tracks/t1`, fields: { color: '#111111' } }, '已送達'));
+  await signIn(ME);
+  for (const w of ['讀不到的', '刪除航跡', '改顏色']) assert.match(lost(), new RegExp(w));
+  assert.doesNotMatch(lost(), /已送達/);
+});

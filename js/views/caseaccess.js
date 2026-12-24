@@ -14,9 +14,9 @@ export const accessHref = (c) => `#/access?id=${encodeURIComponent(c.id)}`;
 export function readOnlyBanner(c) {
   const can = caps(c);
   if (can.edit) return '';
-  if (!can.read) return `<div class="banner" role="note">${icon('alert')}<span><b>你不在這個案件的參與名單</b>，只能看手機上原有的內容。</span></div>`;
+  if (!can.read) return `<div class="banner plain" role="note">${icon('alert')}<span><b>你不在這個案件的參與名單</b>，只能看手機上原有的內容。</span></div>`;
   const until = new Date(c.closedAtMs + DEBRIEF_MS);
-  return `<div class="banner" role="note">${icon('alert')}<span><b>已結案，只能看</b>${can.debrief ? `。行後檢討可以補寫到 ${until.getMonth() + 1} 月 ${until.getDate()} 日。` : '。要修改請找幹部。'}</span></div>`;
+  return `<div class="banner plain" role="note">${icon('alert')}<span><b>已結案，只能看</b>${can.debrief ? `。行後檢討可以補寫到 ${until.getMonth() + 1} 月 ${until.getDate()} 日。` : '。要修改請找幹部。'}</span></div>`;
 }
 
 const GROUPS = [
@@ -48,6 +48,11 @@ export async function render(el, app) {
   const find = () => app.cases.find((x) => x.id === id);
   let c = find();
   let picked = c && toPicked(c);
+  let base = c; // 開始改名單時的版本：儲存時用來發現別人也改過
+  const adopt = () => {
+    base = c;
+    picked = c && toPicked(c);
+  };
   let dirty = false;
   let busy = false;
   let roster = null; // null：讀取中；false：讀不到
@@ -77,8 +82,8 @@ export async function render(el, app) {
     root.innerHTML = `
       <h1 class="page-title">參與的人</h1>
       <p class="muted">${esc(c.meta.title || c.meta.name)}</p>
-      ${isClosed(c) ? `<div class="banner" role="note">${icon('alert')}<span><b>這個案件已結案</b>${isStaff() ? '，幹部仍然可以修改。' : '，只能看。'}</span></div>` : ''}
-      ${cloud.restricted ? '' : `<div class="banner" role="note">${icon('alert')}<span>現在所有隊員都看得到全部案件。請先把參與的人設定好，之後改成「只有參與的人看得到」時才不會漏掉人。</span></div>`}
+      ${isClosed(c) ? `<div class="banner plain" role="note">${icon('alert')}<span><b>這個案件已結案</b>${isStaff() ? '，幹部仍然可以修改。' : '，只能看。'}</span></div>` : ''}
+      ${cloud.restricted ? '' : `<div class="banner plain" role="note">${icon('alert')}<span>現在所有隊員都看得到全部案件。請先把參與的人設定好，之後改成「只有參與的人看得到」時才不會漏掉人。</span></div>`}
       ${edit && roster === false ? '<p class="small" role="alert">讀不到名冊，暫時不能加人。請連上網路後重新打開這一頁。</p>' : ''}
       ${edit && roster && !roster.length ? '<p class="small" role="note"><b>名冊尚未匯入</b>，現在還不能加人。請管理員先匯入人員名冊。</p>' : ''}
       ${none && !edit ? '<section class="card"><p class="muted">還沒有設定參與的人。</p></section>' : ''}
@@ -156,7 +161,7 @@ export async function render(el, app) {
     busy = false;
     if (token !== renderToken) return;
     c = find();
-    if (c && !dirty) picked = toPicked(c);
+    if (c && !dirty) adopt();
     draw();
   }
 
@@ -191,7 +196,7 @@ export async function render(el, app) {
       const names = Object.fromEntries((roster || []).map((p) => [p.id, p.name]));
       const next = accessPeople(picked, names);
       if (!isStaff() && !next.aclPeople.includes(cloud.personId) && !(await confirmBox('你把自己移出這個案件了。儲存後你的手機就看不到這個案件，確定？'))) return;
-      return run(() => setCaseAccess(c.id, picked, { names, base: c }), '名單已儲存');
+      return run(() => setCaseAccess(c.id, picked, { names, base }), '名單已儲存');
     }
     if (b.id === 'caseClose') {
       if (dirty) return toast('名單改過還沒儲存，請先按「儲存名單」', 5000);
@@ -206,7 +211,7 @@ export async function render(el, app) {
     if (busy || document.querySelector('.sheet')) return;
     if (!dirty) {
       c = find();
-      picked = c && toPicked(c);
+      adopt();
     }
     draw();
   };

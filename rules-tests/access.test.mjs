@@ -226,3 +226,12 @@ for (const mode of [null, 'open']) {
     for (const n of ['stranger', 'trainee']) await assertFails(getDoc(at(n, 'mine')));
   });
 }
+
+test('新增案件：隊員不能順便指定帶隊官或結案時間；幹部指定時格式要對', async () => {
+  await setMode('open');
+  const fresh = (id) => ({ id, meta: { name: '新案' } });
+  for (const x of [{ aclLeaders: ['p3'], aclPeople: ['p3'] }, { aclNames: {} }, { closedAtMs: Date.now() }]) await assertFails(setDoc(at('joined', 'n1'), { ...fresh('n1'), ...x }));
+  await assertSucceeds(setDoc(at('joined', 'n1'), fresh('n1')));
+  await assertFails(setDoc(at('staff', 'n2'), { ...fresh('n2'), aclLeaders: ['p3'], aclPeople: [] }));
+  await assertSucceeds(setDoc(at('staff', 'n2'), { ...fresh('n2'), ...acl }));
+});

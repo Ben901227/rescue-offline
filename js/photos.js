@@ -90,7 +90,7 @@ export async function addPhoto(caseId, file, { kind = 'scene', caption = '', lat
   for (const [sub, body] of Object.entries(parts)) await remember([root, caseId, sub, id], body);
   // 離線時 Firestore 會排隊，連線後送出
   const p = photoStore.put(root, caseId, id, parts);
-  const sent = trackWrite(p, { id: caseId, what: ['照片'], path: `${root}/${caseId}/photos/${id}` });
+  const sent = trackWrite(p, { id: caseId, what: ['照片'], check: { path: `${root}/${caseId}/photos/${id}` } });
   changed(caseId);
   if (navigator.onLine && !HELD) {
     await Promise.race([p, new Promise((r) => setTimeout(r, 20000))])
@@ -217,9 +217,12 @@ export async function setSensitive(caseId, id, on) {
     return flushCarry();
   }
   const p = setDoc(doc(fs, casesRoot(), caseId, 'photos', id), { sensitive: !!on }, { merge: true });
+  const sent = trackWrite(p, { id: caseId, what: ['照片的敏感標記'], check: { path: `${casesRoot()}/${caseId}/photos/${id}`, fields: { sensitive: !!on } } });
   changed(caseId);
-  if (navigator.onLine && !HELD) await Promise.race([p, new Promise((r) => setTimeout(r, 20000))]).finally(() => changed(caseId));
-  else p.catch((e) => log.warn('照片', '敏感標記更新失敗', e.message));
+  if (navigator.onLine && !HELD) {
+    await Promise.race([p, new Promise((r) => setTimeout(r, 20000))]).finally(() => changed(caseId));
+    sent.waiting = false;
+  } else p.catch((e) => log.warn('照片', '敏感標記更新失敗', e.message));
   log.info('照片', on ? '標為敏感照片' : '取消敏感標記', id);
 }
 
@@ -228,6 +231,7 @@ export async function deletePhoto(caseId, photo) {
   changed(caseId);
   if (carried) flushCarry();
   if (!done) return;
+  trackWrite(done, { id: caseId, what: ['刪除照片'], check: { path: `${casesRoot()}/${caseId}/photos/${photo.id}`, gone: true } });
   if (HELD) done.catch((e) => log.warn('照片', '舊雲端沒有刪除，登入新雲端後補刪', e.message));
   else await done.finally(() => changed(caseId));
   log.info('照片', '刪除照片', photo.id);

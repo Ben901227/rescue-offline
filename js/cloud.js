@@ -297,7 +297,8 @@ async function recordOwner(me, root) {
 async function wipeCloudData(reason) {
   await clearMirror();
   for (const k of await local.keys('kv')) if (/^(stash|practiceStash|carry|hidden|queued):/.test(k)) await kv.del(k);
-  await clearLost();
+  setState({ lost: [] });
+  await kv.del(LOST);
   stash.clear();
   practiceStash.clear();
   // 自己登出時另存的版本還在：記得是誰的，之後那個帳號被移出名單才清得掉
@@ -376,6 +377,8 @@ async function doSwitchRoot() {
   }
   // 等待期間可能已登出、換帳號或被取消資格
   if (!state.role || email() !== me || listenKey(casesRoot()) !== key) return;
+  foreign = await ownedByOther(me);
+  if (email() !== me) return;
   listenRoot = root;
   listenKeyNow = key;
   setState({ status: 'connecting' });
@@ -782,7 +785,6 @@ function startCaseListener(root) {
   let owned = null;
   // 伺服器確認過的案件清單
   const onServer = async (ids) => {
-    confirmed = ids;
     await checkPhone(root, ids).catch((e) => log.warn('同步', '核對手機上的案件失敗', e.message));
     if (run !== listenRun) return;
     await purge().catch((e) => log.warn('同步', '移除沒有參與的案件失敗，下次再試', e.message));
@@ -808,7 +810,7 @@ function startCaseListener(root) {
     onRights = () => {
       if (done || run !== listenRun || !accessOk || !memberOk) return;
       done = true;
-      onServer(new Set());
+      onServer((confirmed = new Set()));
     };
     caseUnsub = () => (onRights = null);
     return onRights();
@@ -819,28 +821,40 @@ function startCaseListener(root) {
     { includeMetadataChanges: true },
     async (snap) => {
       if (run !== listenRun) return; // 已經切到另一份，晚到的通知不要寫進鏡像
-      for (const ch of snap.docChanges()) {
-        if (run !== listenRun) return; // 處理到一半切換了
-        const id = ch.doc.id;
-        if (ch.type === 'removed') {
-          stopCase(id);
-          if (mineOnly(root)) continue; // 可能是被移出案件，由 purge 處理
-          const c = await local.get('cases', id);
-          if (pendingOf(root).ids.has(id)) await release(id, root).catch((e) => log.warn('同步', '保留手機上的案件失敗，下次再試', e.message));
-          else if (c?._sync?.source === 'cloud' && !(HELD && c._localEdit)) await Promise.all([local.delete('cases', id), local.deleteByCase('tracks', id)]);
-          scheduleRefresh();
-          continue;
-        }
-        const entry = caseCache.get(id) || { routes: null };
-        entry.data = decode(ch.doc.data());
-        caseCache.set(id, entry);
-        if (wantsLive(id, entry.data)) listenCase(id);
-        await writeMirror(id, root);
+      // 伺服器的清單一收到就記下，不等寫進手機：剛被加入的案件才不會被舊清單當成沒有參與而刪掉
+      const ids = snap.metadata.fromCache ? null : new Set(snap.docs.map((d) => d.id));
+      if (ids) confirmed = ids;
+      run.busy = (run.busy || 0) + 1;
+      try {
+        await mirrorChanges(snap);
+      } finally {
+        run.busy--;
       }
-      if (!snap.metadata.fromCache && run === listenRun) await onServer(new Set(snap.docs.map((d) => d.id)));
+      if (ids && run === listenRun) await onServer(ids);
+      else if (run === listenRun) rightsChanged(); // 寫入期間暫停的移除，這時補做
     },
     (err) => caseListError(err, root, run)
   );
+  async function mirrorChanges(snap) {
+    for (const ch of snap.docChanges()) {
+      if (run !== listenRun) return; // 處理到一半切換了
+      const id = ch.doc.id;
+      if (ch.type === 'removed') {
+        stopCase(id);
+        if (mineOnly(root)) continue; // 可能是被移出案件，由 purge 處理
+        const c = await local.get('cases', id);
+        if (pendingOf(root).ids.has(id)) await release(id, root).catch((e) => log.warn('同步', '保留手機上的案件失敗，下次再試', e.message));
+        else if (c?._sync?.source === 'cloud' && !(HELD && c._localEdit)) await Promise.all([local.delete('cases', id), local.deleteByCase('tracks', id)]);
+        scheduleRefresh();
+        continue;
+      }
+      const entry = caseCache.get(id) || { routes: null };
+      entry.data = decode(ch.doc.data());
+      caseCache.set(id, entry);
+      if (wantsLive(id, entry.data)) listenCase(id);
+      await writeMirror(id, root);
+    }
+  }
 }
 
 // 不再同步這個案件
@@ -892,25 +906,29 @@ function listenAccess() {
 }
 // 直接向伺服器重讀。讀不到就維持原樣
 async function refreshAccess() {
-  if (HELD) return;
+  if (HELD) return false;
   const who = email();
   try {
     const snap = await within(getDocFromServer(doc(fs, 'settings', 'access')), 8000);
-    if (email() === who) applyAccess(isRestricted(snap));
+    if (email() !== who) return false;
+    applyAccess(isRestricted(snap));
+    return true;
   } catch (e) {
     log.warn('同步', '讀取案件權限設定失敗，沿用上次的', e.message);
+    return false;
   }
 }
 const within = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
 
 // 從手機移除自己沒有參與的正式案件。設定、成員資料、案件清單都向伺服器確認過才做
 const aclBusy = new Set(); // 正在改名單的案件：伺服器確認前先不移除
+let foreign = false; // 手機上的案件是別的帳號下載的
 let purging = Promise.resolve();
 const purge = () => (purging = purging.catch(() => {}).then(doPurge));
 async function doPurge() {
   const run = listenRun;
   const ids = confirmed;
-  const ready = () => run && run === listenRun && ids === confirmed && accessOk && memberOk && !HELD && mineOnly(listenRoot) && listenKey(listenRoot) === listenKeyNow;
+  const ready = () => run && !run.busy && run === listenRun && ids === confirmed && accessOk && memberOk && !HELD && mineOnly(listenRoot) && listenKey(listenRoot) === listenKeyNow;
   if (!ready()) return;
   const me = email();
   const hide = (id) => !ids.has(id) && !aclBusy.has(id);
@@ -927,12 +945,19 @@ async function doPurge() {
 }
 
 // 移除一個案件和它在手機上的所有東西。還沒上傳的不能無聲消失：記下來提醒使用者
+// 手機上是別的帳號留下的資料（foreign）時只移除案件：那個人的標記點、航跡、草稿和還沒送出的紀錄都留著，等他登入再處理，也不拿去提醒現在這個人
 async function dropCase(id) {
   stopCase(id);
+  if (foreign) {
+    await local.delete('cases', id);
+    if (stash.has(id)) await unstash(id);
+    log.info('同步', '已從手機移除別的帳號留下的案件，只存在手機的內容保留', id);
+    return scheduleRefresh();
+  }
   const c = await local.get('cases', id);
   const mine = c && (formal(c) || copyOf(c) === 'cases') ? c : null;
   const kept = await kv.get(STASH + id);
-  const queued = (await listQueued()).filter(([, q]) => q.id === id);
+  const queued = (await listQueued()).filter(([, q]) => q.id === id && q.me === email());
   // 自己新增、還沒上傳成功的：是自己的東西，改成只在這支手機
   if (mine && formal(mine) && ((!mine._sync.updatedAt && !mine._sync.stamp) || queued.some(([, q]) => q.created))) {
     await local.put('cases', phoneOnly(mine));
@@ -980,27 +1005,31 @@ const CLOSED = '這個案件已結案，這次修改沒有上傳';
 const ONLY_STAFF = '只有幹部能新增案件';
 const LOST = 'lostEdits';
 async function addLost(x) {
-  const list = [...state.lost, { ...x, at: new Date().toISOString() }].slice(-30);
-  setState({ lost: list });
-  await kv.set(LOST, list);
+  const item = { ...x, me: email(), at: new Date().toISOString() };
+  setState({ lost: [...state.lost, item].slice(-30) });
+  await kv.set(LOST, [...((await kv.get(LOST)) || []), item].slice(-60));
   log.warn('上傳', `「${x.name}」：${x.why}`, x.what.join('、'));
   toast(`「${x.name}」：${x.why}`, 8000);
 }
+// 只收掉自己的；同一支手機上別的帳號的要留給他看
+const lostOf = (list, me) => (list || []).filter((x) => x.me === me);
 export async function clearLost() {
   setState({ lost: [] });
-  await kv.del(LOST);
+  const rest = ((await kv.get(LOST)) || []).filter((x) => x.me !== email());
+  await (rest.length ? kv.set(LOST, rest) : kv.del(LOST));
 }
 
 // 已經交給 Firestore、還沒確認送達的修改（kv 'queued:…'）。離線時改的可能過很久才被拒絕，甚至是下次開 App 的事，
-// 靠這份才說得出是哪個案件的什麼內容。waiting：畫面還在等結果，由畫面自己說明
+// 靠這份才說得出是哪個案件的什麼內容。waiting：畫面還在等結果，由畫面自己說明。
+// check：之後怎麼確認有沒有送達，{ path } 文件要在、{ path, gone } 文件要不在、{ path, fields } 這些欄位要一樣
 const QUEUED = 'queued:';
 const sending = new Set(); // 這次開 App 送出的，結果由下面的 write 通知
-export function trackWrite(write, { id, name, what, path = null, stamp = null, created = false }) {
+export function trackWrite(write, { id, name, what, check = null, stamp = null, created = false }) {
   const q = { waiting: navigator.onLine };
   if (casesRoot() !== 'cases' || HELD) return q;
   const key = `${QUEUED}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   sending.add(key);
-  const saved = (async () => kv.set(key, { id, root: 'cases', me: email(), name: name || (await local.get('cases', id))?.meta?.name || id, what, path, stamp, created }))().catch(() => {});
+  const saved = (async () => kv.set(key, { id, root: 'cases', me: email(), name: name || (await local.get('cases', id))?.meta?.name || id, what, check, stamp, created }))().catch(() => {});
   write.then(
     async () => {
       await saved;
@@ -1010,9 +1039,14 @@ export function trackWrite(write, { id, name, what, path = null, stamp = null, c
       await saved;
       const rec = await kv.get(key);
       if (e.code !== 'permission-denied' || !rec) return; // 不確定的留著，下次開 App 再確認
-      await kv.del(key);
-      if (q.waiting || !mineOnly('cases')) return;
+      if (q.waiting) return kv.del(key);
+      if (rec.me !== email()) return; // 已經換人登入：留給原本的帳號
+      // 可能剛切換成 restricted、這支手機還不知道：先問清楚，問不到就留著紀錄，不能當作沒事
+      if (!mineOnly('cases') && !(await refreshAccess())) return;
+      if (!mineOnly('cases')) return kv.del(key); // 沒有切換：原因由各自的畫面或 log 說明
       const why = await whyRefused(id);
+      if (!(await kv.get(key))) return; // 等待期間案件已經移除，提醒過了
+      await kv.del(key);
       if (why === OUT && (await kv.get(LOST))?.some((x) => x.id === id && x.why === OUT && what.every((w) => x.what.includes(w)))) return;
       await addLost({ id, name: rec.name, what, why: why || '沒有權限，這次修改沒有上傳' });
       if (why === CLOSED) await restoreServer(id);
@@ -1024,6 +1058,18 @@ async function listQueued() {
   const out = [];
   for (const k of await local.keys('kv')) if (String(k).startsWith(QUEUED)) out.push([k, await kv.get(k)]);
   return out.filter(([, q]) => q);
+}
+const MAYBE = '離線時的修改可能沒有上傳，請打開案件確認';
+// 向伺服器確認有沒有送達。送達了回傳 null，不然回傳要給使用者看的說明
+async function notArrived({ id, check, stamp }) {
+  const read = async (path) => within(getDocFromServer(doc(fs, ...path.split('/'))), 8000);
+  if (check) {
+    const snap = await read(check.path);
+    if (check.gone) return snap.exists() ? '離線時的刪除沒有上傳' : null;
+    if (!snap.exists()) return '離線時的修改沒有上傳';
+    return Object.entries(check.fields || {}).every(([k, v]) => same(snap.data()[k] ?? null, v ?? null)) ? null : MAYBE;
+  }
+  return stamp && String((await read(`cases/${id}`)).data()?.updatedAt || '') < stamp ? '離線時的修改沒有上傳' : null;
 }
 // 以前開 App 時送出、結果沒等到的：Firestore 都送完後，看伺服器上有沒有
 let checkingQueued = false;
@@ -1038,9 +1084,17 @@ async function checkQueued() {
     for (const [k, q] of old) {
       if (email() !== me) return;
       if (mineOnly('cases') && (await kv.get(k))) {
-        const read = async (ref) => within(getDocFromServer(ref), 8000);
-        const arrived = q.path ? (await read(doc(fs, ...q.path.split('/')))).exists() : !q.stamp || String((await read(doc(fs, 'cases', q.id))).data()?.updatedAt || '') >= q.stamp;
-        if (!arrived) await addLost({ id: q.id, name: q.name, what: q.what, why: '離線時的修改沒有上傳' });
+        let why = null;
+        try {
+          why = await notArrived(q);
+        } catch (e) {
+          if (e.code !== 'permission-denied') {
+            log.warn('同步', '還不能確認修改有沒有上傳，下次再試', e.message);
+            continue;
+          }
+          why = (await whyRefused(q.id)) || MAYBE;
+        }
+        if (why) await addLost({ id: q.id, name: q.name, what: q.what, why });
       }
       await kv.del(k);
     }
@@ -1203,7 +1257,7 @@ export function start(appState) {
     const access = await kv.get(ACCESS).catch(() => null);
     const lost = await kv.get(LOST).catch(() => null);
     knownRoot = (await kv.get('mirrorRoot').catch(() => null)) || null;
-    setState({ user, role: null, personId: null, restricted: !!access?.restricted, lost: lost || [], status: user ? 'connecting' : 'signed-out', error: null, authKnown: true, tester: null, practice: !!(await kv.get('practice').catch(() => false)) });
+    setState({ user, role: null, personId: null, restricted: !!access?.restricted, lost: lostOf(lost, user?.email?.toLowerCase()), status: user ? 'connecting' : 'signed-out', error: null, authKnown: true, tester: null, practice: !!(await kv.get('practice').catch(() => false)) });
     retries = 0;
     if (user) gateMsg = '';
     if (user) kv.del('needRelogin').then(emit).catch(() => {});
@@ -1393,7 +1447,7 @@ export async function saveAndUpload(c, routeChange, { base, norm, ask = conflict
   if (!writes.length) return { uploaded: true, keptTheirs };
   if (plan.write.length || plan.remove.length) labels = [...labels, '搜救路線'];
   const all = Promise.all(writes);
-  const q = trackWrite(all, { id: c.id, name, what: labels, stamp: caseWrite ? stamp.updatedAt : null, path: !caseWrite && plan.write.length ? `${root}/${c.id}/routes/${plan.write[0].id}` : null, created: !fromCloud });
+  const q = trackWrite(all, { id: c.id, name, what: labels, stamp: caseWrite ? stamp.updatedAt : null, check: !caseWrite && plan.write.length ? { path: `${root}/${c.id}/routes/${plan.write[0].id}` } : null, created: !fromCloud });
   // 離線時 Firestore 會排隊，不等伺服器回應
   if (!navigator.onLine) {
     all.then(() => log.info('上傳', `「${name}」已在連線後上傳`)).catch(async (e) => {
@@ -1428,8 +1482,8 @@ export async function saveAndUpload(c, routeChange, { base, norm, ask = conflict
 }
 
 // 等雲端寫入：離線時 Firestore 會排隊，不等伺服器回應
-async function settle(write, what, id, path = null) {
-  const q = trackWrite(write, { id, what: [what], path });
+async function settle(write, what, id, check) {
+  const q = trackWrite(write, { id, what: [what], check });
   if (!navigator.onLine) {
     write.then(() => log.info('上傳', `${what}已在連線後上傳`)).catch((e) => log.warn('上傳', `${what}上傳失敗`, e.message));
     return { uploaded: false, reason: '目前離線，連線後會自動上傳' };
@@ -1510,7 +1564,7 @@ export async function shareTrack(t) {
   // 先換成雲端那份，離線時地圖也會顯示為已分享
   await local.put('tracks', { ...decode(body), id: ref.id, cloudId: ref.id, caseId: t.caseId, hidden: t.hidden || false });
   if (!t.cloudId) await local.delete('tracks', t.id);
-  const r = await settle(write, `航跡「${t.name}」`, t.caseId, ref.path);
+  const r = await settle(write, `航跡「${t.name}」`, t.caseId, { path: ref.path });
   // 被拒絕就換回本機那份，不要顯示成已分享
   if (r.denied) await Promise.all([local.delete('tracks', ref.id), local.put('tracks', t)]);
   return r;
@@ -1535,7 +1589,8 @@ export async function setTrackColor(t, color) {
   if (t.cloudId && !(await mayEdit(t.caseId))) return { uploaded: false, reason: VIEW_ONLY };
   await local.put('tracks', { ...t, color });
   if (!t.cloudId || (await carriedTrack(t, { color }, { merge: true }))) return { uploaded: true };
-  const r = await settle(setDoc(doc(fs, casesRoot(), t.caseId, 'tracks', t.cloudId), { color }, { merge: true }), `航跡「${t.name}」顏色`, t.caseId);
+  const ref = doc(fs, casesRoot(), t.caseId, 'tracks', t.cloudId);
+  const r = await settle(setDoc(ref, { color }, { merge: true }), `航跡「${t.name}」顏色`, t.caseId, { path: ref.path, fields: { color } });
   if (r.denied) await local.put('tracks', t);
   return r;
 }
@@ -1546,7 +1601,8 @@ export async function setTrackTags(t, { team, date }) {
   if (t.cloudId && !(await mayEdit(t.caseId))) return { uploaded: false, reason: VIEW_ONLY };
   await local.put('tracks', { ...t, team, date });
   if (!t.cloudId || (await carriedTrack(t, { team, date }, { merge: true }))) return { uploaded: true };
-  const r = await settle(setDoc(doc(fs, casesRoot(), t.caseId, 'tracks', t.cloudId), { team, date }, { merge: true }), `航跡「${t.name}」隊伍與日期`, t.caseId);
+  const ref = doc(fs, casesRoot(), t.caseId, 'tracks', t.cloudId);
+  const r = await settle(setDoc(ref, { team, date }, { merge: true }), `航跡「${t.name}」隊伍與日期`, t.caseId, { path: ref.path, fields: { team, date } });
   if (r.denied) await local.put('tracks', t);
   return r;
 }
@@ -1556,9 +1612,10 @@ export async function deleteTrack(t) {
   if (HELD) throw new Error(HELD_TRACK);
   if (!(await mayEdit(t.caseId))) throw new Error(VIEW_ONLY);
   if (await carriedTrack(t, null, { remove: true })) return local.delete('tracks', t.id);
-  const write = deleteDoc(doc(fs, casesRoot(), t.caseId, 'tracks', t.cloudId));
+  const ref = doc(fs, casesRoot(), t.caseId, 'tracks', t.cloudId);
+  const write = deleteDoc(ref);
   await local.delete('tracks', t.id);
-  const r = await settle(write, `刪除航跡「${t.name}」`, t.caseId);
+  const r = await settle(write, `刪除航跡「${t.name}」`, t.caseId, { path: ref.path, gone: true });
   if (r.denied) {
     await local.put('tracks', t);
     throw new Error('只有上傳者、幹部或管理員能刪除這份航跡');

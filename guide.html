@@ -444,7 +444,7 @@ footer { margin-top: 40px; color: var(--muted); font-size: .9rem; text-align: ce
       <p><b>切換案件</b>：按最下面的 <b class="key">案件</b>（或點畫面最上面的案件名稱），會打開「案件目錄」，可以搜尋、篩選「搜索中／已尋獲」，點一下就切換到那個案件。</p>
       <p>按最下面的 <b class="key">摘要</b>，由上往下滑可以看到：</p>
       <ul>
-        <li><b>目前狀態</b>：搜索中、已尋獲、暫停或結案。填了發現座標就會顯示已尋獲。還在搜索時旁邊會寫「搜索第幾天」；找到人後改成<b>「失蹤後第幾天尋獲」</b>，案件目錄也看得到。</li>
+        <li><b>目前狀態</b>：搜索中、已尋獲、暫停或結案（什麼時候要改用「參與的人」頁結案，見<a href="#s17">第 17 節</a>）。填了發現座標就會顯示已尋獲。還在搜索時旁邊會寫「搜索第幾天」；找到人後改成<b>「失蹤後第幾天尋獲」</b>，案件目錄也看得到。</li>
         <li><b>當前任務</b>：最新一天的分組（組名、頻道、成員、負責區域）和路線數量。點一下會跳到 <b class="key">任務</b> 頁。</li>
         <li><b>失蹤者</b>：姓名、年齡、<b>穿著顏色</b>、背包等特徵。</li>
         <li><b>IPP、PLS、LKP 與最後目擊</b>：最後目擊的時間地點，以及 IPP、PLS、LKP 三個重要點（意思見下方）。有座標時會顯示 TWD97，按 <span class="btnlike plain">在地圖上看</span> 會直接跳到那個點。</li>
@@ -588,7 +588,7 @@ footer { margin-top: 40px; color: var(--muted); font-size: .9rem; text-align: ce
       <div class="step-head"><span class="num">11</span><h3>新增或修改案件</h3></div>
       <a class="tour-link" href="./?tour=editcase#/list"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" focusable="false"><polygon points="6 4 20 12 6 20 6 4"/></svg>在 App 裡帶我看一次</a>
       <ol class="do">
-        <li><b>新增</b>：按最下面的 <b class="key">案件</b>，在案件目錄下方按 <span class="btnlike plain">＋ 新增案件</span>。</li>
+        <li><b>新增</b>：按最下面的 <b class="key">案件</b>，在案件目錄下方按 <span class="btnlike plain">＋ 新增案件</span>。管理員改成「只有參與的人看得到」之後，只有幹部和管理員能新增（見<a href="#s17">第 17 節</a>）。</li>
         <li><b>修改</b>：在 <b class="key">摘要</b> 頁最下面按 <span class="btnlike plain">編輯案件資料</span>。</li>
         <li>每一區（基本資料、失聯者、穿著…）點標題可以打開或收起來。<b>只有「案件短名」一定要填</b>，其他知道多少填多少。</li>
         <li><b>IPP、PLS、LKP</b>：在「IPP、PLS、LKP 與最後目擊」區各填一個座標，每個欄位下面有一行說明，照說明選就不會填錯。PLS、LKP 另外有「依據」可以寫是怎麼知道的（例如目擊證詞、撿到遺留物品）。LKP 有新情資時直接改座標即可；IPP 建議保留原始的點。</li>
@@ -661,7 +661,7 @@ footer { margin-top: 40px; color: var(--muted); font-size: .9rem; text-align: ce
         <li>按 <span class="btnlike">預覽</span>，畫面會分開列出：<b>會新增</b>的、<b>已在名單內</b>的（略過）、<b>格式不對</b>的（例如少了 .com），還有<b>沒有 email 的行</b>（例如標題列）。重複的會自動合併。這時候還沒有寫入任何資料。</li>
         <li>看過沒問題，按 <span class="btnlike">加入 … 位隊員</span>（或 <span class="btnlike">加入 … 位學員</span>），這個按鈕就在統計數字下面。完成後會顯示成功幾位；人數多時一筆一筆送要花一點時間，畫面寫「正在等伺服器回應」時請不要關掉。</li>
       </ol>
-      <p><b>管理員、幹部、隊員差在哪裡</b>：三種身分都看得到案件、能編輯案件，差別如下。在名單上按 <span class="btnlike plain">設為幹部</span> 或 <span class="btnlike plain">改成隊員</span> 就能更換；如果名單上有其他管理員，按 <span class="btnlike plain">改成幹部</span>。改成較低的身分前，App 會先問一次；管理員改成幹部後，在 App 裡不能再改回來。自己那一列沒有更換身分的按鈕。</p>
+      <p><b>管理員、幹部、隊員差在哪裡</b>：三種身分都看得到案件、能編輯案件（改成「只有參與的人看得到」之後，隊員只限自己參與的案件，見<a href="#s17">第 17 節</a>），差別如下。在名單上按 <span class="btnlike plain">設為幹部</span> 或 <span class="btnlike plain">改成隊員</span> 就能更換；如果名單上有其他管理員，按 <span class="btnlike plain">改成幹部</span>。改成較低的身分前，App 會先問一次；管理員改成幹部後，在 App 裡不能再改回來。自己那一列沒有更換身分的按鈕。</p>
       <ul>
         <li><b>隊員</b>：看和編輯案件，只能刪自己上傳的照片和航跡。</li>
         <li><b>幹部</b>：再加上匯出協勤紀錄與存檔、備份與還原案件、刪除別人的照片、航跡和握手範圍。</li>
@@ -719,7 +719,7 @@ footer { margin-top: 40px; color: var(--muted); font-size: .9rem; text-align: ce
         <li><b>帶隊官</b>：再加上修改名單、結案。</li>
         <li><b>幹部和管理員</b>：再加上新增案件、重新開案，結案後仍然可以修改。</li>
       </ul>
-      <p><b>結案</b>：切換之後，在「參與的人」頁最下面按 <span class="btnlike plain">結案</span>。結案後大家只能看，不能再改；<b>行後檢討</b>還可以補寫 30 天。結錯了請幹部按 <span class="btnlike plain">重新開案</span>。</p>
+      <p><b>結案</b>：切換之後，編輯頁的狀態不再有「結案」，改在「參與的人」頁最下面按 <span class="btnlike plain">結案</span>。結案後大家只能看，不能再改；<b>行後檢討</b>還可以補寫 30 天。結錯了請幹部按 <span class="btnlike plain">重新開案</span>。</p>
       <p><b>幹部找漏掉的案件</b>：在 <b>案件</b> 頁按 <span class="btnlike plain">還沒設定參與者</span>，就會只列出還沒有名單的案件。</p>
       <p class="muted">你被移出名單後，手機連上網路時會把那個案件從手機移除，包括只存在手機上的標記點和還沒分享的航跡。如果有內容來不及上傳，案件頁會出現「有內容沒有上傳」，寫出是哪個案件、哪一類內容；請告訴那個案件的帶隊官或幹部。</p>
     </article>
