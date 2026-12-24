@@ -330,15 +330,18 @@ function recompute({ pid, person, priv, points, accounts, base = priv?.base }) {
   const after = { start: s.start, expiry: s.expiry, points: s.total, periodPoints: s.periodPoints };
   const until = validUntilOf(s.expiry);
   const reset = base !== priv?.base;
+  const stillValid = !!priv?.expiry && Date.now() < validUntilOf(priv.expiry).getTime();
+  const keepFrom = stillValid && (base.start === priv.start || new Date(`${base.start}T00:00:00+08:00`).getTime() > Date.now());
   const ops = [];
   if (before.points !== after.points || before.periodPoints !== after.periodPoints) ops.push((b) => b.update(ref('people', pid), { points: after.points, periodPoints: after.periodPoints, updatedAt: serverTimestamp() }));
   if (before.start !== after.start || before.expiry !== after.expiry || reset) {
     // extendedAt：因為積分而展延的時間，提醒本人用；效期縮回來就拿掉
     const later = before.expiry && after.expiry > before.expiry;
     const extendedAt = later && s.extended ? serverTimestamp() : before.expiry === after.expiry ? undefined : deleteField();
-    // base、validFrom 只有調整效期時才寫。validFrom 是從哪天起有效，算補貼用；start 是計分的開始日，提前展延後會是未來的日期。
+    // base、validFrom 只有調整效期時才寫。validFrom 是從哪天起有效，算補貼用；start 是計分的開始日，提前展延後會是未來的日期，
+    // 而「調整效期」的視窗會先填好它。所以還在效期內、開始日沒有改或是未來時，不寫 validFrom，不然原本有效的日子會變成沒有補貼。
     // 結算也寫的話，會把別台手機剛調整的蓋回舊的，之後再結算也救不回來
-    ops.push((b) => b.set(ref('peoplePrivate', pid), { ...(reset ? { base, validFrom: base.start } : {}), start: after.start, expiry: after.expiry, ...(extendedAt === undefined ? {} : { extendedAt }) }, { merge: true }));
+    ops.push((b) => b.set(ref('peoplePrivate', pid), { ...(reset ? { base, ...(keepFrom ? {} : { validFrom: base.start }) } : {}), start: after.start, expiry: after.expiry, ...(extendedAt === undefined ? {} : { extendedAt }) }, { merge: true }));
   }
   for (const m of accounts) {
     if (m.email === OWNER_EMAIL) continue; // 第一位管理員一直有效，規則也不讓改

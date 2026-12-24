@@ -142,7 +142,7 @@ const HASHES = {
   'js/lib/adminLists.js': '73fa502a6e8ef617',
   'js/lib/logUpload.js': 'b424ddd20a4448cf',
   'js/lib/foldState.js': '225255c659afa3f7',
-  'js/people.js': '9546f2f6b600a6ae',
+  'js/people.js': 'e2e280f8823512b5',
   'js/lib/people.js': '4e571d2d01d35c14',
   'js/lib/points.js': 'fccfb85e6f83707d',
   'js/lib/bindMatch.js': 'bb2c76253c6a5631',

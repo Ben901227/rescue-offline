@@ -136,7 +136,7 @@ export const insuranceOps = (who, pid, { x = {}, mine = {}, filled = true } = {}
 // ---------- 核准、取消、移除（Task 6；要連線，用交易先讀召集的 rev） ----------
 const history = (who, id, kind = 'access') => ['set', `cases/c1/history/${id}`, { by: mail(who), byName: '甲', at: now(), kind, changes: [{ path: ['aclPeople'] }], routes: [] }];
 let seq = 0;
-export const approve = (who, pid, { dates = DATES, group = 'field', people = ACL.aclPeople, names = ACL.aclNames, rev = 2, was = null } = {}) => {
+export const approve = (who, pid, { dates = DATES, group = 'field', people = ACL.aclPeople, names = ACL.aclNames, rev = 2, was = null, sign = 1 } = {}) => {
   const id = `h${++seq}`;
   const count = was ? (was === group ? {} : { [`approved.${was}`]: increment(-1), [`approved.${group}`]: increment(1) }) : { [`approved.${group}`]: increment(1) };
   return [
@@ -144,12 +144,12 @@ export const approve = (who, pid, { dates = DATES, group = 'field', people = ACL
     ['set', `cases/c1/team/${pid}`, { name: nameOf(pid), group, dates }],
     ['update', 'cases/c1', { aclPeople: [...new Set([...people, pid])], aclNames: { ...names, [pid]: nameOf(pid) }, lastRev: id }],
     history(who, id),
-    ['update', 'notices/c1', { ...count, rev, updatedAt: now(), by: mail(who) }],
-    ['set', `pushJobs/result~c1~${pid}~${rev}`, { type: 'result', caseId: 'c1', personId: pid, status: 'pending', at: now(), by: mail(who) }],
+    ['update', 'notices/c1', { ...count, last: pid, rev, updatedAt: now(), by: mail(who) }],
+    ['set', `pushJobs/result~c1~${pid}~${sign}~${rev}`, { type: 'result', caseId: 'c1', personId: pid, status: 'pending', at: now(), by: mail(who) }],
   ];
 };
 // 核准過的人離開：本人取消（cancelled）或帶隊官移除（removed）
-export const leave = (who, pid, { group = 'field', status = 'cancelled', people = [...ACL.aclPeople, pid], rev = 3 } = {}) => {
+export const leave = (who, pid, { group = 'field', status = 'cancelled', people = [...ACL.aclPeople, pid], rev = 3, sign = 1 } = {}) => {
   const id = `h${++seq}`;
   const type = status === 'cancelled' ? 'withdraw' : 'result';
   return [
@@ -157,8 +157,8 @@ export const leave = (who, pid, { group = 'field', status = 'cancelled', people 
     ['delete', `cases/c1/team/${pid}`],
     ['update', 'cases/c1', { aclPeople: people.filter((p) => p !== pid), aclNames: ACL.aclNames, lastRev: id }],
     history(who, id),
-    ['update', 'notices/c1', { [`approved.${group}`]: increment(-1), rev, updatedAt: now(), by: mail(who) }],
-    ['set', `pushJobs/${type}~c1~${pid}~${type === 'withdraw' ? 1 : rev}`, { type, caseId: 'c1', personId: pid, status: 'pending', at: now(), by: mail(who) }],
+    ['update', 'notices/c1', { [`approved.${group}`]: increment(-1), last: pid, rev, updatedAt: now(), by: mail(who) }],
+    ['set', `pushJobs/${type}~c1~${pid}~${type === 'withdraw' ? sign : `${sign}~${rev}`}`, { type, caseId: 'c1', personId: pid, status: 'pending', at: now(), by: mail(who) }],
   ];
 };
 

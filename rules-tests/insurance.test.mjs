@@ -54,7 +54,9 @@ test('三份要相符，少一份、對不上、格式不對都不收', async ()
   for (const c of ['insurance', 'insuranceMine', 'insuranceStatus']) await no('fresh', tweak(insuranceOps('fresh', 'p4'), { [c]: null }));
   for (const x of [{ last4: '9999' }, { birthday: '1991-01-01' }, { beneficiary: '別人' }, { beneficiaryLast4: '9999' }, { consentVersion: '1' }, { consentAt: Timestamp.fromMillis(1) }, { idNo: ID1 }]) await no('fresh', insuranceOps('fresh', 'p4', { mine: x }));
   await no('fresh', insuranceOps('fresh', 'p4', { filled: false }));
-  for (const x of [{ idNo: 'a100000001' }, { idNo: '' }, { beneficiaryId: ID1 }, { beneficiaryId: '1' }, { beneficiary: '' }, { birthday: '1990/01/01' }, { by: mail('other') }, { updatedAt: Timestamp.fromMillis(1) }, { phone: '0900000000' }]) await no('fresh', insuranceOps('fresh', 'p4', { x }));
+  for (const x of [{ idNo: 'a100000001' }, { idNo: '' }, { by: mail('other') }, { updatedAt: Timestamp.fromMillis(1) }, { phone: '0900000000' }]) await no('fresh', insuranceOps('fresh', 'p4', { x }));
+  // 兩份一起改，確認是內容本身不對
+  for (const [x, mine] of [[{ beneficiaryId: ID1 }, { beneficiaryLast4: ID1.slice(-4) }], [{ beneficiary: '' }, { beneficiary: '' }], [{ birthday: '1990/01/01' }, { birthday: '1990/01/01' }]]) await no('fresh', insuranceOps('fresh', 'p4', { x, mine }));
 });
 
 test('資料不完整時，不能標成已填；承辦人改成不完整時，已填要一起取消', async () => {

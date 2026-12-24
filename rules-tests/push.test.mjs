@@ -30,6 +30,7 @@ test('devices：只能登記、看、刪自己的；同一支手機可以換成�
   await ok('other', device('other'));
   await assertFails(deleteDoc(ref(k.as('fresh'), 'devices/f1'))); // 已經是別人的
   await assertSucceeds(deleteDoc(ref(k.as('other'), 'devices/f1')));
+  await assertSucceeds(deleteDoc(ref(k.as('other'), 'devices/f1'))); // 本來就沒有也算成功
 });
 
 test('召集通知：只有這個案件的帶隊官和幹部；召集要已發送；重送不會變兩筆', async () => {
@@ -55,13 +56,21 @@ test('變更與取消通知：編號帶召集的版本，不能對同一版重�
 });
 
 test('結果通知：帶隊官核准或移除時才能送，而且只能送給那個人', async () => {
-  await no('leader', job('leader', 'result~c1~p5~1', 'result', { personId: 'p5' })); // 沒有報名
+  await no('leader', job('leader', 'result~c1~p5~1~1', 'result', { personId: 'p5' })); // 沒有報名
   await k.put({ 'cases/c1/signups/p4': signupDoc('fresh', 'p4') });
-  await no('leader', job('leader', 'result~c1~p4~1', 'result', { personId: 'p4' })); // 還在等
+  await no('leader', job('leader', 'result~c1~p4~1~1', 'result', { personId: 'p4' })); // 還在等
   await no('leader', tweak(approve('leader', 'p4'), { pushJobs: { personId: 'p5' } }));
   await no('leader', tweak(approve('leader', 'p4'), { pushJobs: { amount: 700 } }));
   await ok('leader', approve('leader', 'p4'));
-  await no('fresh', job('fresh', 'result~c1~p4~2', 'result', { personId: 'p4' }));
+  await no('fresh', job('fresh', 'result~c1~p4~1~2', 'result', { personId: 'p4' }));
+});
+
+test('結果通知：核准、移除、再報名後不同意，編號都不同，不會因為重複而整批失敗', async () => {
+  await ok('fresh', signup('fresh'));
+  await ok('leader', approve('leader', 'p4'));
+  await ok('leader', leave('leader', 'p4', { status: 'removed' }));
+  await ok('fresh', signup('fresh').filter(([, p]) => !/contacts/.test(p)).map(([h, p, d]) => (/signups/.test(p) ? [h, p, { ...d, signSeq: 2 }] : [h, p.replace(/1$/, '2'), d])));
+  await ok('leader', [['update', 'cases/c1/signups/p4', { status: 'removed', cancelReason: '名額已滿', updatedAt: now(), by: mail('leader') }], ...job('leader', 'result~c1~p4~2~3', 'result', { personId: 'p4' })]);
 });
 
 test('報名與取消通知：只有本人，而且要和自己的報名一起送', async () => {

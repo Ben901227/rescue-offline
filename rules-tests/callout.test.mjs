@@ -53,6 +53,8 @@ test('notices：只有這個案件的帶隊官和幹部能發；版本每次加�
   await no('leader', up({ status: 'draft', rev: 3 })); // 發出去就不能變回草稿
   await ok('staff', [['update', 'notices/c1', { status: 'cancelled', rev: 3, updatedAt: now(), by: mail('staff') }]]);
   await no('leader', up({ status: 'open', rev: 4 }));
+  await ok('leader', up({ cancelReason: '人已平安下山', rev: 4 }));
+  await no('leader', up({ cancelReason: 'x'.repeat(201), rev: 5 }));
   for (const n of ['leader', 'staff']) await assertFails(deleteDoc(ref(k.as(n), 'notices/c1')));
   await assertSucceeds(deleteDoc(ref(k.as('admin'), 'notices/c1')));
 });
@@ -170,7 +172,7 @@ test('signups：本人、記錄人、帶隊官、幹部看得到；別的隊員�
   await ok('fresh', signup('fresh'));
   for (const n of ['fresh', 'recorder', 'leader', 'staff', 'admin']) await assertSucceeds(getDoc(ref(k.as(n), S('p4'))));
   for (const n of ['joined', 'other', 'lapsed', 'trainee', null]) await assertFails(getDoc(ref(k.as(n), S('p4'))));
-  for (const n of ['recorder', 'leader', 'staff']) await assertSucceeds(getDocs(collection(k.as(n), 'cases/c1/signups')));
+  for (const n of ['recorder', 'leader', 'staff', 'insurer']) await assertSucceeds(getDocs(collection(k.as(n), 'cases/c1/signups')));
   for (const n of ['fresh', 'joined', 'other']) await assertFails(getDocs(collection(k.as(n), 'cases/c1/signups')));
   await assertSucceeds(getDoc(ref(k.as('other'), S('p5')))); // 還沒報名時也能確認自己沒有
 });
@@ -280,13 +282,13 @@ test('核准：報名、名單、案件權限、人數、修改歷史、通知�
 
 test('核准：少寫任何一項、人數或名單對不上，整批都不寫', async () => {
   await ok('fresh', signup('fresh'));
-  for (const col of ['team', 'cases', 'history', 'notices']) await no('leader', tweak(approve('leader', 'p4'), { [col]: null }));
+  for (const x of [{ team: null }, { cases: null, history: null }, { history: null }, { notices: null }]) await no('leader', tweak(approve('leader', 'p4'), x));
   await no('leader', tweak(approve('leader', 'p4'), { team: { group: 'support' } }));
   await no('leader', tweak(approve('leader', 'p4'), { team: { name: '別人' } }));
   await no('leader', tweak(approve('leader', 'p4'), { team: { dates: DATES.slice(0, 1) } }));
   await no('leader', tweak(approve('leader', 'p4'), { team: { phone: '0900000000' } }));
   await no('leader', tweak(approve('leader', 'p4'), { notices: { 'approved.field': increment(2) } }));
-  await no('leader', tweak(approve('leader', 'p4'), { signups: { approvedDates: [day(9)] } }));
+  await no('leader', tweak(approve('leader', 'p4'), { signups: { approvedDates: [day(9)] }, team: { dates: [day(9)] } }));
   await no('leader', tweak(approve('leader', 'p4'), { signups: { approvedDates: [] }, team: { dates: [] } }));
   await no('leader', tweak(approve('leader', 'p4'), { signups: { actual: { [DATES[0]]: 'field' } } }));
   await no('leader', tweak(approve('leader', 'p4'), { signups: { signedDates: [day(9)] } }));
@@ -320,12 +322,39 @@ test('核准後：自己增加日期仍是已核准，新日期等審核；自�
   await no('fresh', [edit({ approvedDates: DATES })]);
   await no('fresh', [edit({ group: 'support' })]);
   await no('fresh', [edit({ status: 'pending' })]);
-  await ok('leader', approve('leader', 'p4', { dates: DATES, rev: 3, was: 'field' }));
+  await ok('leader', approve('leader', 'p4', { dates: DATES, rev: 3, was: 'field', sign: 2 }));
   // 拒絕新日期：把報名日期縮回原本的，已核准的不受影響
   await k.put(approvedDocs('p4', { dates: DATES.slice(0, 2) }));
   await k.seed((db) => updateDoc(ref(db, S('p4')), { dates: DATES, signedDates: DATES }));
   await no('leader', [['update', S('p4'), { dates: DATES.slice(0, 1), updatedAt: now(), by: mail('leader') }]]);
   await ok('leader', [['update', S('p4'), { dates: DATES.slice(0, 2), updatedAt: now(), by: mail('leader') }]]);
+});
+
+test('核准人數：不能單獨亂改，也不能在核准時順便改別組或少加；一批只能核准一個人', async () => {
+  await k.put(approvedDocs('p4'));
+  await k.put({ [S('p5')]: signupDoc('other', 'p5') });
+  const up = (x) => [['update', 'notices/c1', { rev: 3, updatedAt: now(), by: mail('leader'), ...x }]];
+  for (const n of [0, 99]) for (const x of [{}, { last: 'p4' }]) await no('leader', up({ 'approved.field': n, ...x }));
+  const people = [...ACL.aclPeople, 'p4'];
+  await no('leader', tweak(approve('leader', 'p5', { rev: 3, people }), { notices: { 'approved.support': 9 } }));
+  await no('leader', tweak(approve('leader', 'p5', { rev: 3, people }), { notices: { last: 'p4' } }));
+  await k.put({ [S('p3')]: signupDoc('joined', 'p3') });
+  await no('leader', [...approve('leader', 'p5', { rev: 3, people }), ...approve('leader', 'p3', { rev: 3, people }).filter(([, p]) => /signups|team/.test(p))]);
+  await ok('leader', approve('leader', 'p5', { rev: 3, people }));
+});
+
+test('保險資料刪掉後不能核准；結案後不能再報名；過期的帶隊官不能把自己加入；不存在的日期不能報名', async () => {
+  await ok('fresh', signup('fresh'));
+  await k.seed((db) => deleteDoc(ref(db, 'insuranceStatus/p4')));
+  await no('leader', approve('leader', 'p4'));
+  await k.seed((db) => updateDoc(ref(db, `members/${mail('leader')}`), { validUntil: Timestamp.fromMillis(1) }));
+  await no('leader', addOps('leader', 'p1', { x: { reason: '自己加自己' } }));
+  await ok('leader', addOps('leader', 'p5'));
+  await k.put({ 'notices/c1': noticeOf('leader', { startDate: '2027-02-20', endDate: '2027-03-05', meetAt: '2027-02-20T08:00' }) });
+  await no('joined', signup('joined', { dates: ['2027-02-30'] }));
+  await ok('joined', signup('joined', { dates: ['2027-02-28'] }));
+  await k.seed((db) => updateDoc(ref(db, 'cases/c1'), { closedAtMs: 1000 }));
+  await no('recorder', signup('recorder', { dates: ['2027-02-28'] }));
 });
 
 test('換組：兩組的人數一起改', async () => {
@@ -348,7 +377,7 @@ test('本人取消：移出名單與案件、人數減一、附修改歷史；�
 
 test('本人取消：少做一項、順便改別的都不行', async () => {
   await k.put(approvedDocs('p4'));
-  for (const col of ['team', 'cases', 'history', 'notices', 'signups']) await no('fresh', tweak(leave('fresh', 'p4'), { [col]: null }));
+  for (const x of [{ team: null }, { cases: null, history: null }, { history: null }, { notices: null }, { signups: null }]) await no('fresh', tweak(leave('fresh', 'p4'), x));
   await no('fresh', tweak(leave('fresh', 'p4'), { cases: { aclPeople: ['p1', 'p2'] } })); // 移除別人
   await no('fresh', tweak(leave('fresh', 'p4'), { cases: { aclPeople: [] } }));
   await no('fresh', tweak(leave('fresh', 'p4'), { cases: { aclNames: {} } }));

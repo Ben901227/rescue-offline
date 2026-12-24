@@ -351,6 +351,25 @@ test('validFrom：新增人員與調整效期時記下從哪天起有效；結�
   assert.ok(!('validFrom' in remote.get('peoplePrivate/p2')));
 });
 
+test('validFrom：提前展延後開始日是未來，只改到期日或原因時不會動到 validFrom；過期的人恢復資格才重新記', async () => {
+  const at = (n) => new Date(Date.now() + 8 * 3600000 + n * 86400000).toISOString().slice(0, 10);
+  const p1 = () => remote.get('peoplePrivate/p1');
+  const put = (x) => remote.set('peoplePrivate/p1', { ...p1(), ...x });
+  await signIn(OWNER_EMAIL);
+  put({ base: { start: at(-300), expiry: at(700), reason: '' }, start: at(700), expiry: at(1700), validFrom: at(-300) });
+  await people.resetValidity('p1', { start: at(700), expiry: at(1800), reason: '更正到期日' });
+  assert.equal(p1().validFrom, at(-300));
+  // 展延後過了一段時間，開始日已經是過去，但本來就一直有效
+  put({ start: at(-20), expiry: at(1000) });
+  await people.resetValidity('p1', { start: at(-20), expiry: at(1100), reason: '更正到期日' });
+  assert.equal(p1().validFrom, at(-300));
+  await people.resetValidity('p1', { start: at(-10), expiry: at(1100), reason: '更正開始日' });
+  assert.equal(p1().validFrom, at(-10));
+  put({ start: at(-1000), expiry: at(-1) });
+  await people.resetValidity('p1', { start: at(0), expiry: at(1000), reason: '恢復資格' });
+  assert.equal(p1().validFrom, at(0));
+});
+
 test('settleAll：送出前別人剛調整效期，不會蓋掉調整的內容，再結算一次就正確', async () => {
   addPoint('a1_p1', 'p1', 12);
   await signIn(OWNER_EMAIL);
