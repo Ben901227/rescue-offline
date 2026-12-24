@@ -17,6 +17,7 @@ import { esc, toast, conflictBox } from './ui.js';
 import { validateCase } from './lib/caseSchema.js';
 import { encode, decode } from './lib/fsCodec.js';
 import { hasPhoneEdits } from './lib/carry.js';
+import { keepHidden } from './lib/trackTags.js';
 import { listCarry, getCarry, dropCarry, withCarried, remember, STASH } from './carry.js';
 import { dropOldCache } from './projectSwitch.js';
 import { slimTracks, pointCount } from './lib/gpx.js';
@@ -217,6 +218,7 @@ async function markLoaded(caseId, root, part) {
   if (!(await local.get('cases', caseId))?._sync?.loaded?.[part]) await writeMirror(caseId, root);
 }
 
+const HIDDEN = 'hidden:tracks'; // kv：移除前就隱藏的雲端航跡
 // 移除本機所有從雲端來的案件（只動 IndexedDB 鏡像，不動 Firestore 快取）。回傳刪了幾個。
 // keepLocal：切換練習模式用。自己在地圖上打的點、還沒分享的航跡留著，切回來還在
 async function clearMirror({ keepLocal = false } = {}) {
@@ -225,6 +227,7 @@ async function clearMirror({ keepLocal = false } = {}) {
     if (c._sync?.source !== 'cloud') continue;
     if (keepLocal) {
       const shared = (await local.byCase('tracks', c.id)).filter((t) => t.cloudId);
+      if (shared.length) await kv.set(HIDDEN, keepHidden(await kv.get(HIDDEN), shared));
       await Promise.all([local.delete('cases', c.id), ...shared.map((t) => local.delete('tracks', t.id))]);
     } else {
       await Promise.all([local.delete('cases', c.id), local.deleteByCase('tracks', c.id), local.deleteByCase('points', c.id)]);
@@ -238,7 +241,7 @@ async function clearMirror({ keepLocal = false } = {}) {
 // 移除本機所有雲端案件，並清掉 Firestore 離線快取（被移出名單或登出時）
 async function wipeCloudData(reason) {
   await clearMirror();
-  for (const k of await local.keys('kv')) if (/^(stash|carry):/.test(k)) await kv.del(k);
+  for (const k of await local.keys('kv')) if (/^(stash|carry|hidden):/.test(k)) await kv.del(k);
   stash.clear();
   try {
     await terminate(fs);
@@ -397,10 +400,11 @@ function listenTracks(caseId) {
       if (!dirty) return;
       dirty = cached;
       const prev = new Map((await local.byCase('tracks', caseId)).filter((t) => t.cloudId).map((t) => [t.cloudId, t]));
+      const wasHidden = new Set((await kv.get(HIDDEN)) || []);
       // 還沒送到新雲端的顏色、隊伍、日期修改與刪除先疊上去，不要變回舊的
       const docs = await withCarried(root, caseId, 'tracks', snap.docs.map((d) => ({ ...d.data(), id: d.id })));
       for (const t of docs) {
-        await local.put('tracks', { ...decode(t), cloudId: t.id, caseId, hidden: prev.get(t.id)?.hidden || false });
+        await local.put('tracks', { ...decode(t), cloudId: t.id, caseId, hidden: prev.has(t.id) ? !!prev.get(t.id).hidden : wasHidden.has(t.id) });
         prev.delete(t.id);
       }
       // 伺服器確認沒有的才移除；換專案後第一次核對時改成只在這支手機
@@ -1230,7 +1234,10 @@ export function bindCloudCard(card, onDone) {
     } catch (err) {
       msg().textContent = err.code === 'permission-denied' ? '你的帳號不在成員名單內，請把 Gmail 告訴管理員' : err.message;
       if (err.code === 'permission-denied') handleError(err);
-      else log.warn('同步', '手動同步失敗', err.message);
+      else {
+        log.warn('同步', '手動同步失敗', err.message);
+        toast(`同步失敗：${err.message}`, 5000); // 卡片隨時可能重畫（例如斷線），只寫在卡片上會看不到
+      }
     } finally {
       btn.disabled = false;
     }

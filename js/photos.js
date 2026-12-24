@@ -231,6 +231,16 @@ export async function deletePhoto(caseId, photo) {
 
 // Bytes → 可顯示的網址（同一張重複使用，換頁時釋放）
 const urls = new Map();
+let holding = false;
+// 同一頁原地重畫時照片還在畫面上，fn（頁面的 destroy）裡的 releaseUrls 先不釋放
+export function holdUrls(fn) {
+  holding = true;
+  try {
+    fn();
+  } finally {
+    holding = false;
+  }
+}
 export function photoUrl(p, which = 'thumb') {
   const key = `${p.id}:${which}`;
   if (!urls.has(key)) urls.set(key, URL.createObjectURL(new Blob([p[which].toUint8Array()], { type: 'image/jpeg' })));
@@ -245,6 +255,7 @@ async function fullUrl(p) {
   return image ? readyUrl(p) || photoUrl({ id: p.id, image }, 'image') : null;
 }
 export function releaseUrls() {
+  if (holding) return;
   urls.forEach((u) => URL.revokeObjectURL(u));
   urls.clear();
 }

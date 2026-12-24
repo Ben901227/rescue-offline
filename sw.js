@@ -1,5 +1,5 @@
 // 改了任何 App 檔案就把版本號 +1，再執行 npm run hashes。手機下次連線時會更新快取。
-const VERSION = 'v0.0.79';
+const VERSION = 'v0.0.81';
 const SHELL_CACHE = `shell-${VERSION}`;
 const TILE_CACHE = 'tiles-v1';
 const TILE_HOSTS = ['tile.happyman.idv.tw', 'wmts.nlsc.gov.tw'];
@@ -105,13 +105,13 @@ const HASHES = {
   'manifest.webmanifest': '226050f8eb992580',
   'css/app.css': '811d182da880e9f5',
   'js/boot.js': '214e5945dff582ca',
-  'js/app.js': 'e97d1249ba597075',
+  'js/app.js': '16d3fe6e2a662583',
   'js/db.js': 'dab5adc144fc7f41',
   'js/ui.js': '6d0a8fd81854507e',
   'js/geo.js': '8747a487943fd124',
   'js/markers.js': '47697f15a7bc6778',
   'js/tiles.js': '7ceb7e4b03c639f0',
-  'js/version.js': '7560b8048fc6f2c5',
+  'js/version.js': '168345325e889d89',
   'js/update.js': '4ebf442563aec65b',
   'js/log.js': '06b5659b818f4d7a',
   'js/lib/logFormat.js': '24f5e9cfd21e178a',
@@ -131,8 +131,8 @@ const HASHES = {
   'js/lib/carry.js': '3bc08d2c325173da',
   'js/lib/caseDiff.js': '30c94569a2689c9e',
   'js/gate.js': '66a121c4779f0e20',
-  'js/cloud.js': 'd6eed84539435b32',
-  'js/photos.js': '39c39f02753b700e',
+  'js/cloud.js': 'ce70a9ac1e83ee15',
+  'js/photos.js': 'e016302f1dda54d5',
   'js/lib/photoStore.js': '1532de1a7e9e778e',
   'js/handshakes.js': '4b52e637709ba324',
   'js/handshakeWorker.js': '033a033ee557bd13',
@@ -151,7 +151,7 @@ const HASHES = {
   'js/lib/twd97.js': '4b6ab963ae578469',
   'js/lib/mapLabels.js': '61cc01e684a6720b',
   'js/lib/gpx.js': '36646bbe8603e09f',
-  'js/lib/trackTags.js': 'ffa330dba32b74ac',
+  'js/lib/trackTags.js': '16a82e75a41dc557',
   'js/tracks.js': '53d574bd95eebd1b',
   'js/lib/caseSchema.js': '1dd20058c8b0942e',
   'js/views/summary.js': 'f5c51c9d59a3a1b6',
@@ -161,7 +161,7 @@ const HASHES = {
   'js/views/cases.js': 'b5a09892bdfce1be',
   'js/views/settings.js': '07db21f14fdd53ca',
   'js/views/casesettings.js': 'd7e28663ea03ad1a',
-  'js/views/directory.js': 'a2311b6f81f12c85',
+  'js/views/directory.js': '77b7c223bcb791a4',
   'js/views/editor.js': '8423e4a1fdc3d816',
   'js/views/report.js': '4ec04b829b91e5b5',
   'js/views/backup.js': '2c9149ebc80d74df',
