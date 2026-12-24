@@ -333,6 +333,24 @@ test('listActivities：有還沒送到雲端的內容時，hasPending 會說', a
   assert.equal(people.hasPending('activities'), true);
 });
 
+test('validFrom：新增人員與調整效期時記下從哪天起有效；結算展延後仍留著，沒有這一欄的人不會被補上', async () => {
+  addPoint('a1_p1', 'p1', 12, { date: '2026-07-01' });
+  addPoint('a1_p2', 'p2', 12);
+  await signIn(OWNER_EMAIL);
+  const id = await people.addPerson({ ...newbie });
+  assert.equal(remote.get(`peoplePrivate/${id}`).validFrom, newbie.start);
+  await people.resetValidity('p1', { start: '2026-06-01', expiry: '2029-06-01', reason: '恢復資格' });
+  const now = () => remote.get('peoplePrivate/p1');
+  assert.equal(now().validFrom, '2026-06-01');
+  assert.equal(now().start, '2029-06-01', '分數夠，提前展延：計分的開始日是未來，不能拿來當有效的開始日');
+  addPoint('a2_p1', 'p1', 12, { date: '2030-01-01' });
+  await people.settleAll({ write: true });
+  assert.equal(now().expiry, '2035-06-01');
+  assert.equal(now().validFrom, '2026-06-01');
+  assert.equal(remote.get('peoplePrivate/p2').expiry, '2031-01-01');
+  assert.ok(!('validFrom' in remote.get('peoplePrivate/p2')));
+});
+
 test('settleAll：送出前別人剛調整效期，不會蓋掉調整的內容，再結算一次就正確', async () => {
   addPoint('a1_p1', 'p1', 12);
   await signIn(OWNER_EMAIL);
@@ -413,7 +431,7 @@ test('addPerson：名冊、效期、操作紀錄一次寫好；選填的可以�
   const { updatedAt, ...p } = remote.get(`people/${id}`);
   assert.ok(updatedAt);
   assert.deepEqual(p, { name: '周小山', cohort: 9, note: '', points: 0, periodPoints: 0 });
-  assert.deepEqual(remote.get(`peoplePrivate/${id}`), { email: '', phone: '', emergency: { name: '', phone: '', relation: '' }, base: { start: '2026-12-01', expiry: '2029-12-01', reason: '新增人員' }, start: '2026-12-01', expiry: '2029-12-01' });
+  assert.deepEqual(remote.get(`peoplePrivate/${id}`), { email: '', phone: '', emergency: { name: '', phone: '', relation: '' }, base: { start: '2026-12-01', expiry: '2029-12-01', reason: '新增人員' }, start: '2026-12-01', expiry: '2029-12-01', validFrom: '2026-12-01' });
   const [a] = audits();
   assert.deepEqual([a.action, a.target, a.by], ['person.add', id, OWNER_EMAIL]);
   assert.ok(!(await people.settleAll({ write: false })).some((r) => r.pid === id), '新加的人不用再結算');

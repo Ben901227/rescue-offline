@@ -259,7 +259,7 @@ export async function addPerson({ id, ...input }, { allowSame = false } = {}) {
   await sendOps(
     [
       (b) => b.set(ref('people', pid), { ...person, updatedAt: serverTimestamp() }),
-      (b) => b.set(ref('peoplePrivate', pid), { email: '', ...contact, base, start: v.start, expiry: v.expiry }),
+      (b) => b.set(ref('peoplePrivate', pid), { email: '', ...contact, base, start: v.start, expiry: v.expiry, validFrom: v.start }),
       audit('person.add', pid, { name: v.name, cohort: v.cohort, note: v.note, start: v.start, expiry: v.expiry }),
     ],
     '新增人員'
@@ -336,8 +336,9 @@ function recompute({ pid, person, priv, points, accounts, base = priv?.base }) {
     // extendedAt：因為積分而展延的時間，提醒本人用；效期縮回來就拿掉
     const later = before.expiry && after.expiry > before.expiry;
     const extendedAt = later && s.extended ? serverTimestamp() : before.expiry === after.expiry ? undefined : deleteField();
-    // base 只有調整效期時才寫。結算也寫的話，會把別台手機剛調整的蓋回舊的，之後再結算也救不回來
-    ops.push((b) => b.set(ref('peoplePrivate', pid), { ...(reset ? { base } : {}), start: after.start, expiry: after.expiry, ...(extendedAt === undefined ? {} : { extendedAt }) }, { merge: true }));
+    // base、validFrom 只有調整效期時才寫。validFrom 是從哪天起有效，算補貼用；start 是計分的開始日，提前展延後會是未來的日期。
+    // 結算也寫的話，會把別台手機剛調整的蓋回舊的，之後再結算也救不回來
+    ops.push((b) => b.set(ref('peoplePrivate', pid), { ...(reset ? { base, validFrom: base.start } : {}), start: after.start, expiry: after.expiry, ...(extendedAt === undefined ? {} : { extendedAt }) }, { merge: true }));
   }
   for (const m of accounts) {
     if (m.email === OWNER_EMAIL) continue; // 第一位管理員一直有效，規則也不讓改
