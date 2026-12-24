@@ -1,7 +1,7 @@
 // 人員：名單（#/people）、一個人的資料（#/person?id=，沒帶 id 是自己）、登記活動（#/activity）。
 // 真正的權限在 firestore.rules；這裡只是不讓沒有權限的人看到操作按鈕。
 // 寫入都要連線：按鈕標 data-net，離線時停用。
-import { esc, toast, ask, sheet, closeSheet, confirmBox, fmtTime, downloadFile } from '../ui.js';
+import { esc, toast, sheet, closeSheet, confirmBox, fmtTime, downloadFile } from '../ui.js';
 import { icon } from '../icons.js';
 import { kv } from '../db.js';
 import { state as cloud, isAdmin, isStaff, isTrainee, email, myName } from '../cloud.js';
@@ -80,13 +80,18 @@ function showErrors(form, errors) {
     const msg = errors[f.dataset.fld];
     f.classList.toggle('err', !!msg);
     f.querySelector('.err-msg')?.remove();
-    f.querySelector('input, select')?.setAttribute('aria-invalid', String(!!msg));
-    if (msg) f.insertAdjacentHTML('beforeend', `<span class="err-msg" role="alert">${esc(msg)}</span>`);
+    const input = f.querySelector('input, select');
+    const id = `f-${f.dataset.fld}`;
+    const about = [f.querySelector('small') && `${id}-hint`, msg && `${id}-err`].filter(Boolean).join(' ');
+    input.setAttribute('aria-invalid', String(!!msg));
+    if (about) input.setAttribute('aria-describedby', about);
+    else input.removeAttribute('aria-describedby');
+    if (msg) f.insertAdjacentHTML('beforeend', `<span class="err-msg" id="${id}-err" role="alert">${esc(msg)}</span>`);
   }
   form.querySelector('.fld.err input, .fld.err select')?.focus();
   return Object.keys(errors).length > 0;
 }
-const fld = (key, label, input, hint = '') => `<div class="fld" data-fld="${key}"><label for="f-${key}">${label}</label>${input}${hint ? `<small>${hint}</small>` : ''}</div>`;
+const fld = (key, label, input, hint = '') => `<div class="fld" data-fld="${key}"><label for="f-${key}">${label}</label>${hint ? input.replace(/^<\w+/, `$& aria-describedby="f-${key}-hint"`) : input}${hint ? `<small id="f-${key}-hint">${hint}</small>` : ''}</div>`;
 const cohortOptions = (people) => [...new Set(people.map((p) => p.cohort))].filter(Number.isInteger).sort((a, b) => a - b).map((c) => `<option value="${c}">${cohortText(c)}</option>`).join('')
   + (people.some((p) => !Number.isInteger(p.cohort)) ? '<option value="none">期別未填</option>' : '');
 
@@ -224,7 +229,7 @@ async function settleSheet(onDone) {
   const s = sheet('<h2>結算積分與效期</h2><div id="setBody" class="stack"><p class="muted">計算中…</p></div>');
   const body = s.querySelector('#setBody');
   const li = (r, text) => `<li><div style="flex:1;min-width:0"><b>${esc(r.name)}</b> <span class="muted small">${esc(cohortText(r.cohort))}</span><br><span class="small">${text}</span></div></li>`;
-  const fold = (title, items, open) => (items.length ? `<details ${open ? 'open' : ''}><summary>${title}（${items.length} 人）</summary><ul class="member-list">${items.join('')}</ul></details>` : '');
+  const fold = (title, items, open) => (items.length ? `<details class="fold" ${open ? 'open' : ''}><summary>${title}（${items.length} 人）</summary><ul class="member-list">${items.join('')}</ul></details>` : '');
   const show = (rows) => {
     const ok = rows.filter((r) => !r.error);
     const dates = ok.filter((r) => r.before.expiry !== r.after.expiry);
@@ -273,7 +278,7 @@ export const person = {
     const { root, alive, refresh } = page(el);
     if (!allowed(root)) return;
     root.innerHTML = '<p class="muted">讀取中…</p>';
-    const back = '<p class="muted small" style="text-align:center"><a href="#/people">← 人員名單</a></p>';
+    const back = '<a class="btn" href="#/people">← 人員名單</a>';
 
     async function draw() {
       let pid = hashParam('id');
@@ -320,7 +325,7 @@ export const person = {
       root.querySelector('#contactForm')?.addEventListener('submit', saveContact);
       root.querySelector('#pEdit')?.addEventListener('click', () => editSheet(pid, p, again));
       root.querySelector('#pReset')?.addEventListener('click', () => resetSheet(pid, p, priv, points || [], again));
-      for (const b of root.querySelectorAll('[data-void]')) b.onclick = () => doVoid(b, points.find((x) => x.id === b.dataset.void));
+      for (const b of root.querySelectorAll('[data-void]')) b.onclick = () => voidSheet(points.find((x) => x.id === b.dataset.void), again);
     }
     const again = () => alive() && draw();
 
@@ -341,18 +346,6 @@ export const person = {
       }
     }
 
-    async function doVoid(btn, pt) {
-      const why = await ask(`作廢「${pt.name}」的 ${pt.points} 分？`, { ok: '作廢', placeholder: '例如：登記錯人', hint: '請填原因。作廢後不能復原，紀錄會留著；登記錯的話，作廢後再重新登記。' });
-      if (why === null) return;
-      if (!why.trim()) return toast('沒有作廢：請填原因', 4000);
-      try {
-        await busy(btn, '作廢中…', () => voidPoint(pt.id, why));
-        toast('已作廢');
-      } catch (e) {
-        toast(`沒有作廢：${e.message}`, 8000);
-      }
-      again();
-    }
     await draw();
   },
   destroy: leave,
@@ -365,7 +358,7 @@ function statusHtml(s, mine) {
       <dt>這段效期</dt><dd>${esc(s.start)} 到 ${esc(s.expiry)}</dd>
       ${s.periodPoints === null ? '' : `<dt>這段的分數</dt><dd><b>${s.periodPoints} 分</b>${s.next ? '' : s.short ? `，還差 ${s.short} 分` : '，已達標'}</dd>`}
     </dl>
-    ${s.next ? `<p class="banner" style="margin-top:8px">積分有更新，管理員結算後，到期日會變成 ${esc(s.next)}。</p>` : ''}
+    ${s.next ? `<p class="banner note" style="margin-top:8px">積分有更新，管理員結算後，到期日會變成 ${esc(s.next)}。</p>` : ''}
     <p class="muted small" style="margin-top:8px">一段效期內滿 ${NEED} 分，就展延三年，分數重新算。${!s.valid && mine ? '效期過了要恢復資格，請聯絡管理員。' : ''}</p>`;
 }
 
@@ -402,9 +395,9 @@ function pointsHtml(points) {
 }
 
 // 面板裡的表單：送出失敗時留在面板上並顯示原因，成功才關掉
-function formSheet(html, { check, save, done }) {
+function formSheet(html, { check, save, done, ok = '儲存', said = '已儲存', kind = 'primary' }) {
   const s = sheet(`${html.title}<form novalidate>${html.body}<div class="form-msg" aria-live="polite"></div>
-    <div class="btn-row" style="margin-top:14px"><button type="submit" class="btn primary" data-net>儲存</button><button type="button" class="btn" data-cancel>取消</button></div></form>`);
+    <div class="btn-row" style="margin-top:14px"><button type="submit" class="btn ${kind}" data-net>${ok}</button><button type="button" class="btn" data-cancel>取消</button></div></form>`);
   const f = s.querySelector('form');
   s.querySelector('[data-cancel]').onclick = closeSheet;
   f.onsubmit = async (e) => {
@@ -413,16 +406,32 @@ function formSheet(html, { check, save, done }) {
     const msg = f.querySelector('.form-msg');
     msg.innerHTML = '';
     try {
-      await busy(f.querySelector('[type=submit]'), '儲存中…', () => save(f));
+      await busy(f.querySelector('[type=submit]'), `${ok}中…`, () => save(f));
       if (s.isConnected) closeSheet();
-      toast('已儲存');
+      toast(said);
       done();
     } catch (err) {
       msg.innerHTML = errBox(err);
-      if (!s.isConnected) toast(`沒有儲存：${err.message}`, 8000);
+      if (!s.isConnected) toast(`沒有${ok}：${err.message}`, 8000);
     }
   };
   return f;
+}
+
+// 作廢一筆積分：原因必填
+function voidSheet(pt, done) {
+  formSheet(
+    {
+      title: `<h2>作廢「${esc(pt.name)}」的 ${pt.points} 分？</h2>`,
+      body: `<p class="muted">作廢後不能復原，紀錄會留著。登記錯的話，作廢後再重新登記。</p>${fld('reason', '原因（必填）', '<input type="text" id="f-reason" maxlength="200" placeholder="例如：登記錯人">')}`,
+    },
+    {
+      ok: '作廢', said: '已作廢', kind: 'danger-fill void-go',
+      check: (f) => (f.querySelector('#f-reason').value.trim() ? {} : { reason: '請填作廢的原因' }),
+      save: (f) => voidPoint(pt.id, f.querySelector('#f-reason').value),
+      done,
+    }
+  );
 }
 
 function editSheet(pid, p, done) {
@@ -453,7 +462,7 @@ function resetSheet(pid, p, priv, points, done) {
       body: `<p class="muted small">之後會從這一段重新計分。這次調整和原因會留下紀錄。</p>
         ${fld('start', '效期從哪天開始', `<input type="date" id="f-start" value="${esc(priv?.start || '')}">`)}
         ${fld('expiry', '到期日（當天仍有效）', `<input type="date" id="f-expiry" value="${esc(priv?.expiry || '')}">`, '改了開始日，會自動帶入三年後')}
-        <p class="banner" id="resetNote" hidden></p>
+        <p class="banner note" id="resetNote" hidden></p>
         ${fld('reason', '原因（必填）', '<input type="text" id="f-reason" maxlength="200" placeholder="例如：完成複訓，恢復資格">')}`,
     },
     {
@@ -524,6 +533,7 @@ export const activity = {
             <input type="search" id="pickQ" placeholder="搜尋姓名或期別" aria-label="搜尋姓名或期別">
             <select id="pickCohort" aria-label="只看哪一期"><option value="">全部期別</option>${cohortOptions(people)}</select>
           </div>
+          <div id="pickErr" aria-live="polite"></div>
           <div class="pick-list" id="pickList"></div>
         </fieldset>
         <section class="card">
@@ -551,6 +561,7 @@ export const activity = {
     };
     f.querySelector('#pickList').onchange = (e) => {
       picked[e.target.checked ? 'add' : 'delete'](e.target.value);
+      f.querySelector('#pickErr').innerHTML = '';
       sum();
     };
     f.querySelector('#pickQ').oninput = (e) => {
@@ -574,7 +585,12 @@ export const activity = {
       const msg = f.querySelector('#actMsg');
       msg.innerHTML = '';
       if (showErrors(f, activityErrors(a))) return;
-      if (!picked.size) return void (msg.innerHTML = errBox({ message: '請至少勾選一個人' }));
+      if (!picked.size) {
+        f.querySelector('#pickErr').innerHTML = errBox({ message: '請至少勾選一個人' });
+        f.querySelector('#pickList input')?.focus({ preventScroll: true });
+        f.querySelector('#actPick').scrollIntoView({ block: 'start' });
+        return;
+      }
       if (!sent && !(await confirmBox(`登記「${a.name}」？${a.date}，${CATEGORIES[a.category]} ${a.days} 天，${picked.size} 人、每人 ${each(a)} 分。`, { ok: '登記' }))) return;
       const go = f.querySelector('#actGo');
       const sets = f.querySelectorAll('fieldset');
