@@ -94,3 +94,15 @@ export function commonTags(tracks) {
   const same = (pick) => (tracks.length && tracks.every((t) => pick(t) === pick(tracks[0])) ? pick(tracks[0]) : '');
   return { team: same((t) => cleanTeam(t.team)), date: same((t) => cleanDate(t.date)) };
 }
+
+// 切換練習模式會先移除手機上的雲端航跡再重新下載。移除前記下哪些是隱藏的（雲端 id），下載回來才能照舊隱藏。
+// kept：之前記的；tracks：這次要移除的。這次有的以現在的設定為準，沒有的沿用之前記的
+export function keepHidden(kept, tracks) {
+  const out = new Set(kept || []);
+  for (const t of tracks) {
+    if (!t.cloudId) continue;
+    if (t.hidden) out.add(t.cloudId);
+    else out.delete(t.cloudId);
+  }
+  return [...out];
+}

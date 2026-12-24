@@ -21,6 +21,7 @@ import { cloudReachable, prepareSwitch, startSwitch, switchFailed } from './proj
 import { gated, renderGate } from './gate.js';
 import { startTour, openTourMenu } from './tour.js';
 import { toast, confirmBox } from './ui.js';
+import { holdUrls } from './photos.js';
 
 const views = { summary, map, gps, tasks, cases, settings, edit, admin, case: casesettings, list: directory, report, backup };
 const viewEl = document.getElementById('view');
@@ -59,6 +60,30 @@ function renderHeader() {
   }
 }
 
+// 原地重畫時照片要重新讀才畫得出來，會消失一下：先沿用舊畫面的照片區塊，讀到新的再換。
+// 只沿用同一個帳號、同一份資料的；摘要與任務頁還要是同一個案件，不能把別人的照片放到這個案件上
+const PHOTO_BOXES = '[data-photo-for], #subjectPhotos, #scenePhotos, #routePhotos';
+const boxKey = (b) => (b.dataset.photoFor ? `for:${b.dataset.photoFor}` : b.id);
+const photoSource = () => ({ from: cloud.email() && `${cloud.email()}|${cloud.casesRoot()}`, id: app.current?.id });
+let drawnFrom = {};
+function takePhotos() {
+  const now = photoSource();
+  const boxes = new Map();
+  if (!now.from || now.from !== drawnFrom.from) return boxes;
+  for (const b of viewEl.querySelectorAll(PHOTO_BOXES)) {
+    if ((b.dataset.photoFor || now.id === drawnFrom.id) && b.querySelector('img, .sens-cover')) boxes.set(boxKey(b), b);
+  }
+  return boxes;
+}
+const sansSrc = (box) => box.innerHTML.replace(/ src="[^"]*"/g, '');
+function putPhotos(boxes) {
+  for (const b of boxes.size ? viewEl.querySelectorAll(PHOTO_BOXES) : []) {
+    const old = boxes.get(boxKey(b));
+    // 還沒放照片，或放的和舊的一樣（只差圖片網址）：用舊的，已經載入的圖不會閃
+    if (old && old !== b && (!b.querySelector('img, .sens-cover') || sansSrc(b) === sansSrc(old))) b.replaceWith(old);
+  }
+}
+
 let routeSeq = 0;
 async function route({ keepScroll = false } = {}) {
   if (gated()) return; // 測試站的擋頁還在，確認是測試人員後才畫
@@ -66,10 +91,13 @@ async function route({ keepScroll = false } = {}) {
   const y = window.scrollY; // 要在清空畫面前記下，清空後高度變小會被歸零
   const tab = (location.hash.match(/^#\/(\w+)/) || [])[1];
   const name = views[tab] ? tab : 'summary';
-  active?.destroy?.();
   // 背景更新重畫同一頁時不先清空：有些頁面要等讀完資料才畫，先清空會閃一下空白（切換練習模式時會連閃好幾次）。
   // 舊內容留到新內容畫好時一次換掉，所以每一頁的 render 都要整個取代 el 的內容，不能只往後加
   const inPlace = keepScroll && active === views[name];
+  if (inPlace) holdUrls(() => active.destroy?.());
+  else active?.destroy?.();
+  const photos = inPlace ? takePhotos() : new Map();
+  drawnFrom = photoSource();
   if (!inPlace) {
     viewEl.innerHTML = '';
     viewEl.className = '';
@@ -83,7 +111,10 @@ async function route({ keepScroll = false } = {}) {
     viewEl.innerHTML = `<div class="card empty"><p>尚未選擇案件</p><a class="btn primary" href="#/list">選擇案件</a></div>`;
     return;
   }
-  await active.render(viewEl, app);
+  const done = active.render(viewEl, app);
+  putPhotos(photos); // 馬上畫好的頁面；要等資料的頁面在下面再放一次
+  await done;
+  if (seq === routeSeq) putPhotos(photos);
   if (keepScroll && seq === routeSeq) window.scrollTo(0, y); // 等待期間換頁或又重畫了，就不要動捲動位置
 }
 
@@ -202,6 +233,10 @@ const updateGate = () => renderGate({
 });
 window.addEventListener('online', updateGate);
 window.addEventListener('offline', updateGate);
+// 停在同步頁時斷線或連上，卡片上的說明要馬上跟著改
+const redrawSync = () => currentTab() === 'cases' && route({ keepScroll: true });
+window.addEventListener('online', redrawSync);
+window.addEventListener('offline', redrawSync);
 let lastCloud = '';
 let lastRole = cloud.state.role;
 cloud.onChange((s) => {

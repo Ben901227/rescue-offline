@@ -137,12 +137,23 @@ export async function deletePhoto(caseId, id) {
 
 // Bytes → 可顯示的網址（同一張重複使用，換頁時釋放）
 const urls = new Map();
+let holding = false;
+// 同一頁原地重畫時照片還在畫面上，fn（頁面的 destroy）裡的 releaseUrls 先不釋放
+export function holdUrls(fn) {
+  holding = true;
+  try {
+    fn();
+  } finally {
+    holding = false;
+  }
+}
 export function photoUrl(p, which = 'thumb') {
   const key = `${p.id}:${which}`;
   if (!urls.has(key)) urls.set(key, URL.createObjectURL(new Blob([p[which].toUint8Array()], { type: 'image/jpeg' })));
   return urls.get(key);
 }
 export function releaseUrls() {
+  if (holding) return;
   urls.forEach((u) => URL.revokeObjectURL(u));
   urls.clear();
 }
@@ -315,11 +326,16 @@ export function openLightbox(p, list) {
   box.querySelector('.lightbox-close').focus();
 }
 
-// 讓一個容器裡的縮圖可以點開
-export function bindThumbs(container, list) {
+// 讓一個容器裡的縮圖可以點開。照片更新時再呼叫一次換清單，點擊只掛一次（不然會同時打開兩個看圖器）
+const thumbLists = new WeakMap();
+export function bindThumbs(container, photos) {
+  const bound = thumbLists.has(container);
+  thumbLists.set(container, photos);
+  if (bound) return;
   container.addEventListener('click', (e) => {
     const b = e.target.closest('[data-photo]');
     if (!b) return;
+    const list = thumbLists.get(container);
     const p = list.find((x) => x.id === b.dataset.photo);
     if (p) openLightbox(p, list);
   });

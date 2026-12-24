@@ -33,12 +33,22 @@ const matches = (c) => {
   return hay.includes(keyword.toLowerCase());
 };
 
+const NO_COVER = icon('list', { size: 26 });
+// 封面沒變就不重放，照片才不會閃一下
+const covers = new WeakMap();
+function setCover(box, p) {
+  const html = p ? photoImg(p) : NO_COVER;
+  if ((covers.get(box) || NO_COVER) === html) return;
+  covers.set(box, html);
+  box.innerHTML = html;
+}
+
 function cardHtml(c, current) {
   const s = caseStatus(c);
   const days = s === '搜索中' && c.meta.reportDate ? daysSince(c.meta.reportDate) : null;
   return `<article class="card dir-card ${current ? 'current' : ''}">
     <button type="button" class="dir-main" data-open="${esc(c.id)}" aria-label="打開「${esc(c.meta.name)}」">
-      <span class="dir-photo" data-photo-for="${esc(c.id)}">${icon('list', { size: 26 })}</span>
+      <span class="dir-photo" data-photo-for="${esc(c.id)}">${NO_COVER}</span>
       <span class="dir-text">
         <span class="dir-title"><b>${esc(c.meta.name)}</b> <span class="chip ${s === '已尋獲' ? 'ok' : s === '搜索中' ? '' : 'muted'}">${esc(s)}</span>${current ? ' <span class="chip muted">目前</span>' : ''}</span>
         ${c.meta.title && c.meta.title !== c.meta.name ? `<span class="small">${esc(c.meta.title)}</span>` : ''}
@@ -86,7 +96,7 @@ export async function render(el, app) {
       if (c._sync?.source !== 'cloud') continue;
       const p = (await listPhotos(c.id)).find((x) => x.kind === 'subject');
       const box = list.querySelector(`[data-photo-for="${CSS.escape(c.id)}"]`);
-      if (p && box) box.innerHTML = photoImg(p);
+      if (box) setCover(box, p);
     }
   }
 
