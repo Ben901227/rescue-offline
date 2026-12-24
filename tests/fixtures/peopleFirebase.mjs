@@ -6,20 +6,26 @@ import * as fake from './fakeFirebase.mjs';
 export * from './fakeFirebase.mjs';
 
 export const batches = []; // 每一批送出幾筆
+// queue：送出後連線斷了，手機先當成寫好並排隊；之後連上時 'accept' 會送到、'reject' 被規則拒絕、'stuck' 一直連不上
+// cache：手機離線，單筆資料只讀得到快取，沒有的會丟錯
 // deny：下一批被拒絕；hang：一直等不到回應；down：讀不到伺服器；onCommit：每一批送出前先執行
-export const net = { deny: false, hang: false, down: false, onCommit: null };
+export const net = { deny: false, hang: false, down: false, onCommit: null, queue: null, cache: false };
+let queued = null; // 排隊中的寫入送出之前，雲端原本的樣子
 export const resetNet = () => {
-  Object.assign(net, { deny: false, hang: false, down: false, onCommit: null });
+  Object.assign(net, { deny: false, hang: false, down: false, onCommit: null, queue: null, cache: false });
+  queued = null;
   batches.length = 0;
 };
 const err = (code) => Object.assign(new Error(code), { code });
 
 export const where = (field, op, value) => ({ field, op, value });
 export const query = (ref, ...conds) => ({ ...ref, conds: [...(ref.conds || []), ...conds.filter((c) => c?.field)] });
+const all = () => new Map(['people', 'peoplePrivate', 'activities', 'points', 'audit', 'members'].flatMap((c) => fake.remote.ids(c).map((id) => [`${c}/${id}`, fake.remote.get(`${c}/${id}`)])));
+const meta = (fromCache) => ({ fromCache, hasPendingWrites: !!queued });
 export async function getDocs(ref) {
   const snap = await fake.getDocs(ref);
   const docs = snap.docs.filter((d) => (ref.conds || []).every((c) => d.data()[c.field] === c.value));
-  return { ...snap, docs, size: docs.length, empty: !docs.length };
+  return { ...snap, docs, size: docs.length, empty: !docs.length, metadata: meta(snap.metadata.fromCache) };
 }
 export async function getDocsFromServer(ref) {
   if (net.down) throw err('unavailable');
@@ -27,7 +33,22 @@ export async function getDocsFromServer(ref) {
 }
 export async function getDocFromServer(ref) {
   if (net.down) throw err('unavailable');
-  return fake.getDocFromServer(ref);
+  return { ...(await fake.getDocFromServer(ref)), metadata: meta(false) };
+}
+export async function getDoc(ref) {
+  const snap = await fake.getDoc(ref);
+  if (net.cache && !snap.exists()) throw err('unavailable'); // 和真的一樣：離線讀沒有快取的文件會失敗
+  return { ...snap, metadata: meta(net.cache) };
+}
+export async function waitForPendingWrites() {
+  if (!queued) return;
+  if (net.queue === 'stuck') return new Promise(() => {});
+  if (net.queue === 'reject') {
+    for (const p of all().keys()) if (!queued.has(p)) fake.remote.deleteQuiet(p);
+    for (const [p, d] of queued) fake.remote.setQuiet(p, d);
+  }
+  queued = null;
+  net.queue = null;
 }
 // 假 Firestore 的 updateDoc 只收「欄位, 值, …」，這裡補上物件的寫法
 const pairs = (args) => (args.length === 1 ? Object.entries(args[0]).flat() : args);
@@ -46,7 +67,12 @@ export function writeBatch() {
       await net.onCommit?.(batches.length);
       if (net.hang) return new Promise(() => {});
       if (net.deny) throw err('permission-denied');
+      const before = net.queue && all();
       await real.commit();
+      if (before) {
+        queued = before;
+        return new Promise(() => {});
+      }
     },
   };
   return batch;

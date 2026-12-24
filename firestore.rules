@@ -93,10 +93,20 @@ service cloud.firestore {
     }
 
     // 活動與積分：幹部以上登記。登記人、時間由規則核對，不能造假；之後不能改也不能刪，積分只能作廢
+    function leapYear(y) { return y % 4 == 0 && (y % 100 != 0 || y % 400 == 0); }
+    // 每天幾分，和 js/lib/points.js 的 RATES 相同
+    function rateOf(category) {
+      return {'mission': 2, 'official': 2, 'coach': 3, 'assistant': 2, 'follow': 1, 'retrain': 1, 'support': 1}[category];
+    }
+    // 積分要和它的活動完全對得上。活動可以在同一批寫入
+    function sameWork(d, a) {
+      return d.name == a.name && d.date == a.date && d.category == a.category && d.days == a.days;
+    }
     function okWork(d) {
       return d.by == myEmail() && d.at == request.time
         && d.name is string && d.name.size() > 0 && d.name.size() <= 100
-        && d.date is string && d.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && d.date is string && d.date.matches('^[0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8])|02-29)$')
+        && (!d.date.matches('^.*-02-29$') || leapYear(int(d.date[0:4])))
         && d.category in ['mission', 'official', 'coach', 'assistant', 'follow', 'retrain', 'support']
         && d.days is int && d.days > 0 && d.days <= 60;
     }
@@ -113,8 +123,9 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['personId', 'activityId', 'name', 'date', 'category', 'days', 'points', 'by', 'at', 'changedAt'])
         && okWork(request.resource.data)
         && pointId == request.resource.data.activityId + '_' + request.resource.data.personId
-        && request.resource.data.points is number
-        && request.resource.data.points > 0 && request.resource.data.points <= 200
+        && request.resource.data.points == request.resource.data.days * rateOf(request.resource.data.category)
+        && existsAfter(/databases/$(database)/documents/activities/$(request.resource.data.activityId))
+        && sameWork(request.resource.data, getAfter(/databases/$(database)/documents/activities/$(request.resource.data.activityId)).data)
         && request.resource.data.changedAt == request.time;
       // 作廢：只能一次，不能復原。後端靠 changedAt 找出要重算的人，所以一定要是伺服器時間
       allow update: if isStaff()

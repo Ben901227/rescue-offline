@@ -5,7 +5,7 @@ import { esc, toast, sheet, closeSheet, confirmBox, fmtTime, downloadFile } from
 import { icon } from '../icons.js';
 import { kv } from '../db.js';
 import { state as cloud, isAdmin, isStaff, isTrainee, email, myName } from '../cloud.js';
-import { listPeople, listActivities, getPerson, myPid, staleSince, saveMyContact, savePerson, resetValidity, addActivity, newActivityId, voidPoint, settleAll, exportPeople } from '../people.js';
+import { listPeople, listActivities, getPerson, myPid, staleSince, hasPending, saveMyContact, savePerson, resetValidity, addActivity, newActivityId, voidPoint, settleAll, exportPeople } from '../people.js';
 import { RATES, addYears, settle } from '../lib/points.js';
 import { CATEGORIES, MAX_DAYS, NEED, cohortText, peopleRows, contactErrors, activityErrors, myStatus, noticeFor, todayTW } from '../lib/roster.js';
 
@@ -46,7 +46,8 @@ function leave() {
 }
 const OFFLINE = `<p class="banner" role="status" data-offline hidden>目前離線，只能看，不能登記或修改。</p>`;
 // 畫面上是手機裡的舊資料時，說明是什麼時候的
-const staleHtml = (what) => (staleSince(what) ? `<p class="muted small" role="status">這是 ${esc(fmtTime(new Date(staleSince(what))))} 讀到的內容，連上網路後重新打開才會更新。</p>` : '');
+const staleHtml = (what) => (staleSince(what) ? `<p class="muted small" role="status">這是 ${esc(fmtTime(new Date(staleSince(what))))} 讀到的內容，連上網路後重新打開才會更新。</p>` : '')
+  + (hasPending(what) ? '<p class="banner note" role="status">有內容還沒送到雲端，不一定會成功。請到訊號好的地方等一下，再重新打開這一頁確認。</p>' : '');
 
 // 沒登入、學員、還在確認身分：畫說明，回傳 false
 function allowed(root, staffOnly = false) {
@@ -250,26 +251,34 @@ async function settleSheet(onDone) {
     return;
   }
   if (!s.isConnected) return;
-  const n = rows.filter((r) => !r.error).length;
-  body.innerHTML = `<p>${n ? `有 <b>${n} 人</b>會改變。看過沒問題，再按最下面的按鈕。` : '沒有人需要更新，現在的分數和效期都是最新的。'}</p>${show(rows)}<div id="setMsg" aria-live="polite"></div>
+  // 顯示預覽。note：為什麼要重看一次
+  function preview(rows, note = '') {
+    const n = rows.filter((r) => !r.error).length;
+    body.innerHTML = `${note}<p>${n ? `有 <b>${n} 人</b>會改變。看過沒問題，再按最下面的按鈕。` : '沒有人需要更新，現在的分數和效期都是最新的。'}</p>${show(rows)}<div id="setMsg" aria-live="polite"></div>
     <div class="btn-row">${n ? `<button type="button" class="btn primary" id="setGo" data-net>確定結算（${n} 人）</button>` : ''}<button type="button" class="btn" id="setClose">${n ? '先不要' : '關閉'}</button></div>`;
-  body.querySelector('#setClose').onclick = closeSheet;
-  const go = body.querySelector('#setGo');
-  if (go) go.onclick = async () => {
+    body.querySelector('#setClose').onclick = closeSheet;
+    const go = body.querySelector('#setGo');
+    if (go) go.onclick = () => write(go, rows);
+  }
+  async function write(go, seen) {
     const msg = body.querySelector('#setMsg');
     msg.innerHTML = '';
     try {
-      const wrote = await busy(go, '寫入中，請不要關掉…', () => settleAll({ write: true }));
+      const wrote = await busy(go, '寫入中，請不要關掉…', () => settleAll({ write: true, seen }));
       if (s.isConnected) {
         body.innerHTML = `<p><b>已結算 ${wrote.filter((r) => !r.error).length} 人。</b></p>${show(wrote)}<div class="btn-row"><button type="button" class="btn" id="setClose">關閉</button></div>`;
         body.querySelector('#setClose').onclick = closeSheet;
       } else toast('已結算完成');
     } catch (e) {
-      msg.innerHTML = errBox(e);
+      if (e.code === 'changed') {
+        preview(e.rows, errBox(e));
+        s.scrollTop = 0;
+      } else msg.innerHTML = errBox(e);
       if (!s.isConnected) toast(`結算沒有完成：${e.message}`, 8000);
     }
     onDone();
-  };
+  }
+  preview(rows);
 }
 
 // ---------- 一個人的資料 ----------
@@ -285,7 +294,10 @@ export const person = {
       let mine;
       let data;
       try {
-        const me = await myPid();
+        const me = await myPid().catch((e) => {
+          if (pid) return null; // 離線查不到自己的編號，還是可以看別人的
+          throw e;
+        });
         pid ||= me;
         mine = pid !== null && pid === me;
         data = pid && (await getPerson(pid));
@@ -448,7 +460,7 @@ function editSheet(pid, p, done) {
         const v = get(f);
         return { ...(v.name.trim() ? {} : { name: '請填姓名' }), ...(v.cohort === null || (Number.isInteger(v.cohort) && v.cohort >= 0) ? {} : { cohort: '請填數字，例如 3' }) };
       },
-      save: (f) => savePerson(pid, get(f)),
+      save: (f) => savePerson(pid, get(f), { name: p.name, cohort: p.cohort, note: p.note }),
       done,
     }
   );
@@ -621,9 +633,9 @@ export const activity = {
       try {
         const acts = (await listActivities()).sort((a, b) => (b.at || '').localeCompare(a.at || '')).slice(0, 10);
         if (!alive()) return;
-        box.innerHTML = acts.length
+        box.innerHTML = staleHtml('activities') + (acts.length
           ? `<ul class="member-list">${acts.map((a) => `<li><div style="flex:1;min-width:0"><b>${esc(a.name)}</b><br><span class="muted small">${esc(a.date)}・${esc(CATEGORIES[a.category] || a.category)}・${a.days} 天・${esc((a.by || '').split('@')[0])} 登記</span></div></li>`).join('')}</ul>`
-          : '<p class="muted">還沒有活動。</p>';
+          : '<p class="muted">還沒有活動。</p>');
       } catch (e) {
         if (alive()) box.innerHTML = `<p class="muted">${esc(e.message)}</p>`;
       }

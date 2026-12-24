@@ -280,3 +280,125 @@ test('resetValidity：原因必填；從新的效期重算，帳號期限一起�
   assert.deepEqual([a.action, a.target, a.detail.reason], ['validity.reset', 'p1', '恢復資格']);
   assert.deepEqual(a.detail.before, { start: '2025-01-01', expiry: '2028-01-01' });
 });
+
+// ---------- 逾時後還在手機排隊的寫入 ----------
+// 送出後斷線，等 15 秒逾時。how：之後連上時這一批的結果
+async function timedOut(t, how, run) {
+  net.queue = how;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const got = assert.rejects(run(), (e) => e.code === 'timeout');
+  for (let i = 0; i < 50; i++) await Promise.resolve();
+  await new Promise((r) => setImmediate(r));
+  t.mock.timers.tick(15000);
+  await got;
+  t.mock.timers.reset();
+}
+
+test('addActivity：逾時後排隊的寫入被規則拒絕，重送時不能說已登記', async (t) => {
+  await signIn(STAFF);
+  const id = people.newActivityId();
+  await timedOut(t, 'reject', () => people.addActivity({ id, ...act }, ['p1']));
+  net.deny = true;
+  await assert.rejects(people.addActivity({ id, ...act }, ['p1']), /沒有權限/);
+  assert.deepEqual(remote.ids('activities'), []);
+});
+
+test('addActivity：逾時後排隊的寫入其實有送到，重送不會重複', async (t) => {
+  await signIn(STAFF);
+  const id = people.newActivityId();
+  await timedOut(t, 'accept', () => people.addActivity({ id, ...act }, ['p1']));
+  await people.addActivity({ id, ...act }, ['p1']);
+  assert.deepEqual(remote.ids('activities'), [id]);
+  assert.deepEqual(remote.ids('points'), [`${id}_p1`]);
+  assert.equal(batches.length, 1);
+});
+
+test('上一次的寫入一直送不出去時，不再送新的，也不說成功', async (t) => {
+  addPoint('a1_p1', 'p1', 12);
+  await signIn(OWNER_EMAIL);
+  await timedOut(t, 'stuck', () => people.settleAll({ write: true }));
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const got = assert.rejects(people.settleAll({ write: false }), (e) => e.code === 'timeout' && /上一次/.test(e.message));
+  await new Promise((r) => setImmediate(r));
+  t.mock.timers.tick(15000);
+  await got;
+});
+
+test('listActivities：有還沒送到雲端的內容時，hasPending 會說', async (t) => {
+  await signIn(STAFF);
+  await people.listActivities();
+  assert.equal(people.hasPending('activities'), false);
+  await timedOut(t, 'accept', () => people.addActivity(act, ['p1']));
+  await people.listActivities();
+  assert.equal(people.hasPending('activities'), true);
+});
+
+test('settleAll：送出前別人剛調整效期，不會蓋掉調整的內容，再結算一次就正確', async () => {
+  addPoint('a1_p1', 'p1', 12);
+  await signIn(OWNER_EMAIL);
+  const base = { start: '2026-06-01', expiry: '2029-06-01', reason: '恢復資格' };
+  net.onCommit = (n) => n === 1 && remote.set('peoplePrivate/p1', { ...remote.get('peoplePrivate/p1'), base, start: base.start, expiry: base.expiry });
+  await people.settleAll({ write: true });
+  assert.deepEqual(remote.get('peoplePrivate/p1').base, base);
+  await people.settleAll({ write: true });
+  assert.equal(remote.get('peoplePrivate/p1').expiry, '2029-06-01');
+  assert.equal(new Date(remote.get(`members/${MEMBER}`).validUntil).toISOString(), '2029-06-01T16:00:00.000Z');
+});
+
+test('settleAll：和預覽時看到的不同就不寫，回傳新的內容讓人重看', async () => {
+  addPoint('a1_p1', 'p1', 3);
+  await signIn(OWNER_EMAIL);
+  const seen = await people.settleAll({ write: false });
+  addPoint('a2_p2', 'p2', 12);
+  await assert.rejects(people.settleAll({ write: true, seen }), (e) => e.code === 'changed' && e.rows.some((r) => r.pid === 'p2'));
+  assert.deepEqual(writes(), []);
+  await people.settleAll({ write: true, seen: await people.settleAll({ write: false }) });
+  assert.equal(remote.get('people/p2').points, 12);
+});
+
+test('savePerson：只改有動的欄位；同一欄別人剛改過就先擋下', async () => {
+  await signIn(OWNER_EMAIL);
+  const was = { name: '王小明', cohort: 3, note: '' };
+  remote.set('people/p1', { ...remote.get('people/p1'), note: '三期幹部' });
+  await people.savePerson('p1', { ...was, name: '王大明' }, was);
+  assert.deepEqual([remote.get('people/p1').name, remote.get('people/p1').note], ['王大明', '三期幹部']);
+  await assert.rejects(people.savePerson('p1', { ...was, note: '教練' }, was), /別人剛改過/);
+  assert.equal(remote.get('people/p1').note, '三期幹部');
+});
+
+test('離線：沒有成員文件的管理員，看過的個人頁還是打得開', async () => {
+  await signIn(OWNER_EMAIL);
+  remote.delete('peoplePrivate/p3');
+  await people.getPerson('p1');
+  await people.getPerson('p3');
+  net.cache = true;
+  cachedCols.add('points');
+  assert.equal(await people.myPid(), null);
+  assert.equal((await people.getPerson('p1')).person.name, '王小明');
+  assert.equal((await people.getPerson('p3')).priv, null);
+  await assert.rejects(people.getPerson('p2'), /還沒有下載過/);
+});
+
+test('離線：從沒連過線時，myPid 說得出原因，不是英文錯誤', async () => {
+  await signIn(OWNER_EMAIL);
+  net.cache = true;
+  await assert.rejects(people.myPid(), /還沒有下載過/);
+});
+
+test('離線：過期的隊員仍看得到自己的效期，讀不到的積分不會當成 0 分', async () => {
+  await signIn(MEMBER);
+  await people.getPerson('p1');
+  net.cache = true;
+  cachedCols.add('points');
+  remote.deleteQuiet('people/p1'); // 過期的人快取裡沒有名冊
+  const { person, priv, points } = await people.getPerson('p1');
+  assert.deepEqual([person, priv.expiry, points], [null, '2028-01-01', null]);
+});
+
+test('listPeople：快取被清空後離線，不要說名冊是空的', async () => {
+  await signIn(STAFF);
+  await people.listPeople();
+  for (const p of ['p1', 'p2', 'p3']) remote.delete(`people/${p}`);
+  cachedCols.add('people');
+  await assert.rejects(people.listPeople(), /還沒有下載過/);
+});

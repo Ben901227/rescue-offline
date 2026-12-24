@@ -11,7 +11,7 @@ import { RATES, settle } from './lib/points.js';
 import { byCohort, contactErrors, activityErrors, validUntilOf, exportSheets } from './lib/roster.js';
 import { buildXlsx } from './lib/xlsx.js';
 import {
-  doc, collection, query, where, getDoc, getDocs, getDocFromServer, getDocsFromServer, updateDoc, writeBatch, serverTimestamp, deleteField,
+  doc, collection, query, where, getDoc, getDocs, getDocFromServer, getDocsFromServer, updateDoc, writeBatch, serverTimestamp, deleteField, waitForPendingWrites,
 } from '../vendor/firebase/firebase.js';
 
 const MAX_OPS = 500; // Firestore 一批最多幾筆
@@ -36,19 +36,25 @@ function explain(e) {
 const READ_KEY = 'peopleRead:';
 const readKey = (what) => `${READ_KEY}${email()}:${what}`;
 const stale = new Map();
+const pending = new Set(); // 哪幾份裡面有還沒送到雲端的內容
 window.addEventListener('cloud-signout', async () => {
   stale.clear();
+  pending.clear();
   for (const k of await local.keys('kv')) if (String(k).startsWith(READ_KEY)) await kv.del(k);
 });
 
 // 畫面上這一份是手機上的舊資料時，回傳上次讀到的時間（ISO）；剛從伺服器讀到的是 null。what：'people'、'activities' 或人員編號
 export const staleSince = (what) => stale.get(what) ?? null;
+// 剛讀到的這一份裡，有這支手機還沒送到雲端的修改（之後可能被拒絕，不能當成存好了）
+export const hasPending = (what) => pending.has(what);
 
 // snaps：剛讀到的結果。有任何一份來自手機快取就算舊的；以前沒有完整讀過就不能用，不然會把「沒下載」看成「沒有」
+const NOT_YET = '這一頁還沒有下載過，請連上網路再打開。';
 async function noteRead(what, snaps) {
+  pending[snaps.some((s) => s?.metadata?.hasPendingWrites) ? 'add' : 'delete'](what);
   if (snaps.some((s) => s?.metadata?.fromCache)) {
     const at = await kv.get(readKey(what));
-    if (!at) throw fail('這一頁還沒有下載過，請連上網路再打開。', 'offline');
+    if (!at) throw fail(NOT_YET, 'offline');
     stale.set(what, at);
   } else {
     stale.delete(what);
@@ -60,7 +66,7 @@ async function reading(fn) {
     return await fn();
   } catch (e) {
     if (e.code === 'permission-denied') throw fail('沒有權限讀取。', e.code);
-    if (e.code === 'unavailable') throw fail('這一頁還沒有下載過，請連上網路再打開。', 'offline');
+    if (e.code === 'unavailable') throw fail(NOT_YET, 'offline');
     throw e;
   }
 }
@@ -87,6 +93,8 @@ const byDateDesc = (a, b) => (b.date || '').localeCompare(a.date || '') || (b.at
 export const listPeople = () =>
   reading(async () => {
     const snap = await getDocs(col('people'));
+    // 被移出名單又加回來時，手機上的資料清空了但讀取時間還在：快取是空的就當作沒下載過
+    if (snap.metadata.fromCache && !snap.docs.length) throw fail(NOT_YET, 'offline');
     await noteRead('people', [snap]);
     return snap.docs.map(personOf).sort(byCohort);
   });
@@ -99,33 +107,50 @@ export const listActivities = () =>
     return snap.docs.map(activityOf).sort(byDateDesc);
   });
 
-// 自己的人員編號；帳號還沒連到名冊就是 null
+// 自己的人員編號；帳號還沒連到名冊就是 null。離線時用上次記下的，從來沒查過就丟錯
 export async function myPid() {
   if (!email()) return null;
-  const snap = await getDoc(ref('members', email()));
-  return (snap.exists() && snap.data().personId) || null;
+  const key = readKey('@me');
+  let snap;
+  try {
+    snap = await getDoc(ref('members', email()));
+  } catch (e) {
+    const old = e.code === 'unavailable' && (await kv.get(key));
+    if (old) return old.pid;
+    throw e.code === 'unavailable' ? fail(NOT_YET, 'offline') : e;
+  }
+  const pid = (snap.exists() && snap.data().personId) || null;
+  await kv.set(key, { pid });
+  return pid;
 }
+// 離線時讀手機上沒有的文件會失敗，當成「快取裡沒有」。以前有沒有完整讀過由 noteRead 判斷
+const cachedDoc = (r) =>
+  getDoc(r).catch((e) => {
+    if (e.code !== 'unavailable') throw e;
+    return { exists: () => false, metadata: { fromCache: true } };
+  });
 
 // 一個人的資料：{ person, priv, points }。
 //   priv（效期、電話）只有本人和幹部以上讀得到，其他人是 null
 //   過期的人仍看得到自己的 priv，但讀不到 people 和 points，這兩個會是 null
 export const getPerson = (pid) =>
   reading(async () => {
-    const mine = (await myPid()) === pid;
+    const mine = (await myPid().catch(() => null)) === pid;
     const orNull = (p) => p.catch((e) => {
       if (mine && e.code === 'permission-denied') return null;
       throw e;
     });
     const [person, points, priv] = await Promise.all([
-      orNull(getDoc(ref('people', pid))),
+      orNull(cachedDoc(ref('people', pid))),
       orNull(getDocs(query(col('points'), where('personId', '==', pid)))),
-      mine || isStaff() ? getDoc(ref('peoplePrivate', pid)) : null,
+      mine || isStaff() ? cachedDoc(ref('peoplePrivate', pid)) : null,
     ]);
     await noteRead(pid, [person, points, priv]);
     return {
       person: person?.exists() ? personOf(person) : null,
       priv: priv?.exists() ? privOf(priv) : null,
-      points: points && points.docs.map(pointOf).sort(byDateDesc),
+      // 自己的名冊資料不在快取裡，表示效期過了讀不到；積分也一樣，不能當成 0 分
+      points: points && !(mine && person?.metadata.fromCache && !person.exists()) ? points.docs.map(pointOf).sort(byDateDesc) : null,
     };
   });
 
@@ -133,10 +158,18 @@ export const getPerson = (pid) =>
 const needNet = () => {
   if (!navigator.onLine) throw fail('目前離線，沒有送出。連上網路後再按一次。', 'offline');
 };
-// 要改資料之前先讀伺服器上最新的，不能用手機快取
+// 要改資料之前先讀伺服器上最新的，不能用手機快取。
+// 讀到的會疊上這支手機還在排隊的寫入（上次逾時的），那些可能被拒絕：等它們有結果後再讀一次
 async function fresh(get) {
   needNet();
   try {
+    const got = await get();
+    if (![got].flat().some((s) => s?.metadata?.hasPendingWrites)) return got;
+    let timer;
+    const late = new Promise((_, rej) => {
+      timer = setTimeout(() => rej(fail('上一次送出的內容還在等雲端確認。請到訊號好的地方等一下，再試一次。', 'timeout')), WAIT);
+    });
+    await Promise.race([waitForPendingWrites(fs), late]).finally(() => clearTimeout(timer));
     return await get();
   } catch (e) {
     throw explain(e);
@@ -185,14 +218,19 @@ export async function saveMyContact(input) {
 }
 
 const basics = ({ name = '', cohort = null, note = '' }) => ({ name, cohort, note });
-// 管理員：改姓名、期別、備註
-export async function savePerson(pid, input) {
+// 管理員：改姓名、期別、備註。was 是表單打開時的內容：只寫有改的欄位，同一欄別人剛改過就先擋下
+export async function savePerson(pid, input, was = null) {
   const after = { name: String(input.name ?? '').trim(), cohort: input.cohort ?? null, note: String(input.note ?? '').trim() };
   if (!after.name || after.name.length > 60) throw fail('請填姓名，最多 60 個字');
   if (after.cohort !== null && !(Number.isInteger(after.cohort) && after.cohort >= 0)) throw fail('期別要是數字');
   const cur = await fresh(() => getDocFromServer(ref('people', pid)));
   if (!cur.exists()) throw fail('名冊上找不到這個人');
-  await sendOps([(b) => b.update(ref('people', pid), { ...after, updatedAt: serverTimestamp() }), audit('person.save', pid, { before: basics(cur.data()), after })], '修改名冊');
+  const before = basics(cur.data());
+  const keys = Object.keys(after).filter((k) => after[k] !== (was || before)[k]);
+  if (was && keys.some((k) => before[k] !== was[k])) throw fail('別人剛改過這個人的資料，沒有儲存。請關掉這個視窗、重新打開這一頁再改。');
+  if (!keys.length) return;
+  const change = Object.fromEntries(keys.map((k) => [k, after[k]]));
+  await sendOps([(b) => b.update(ref('people', pid), { ...change, updatedAt: serverTimestamp() }), audit('person.save', pid, { before, after: { ...before, ...change } })], '修改名冊');
 }
 
 // 一次登記用的編號。畫面在第一次送出前先取好，重送時用同一個，才不會登記成兩場
@@ -257,13 +295,15 @@ function recompute({ pid, person, priv, points, accounts, base = priv?.base }) {
   const before = { start: priv?.start ?? null, expiry: priv?.expiry ?? null, points: person.points || 0, periodPoints: person.periodPoints || 0 };
   const after = { start: s.start, expiry: s.expiry, points: s.total, periodPoints: s.periodPoints };
   const until = validUntilOf(s.expiry);
+  const reset = base !== priv?.base;
   const ops = [];
   if (before.points !== after.points || before.periodPoints !== after.periodPoints) ops.push((b) => b.update(ref('people', pid), { points: after.points, periodPoints: after.periodPoints, updatedAt: serverTimestamp() }));
-  if (before.start !== after.start || before.expiry !== after.expiry || base !== priv?.base) {
+  if (before.start !== after.start || before.expiry !== after.expiry || reset) {
     // extendedAt：因為積分而展延的時間，提醒本人用；效期縮回來就拿掉
     const later = before.expiry && after.expiry > before.expiry;
     const extendedAt = later && s.extended ? serverTimestamp() : before.expiry === after.expiry ? undefined : deleteField();
-    ops.push((b) => b.set(ref('peoplePrivate', pid), { base, start: after.start, expiry: after.expiry, ...(extendedAt === undefined ? {} : { extendedAt }) }, { merge: true }));
+    // base 只有調整效期時才寫。結算也寫的話，會把別台手機剛調整的蓋回舊的，之後再結算也救不回來
+    ops.push((b) => b.set(ref('peoplePrivate', pid), { ...(reset ? { base } : {}), start: after.start, expiry: after.expiry, ...(extendedAt === undefined ? {} : { extendedAt }) }, { merge: true }));
   }
   for (const m of accounts) {
     if (m.email === OWNER_EMAIL) continue; // 第一位管理員一直有效，規則也不讓改
@@ -298,8 +338,9 @@ export async function resetValidity(pid, { start, expiry, reason }) {
 }
 
 // 管理員：依積分重算每個人的總分與效期。write: false 只預覽，不寫任何東西。
+// seen：畫面上預覽的內容。重算後不一樣就不寫，丟出 code 'changed' 並附上新的 rows，讓人重看一次。
 // 回傳有變動的人 [{ pid, name, cohort, before, after }]；資料不完整算不出來的是 { pid, name, cohort, error }
-export async function settleAll({ write }) {
+export async function settleAll({ write, seen }) {
   const [people, privs, points, members] = await fresh(() => Promise.all(['people', 'peoplePrivate', 'points', 'members'].map((c) => getDocsFromServer(col(c)))));
   const privBy = new Map(privs.docs.map((d) => [d.id, privOf(d)]));
   const pointsBy = group(points.docs.map(pointOf), (p) => p.personId);
@@ -316,6 +357,7 @@ export async function settleAll({ write }) {
       rows.push({ pid, name, cohort, error: e.message });
     }
   }
+  if (write && seen && JSON.stringify(seen) !== JSON.stringify(rows)) throw Object.assign(fail('剛才又有人登記或修改，內容和你看到的不同，還沒有寫入。請重新看一次再確定。', 'changed'), { rows });
   if (!write || !jobs.length) return rows;
   // 同一個人的修改一定在同一批；每一批各附一筆操作紀錄
   const packs = [];

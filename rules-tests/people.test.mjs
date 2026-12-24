@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
 import { doc, getDoc, getDocs, collection, query, where, setDoc, updateDoc, deleteDoc, deleteField, writeBatch, serverTimestamp, Timestamp } from 'firebase/firestore';
+import { RATES } from '../js/lib/points.js';
 
 const OWNER = 'ben901227@gmail.com';
 const ADMIN = 'admin2@example.com';
@@ -55,6 +56,7 @@ beforeEach(async () => {
       await setDoc(ref(db, `insurance/${pid}`), { birthday: '1990-01-01' });
     }
     await setDoc(ref(db, 'activities/a1'), { ...activity(STAFF), at: at(-DAY) });
+    await setDoc(ref(db, 'activities/a2'), { ...activity(STAFF), at: at(-DAY) });
     await setDoc(ref(db, 'points/a1_p-valid'), { ...point(STAFF, { activityId: 'a1' }), at: at(-DAY), changedAt: at(-DAY) });
     await setDoc(ref(db, 'audit/x1'), { ...audit(ADMIN), at: at(-DAY) });
   });
@@ -138,8 +140,9 @@ test('insurance：本人和保險承辦人讀得到；幹部、其他管理員�
 
 test('activities：幹部以上能新增，登記人和時間不能造假；之後不能改也不能刪', async () => {
   for (const who of [OWNER, ADMIN, STAFF]) await assertSucceeds(setDoc(ref(as(who), `activities/n-${who.length}-${who[0]}`), activity(who)));
+  await assertSucceeds(setDoc(ref(as(STAFF), 'activities/leap'), activity(STAFF, { date: '2028-02-29' })));
   for (const who of [VALID, LAPSED, TRAINEE, STRANGER]) await assertFails(setDoc(ref(as(who), 'activities/n'), activity(who)));
-  for (const bad of [{ by: ADMIN }, { at: at(-DAY) }, { name: '' }, { date: '2026/10/10' }, { category: 'party' }, { days: 0 }, { days: '2' }, { extra: 1 }]) await assertFails(setDoc(ref(as(STAFF), 'activities/n'), activity(STAFF, bad)));
+  for (const bad of [{ by: ADMIN }, { at: at(-DAY) }, { name: '' }, { date: '2026/10/10' }, { date: '2026-99-99' }, { date: '2026-02-30' }, { date: '2026-04-31' }, { date: '2027-02-29' }, { date: '2026-00-10' }, { category: 'party' }, { days: 0 }, { days: '2' }, { extra: 1 }]) await assertFails(setDoc(ref(as(STAFF), 'activities/n'), activity(STAFF, bad)));
   for (const who of [STAFF, ADMIN]) {
     await assertFails(updateDoc(ref(as(who), 'activities/a1'), { days: 5 }));
     await assertFails(deleteDoc(ref(as(who), 'activities/a1')));
@@ -152,10 +155,19 @@ test('points：幹部以上能新增；編號要對、登記人和 changedAt 不
     await assertSucceeds(setDoc(ref(as(who), `points/a2_${pid}`), point(who, { personId: pid })));
   }
   for (const who of [VALID, LAPSED, TRAINEE, STRANGER]) await assertFails(setDoc(ref(as(who), 'points/a2_p-valid'), point(who)));
-  for (const bad of [{ by: ADMIN }, { changedAt: at(-DAY) }, { changedAt: deleteField }, { at: at(-DAY) }, { personId: 'p-other' }, { points: 0 }, { points: '2' }, { points: 9999 }, { category: 'party' }, { voidedAt: serverTimestamp() }]) {
+  for (const bad of [{ by: ADMIN }, { changedAt: at(-DAY) }, { changedAt: deleteField }, { at: at(-DAY) }, { personId: 'p-other' }, { points: 0 }, { points: '2' }, { points: 9999 }, { points: 200 }, { points: 3 }, { category: 'party' }, { days: 5, points: 5 }, { category: 'coach', points: 6 }, { date: '2026-10-11' }, { name: '別的活動' }, { activityId: 'nope' }, { voidedAt: serverTimestamp() }]) {
     const data = point(STAFF, bad);
     if (bad.changedAt === deleteField) delete data.changedAt;
     await assertFails(setDoc(ref(as(STAFF), 'points/a2_p-valid'), data));
+  }
+});
+
+test('points：七種類別都能登記，分數要等於類別分數乘天數', async () => {
+  for (const [category, rate] of Object.entries(RATES)) {
+    await seed((db) => setDoc(ref(db, `activities/c-${category}`), { ...activity(STAFF, { category, days: 3 }), at: at(-DAY) }));
+    const data = (points) => point(STAFF, { activityId: `c-${category}`, category, days: 3, points });
+    await assertFails(setDoc(ref(as(STAFF), `points/c-${category}_p-valid`), data(rate * 3 + 1)));
+    await assertSucceeds(setDoc(ref(as(STAFF), `points/c-${category}_p-valid`), data(rate * 3)));
   }
 });
 
