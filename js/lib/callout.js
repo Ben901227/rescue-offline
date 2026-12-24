@@ -59,6 +59,7 @@ export function noticeErrors(notice) {
   const [, meetDay] = /^(.{10})T(?:[01]\d|2[0-3]):[0-5]\d$/.exec(n.meetAt) || [];
   if (dayIndex(meetDay) === null) errors.meetAt = '請填集合時間';
   else if (!errors.endDate && meetDay > n.endDate) errors.meetAt = '集合時間不能晚於結束日期';
+  else if (!errors.startDate && dayIndex(meetDay) < dayIndex(n.startDate) - 1) errors.meetAt = '集合時間最早是開始日期的前一天';
   if (!['mission', 'official'].includes(n.category)) errors.category = '請選搜救任務或公務協勤';
   const groups = groupsError(n.groups);
   if (groups) errors.groups = groups;
@@ -80,13 +81,18 @@ export function needsNewSignature(prev, dates) {
 //   valid：效期內；insured：保險的八個欄位都齊全（insurance.js 的 missingFields 是空的），不齊全時畫面帶到 #/insurance；prev：上次的報名，修改報名時傳入，減少日期就不用再簽
 export function signupErrors({ group, dates, signature }, notice, { valid, insured, prev = null } = {}) {
   const errors = {};
+  let open = [];
+  try {
+    open = dateRange(notice.startDate, notice.endDate);
+  } catch {
+    errors.notice = '這次召集的日期不完整，請聯絡帶隊官';
+  }
   if (notice.status !== 'open') errors.notice = '這次召集目前不能報名';
   if (!valid) errors.valid = '效期已過，不能自行報名，請聯絡帶隊官';
   if (!insured) errors.insured = '先填保險資料';
   if (!Object.hasOwn(GROUPS, group ?? '')) errors.group = '請選組別';
   else if (!seat(notice, group).need) errors.group = `這次不需要${GROUPS[group]}組`;
   const list = Array.isArray(dates) ? dates : [];
-  const open = dateRange(notice.startDate, notice.endDate);
   if (!list.length) errors.dates = '請選可以出勤的日期';
   else if (list.some((d) => !open.includes(d)) || new Set(list).size !== list.length) errors.dates = '日期不在這次召集的期間內';
   if (!signature && needsNewSignature(prev, list)) errors.signature = '請簽名';
@@ -101,10 +107,10 @@ export function seat(notice, group) {
 }
 
 const STATUS_TEXT = { pending: '等待審核', approved: '已核准', cancelled: '已取消', removed: '已移除' };
-// 畫面上的報名狀態。候補不另外存：還在等、而該組已滿，就是候補
+// 畫面上的報名狀態。候補不另外存：還在等、而該組已滿，就是候補。已有核准日期的人本來就占著名額，不算候補
 export function shownStatus(signup, notice) {
   if (!Object.hasOwn(STATUS_TEXT, signup.status)) throw new Error('報名狀態不正確');
-  return signup.status === 'pending' && seat(notice, signup.group).full ? '候補' : STATUS_TEXT[signup.status];
+  return signup.status === 'pending' && !signup.approvedDates?.length && seat(notice, signup.group).full ? '候補' : STATUS_TEXT[signup.status];
 }
 
 // 本人能不能自己取消：還沒核准隨時可以；核准後只到第一個核准日的前一天

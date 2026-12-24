@@ -48,7 +48,7 @@ test('noticeErrors：每一種填錯只標出那一欄', () => {
   const cases = [
     ['title', { title: '  ' }], ['title', { title: '長'.repeat(61) }],
     ['meetAt', { meetAt: '2030-01-01 08:30' }], ['meetAt', { meetAt: '2030-01-01T24:00' }], ['meetAt', { meetAt: '2030-02-30T08:00' }],
-    ['meetAt', { meetAt: '2030-01-04T08:00' }],
+    ['meetAt', { meetAt: '2030-01-04T08:00' }], ['meetAt', { meetAt: '2029-12-30T08:00' }], ['meetAt', { meetAt: '2029-01-01T08:00' }],
     ['endDate', { endDate: '2029-12-31', meetAt: '2029-12-31T08:00' }], ['endDate', { endDate: '2030-02-15' }],
     ['category', { category: 'coach' }], ['category', { category: 'toString' }],
     ['capDays', { capDays: '3' }], ['capDays', { capDays: -1 }], ['capDays', { capDays: 1.5 }],
@@ -60,6 +60,7 @@ test('noticeErrors：每一種填錯只標出那一欄', () => {
   for (const [field, x] of cases) assert.deepEqual(Object.keys(noticeErrors(notice(x))), [field], JSON.stringify(x));
   assert.deepEqual(noticeErrors(notice({ drill: true, audience: ['p1', 'p2'] })), {});
   assert.deepEqual(noticeErrors(notice({ meetAt: '2029-12-31T20:00' })), {}, '前一晚集合');
+  assert.deepEqual(noticeErrors(notice({ meetAt: '2030-01-03T23:59' })), {}, '最後一天集合');
 });
 
 test('signupErrors：都齊全才能報名', () => {
@@ -67,6 +68,10 @@ test('signupErrors：都齊全才能報名', () => {
   assert.deepEqual(Object.keys(signupErrors({}, notice({ status: 'cancelled' }), {})).sort(), ['dates', 'group', 'insured', 'notice', 'signature', 'valid']);
   assert.equal(signupErrors(okSignup, notice(), { valid: true, insured: false }).insured, '先填保險資料');
   for (const status of ['draft', 'cancelled', 'ended', undefined]) assert.deepEqual(Object.keys(signupErrors(okSignup, notice({ status }), ready)), ['notice']);
+});
+
+test('signupErrors：召集的日期不完整時回傳錯誤，不會丟例外', () => {
+  assert.ok('notice' in signupErrors(okSignup, notice({ startDate: '' }), ready));
 });
 
 test('signupErrors：組別要有需求，日期要在召集期間內而且不重複', () => {
@@ -109,6 +114,7 @@ test('shownStatus：額滿時還在等的顯示候補，已核准的不受影響
   assert.equal(shownStatus({ status: 'approved', group: 'field' }, full), '已核准');
   assert.equal(shownStatus({ status: 'cancelled', group: 'field' }, full), '已取消');
   assert.equal(shownStatus({ status: 'removed', group: 'field' }, full), '已移除');
+  assert.equal(shownStatus({ status: 'pending', group: 'field', approvedDates: ['2030-01-01'] }, full), '等待審核', '名額裡已經有他，不是候補');
   assert.throws(() => shownStatus({ status: 'toString', group: 'field' }, full));
 });
 

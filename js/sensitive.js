@@ -36,24 +36,25 @@ function segments(path) {
   return parts.length && parts.length % 2 === 0 && parts.every((s) => s && s !== '.' && s !== '..') ? parts : fail('server');
 }
 
-// 送出一次。sent 記錄是否已經交給網路：之後才出錯，寫入的結果就不明
+// 還是同一個人登入才繼續，回傳這個人
+const sameUser = (uid) => (auth.currentUser && auth.currentUser.uid === uid ? auth.currentUser : fail('denied'));
+
+// 送出一次。sent 記錄是否已經交給網路：之後才出錯，寫入的結果就不明。
+// 從頭到尾只用一開始的那個人（sent.uid），中途換人登入就停下來
 async function request(url, init, uid, signal, sent) {
-  const owner = () => {
-    const user = auth.currentUser;
-    return user && (!uid || user.uid === uid) ? user : fail('denied');
-  };
   if (navigator.onLine === false) fail('offline');
   await auth.authStateReady?.(); // 剛開 App 時還沒讀到登入狀態，不能當成沒登入
+  sent.uid = uid || auth.currentUser?.uid || fail('denied');
   for (let again = false; ; again = true) {
-    const user = owner();
     let token;
+    const user = sameUser(sent.uid);
     try {
       token = await user.getIdToken(again);
     } catch (e) {
       fail(e?.code === 'auth/network-request-failed' ? 'offline' : 'denied');
     }
-    if (owner() !== user) fail('denied'); // 等憑證時換人登入
-    if (signal.aborted) fail('offline');
+    sameUser(sent.uid); // 等憑證時換人登入
+    if (signal.aborted) fail('offline'); // 已經回報逾時，不能再送出去
     sent.yes = true;
     const res = await fetch(url, { ...init, headers: { ...init.headers, Authorization: `Bearer ${token}` }, cache: 'no-store', signal });
     if (res.status !== 401 || again) return res;
@@ -96,6 +97,7 @@ export function readSensitive(path, { ms = 10000, uid } = {}) {
     } catch (e) {
       fail(e instanceof SyntaxError ? 'server' : 'offline'); // 收到一半斷線是 offline
     }
+    sameUser(sent.uid); // 讀到的是前一個人的資料，不能交給下一個人的畫面
     return decodeFields(body.fields);
   }, 'offline');
 }

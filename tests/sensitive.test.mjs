@@ -126,9 +126,9 @@ test('還沒送出就知道離線：是 offline，不是結果不明', async () 
   await assert.rejects(commitSensitive([write]), fails('offline'));
   await assert.rejects(readSensitive(write.path), fails('offline'));
   navigator.onLine = true;
-  auth.currentUser = { getIdToken: () => new Promise(() => {}) };
+  auth.currentUser = { uid: 'u1', getIdToken: () => new Promise(() => {}) };
   await assert.rejects(commitSensitive([write], { ms: 20 }), fails('offline'));
-  auth.currentUser = { getIdToken: async () => { throw Object.assign(new Error(SECRET), { code: 'auth/network-request-failed' }); } };
+  auth.currentUser = { uid: 'u1', getIdToken: async () => { throw Object.assign(new Error(SECRET), { code: 'auth/network-request-failed' }); } };
   await assert.rejects(commitSensitive([write]), fails('offline'));
   assert.equal(calls.length, 0);
 });
@@ -137,7 +137,7 @@ test('沒登入、帳號已失效是 denied，不會送出', async () => {
   net(reply(200, {}));
   auth.currentUser = null;
   await assert.rejects(commitSensitive([write]), fails('denied'));
-  auth.currentUser = { getIdToken: async () => { throw Object.assign(new Error(SECRET), { code: 'auth/user-token-expired' }); } };
+  auth.currentUser = { uid: 'u1', getIdToken: async () => { throw Object.assign(new Error(SECRET), { code: 'auth/user-token-expired' }); } };
   await assert.rejects(readSensitive(write.path), fails('denied'));
   assert.equal(calls.length, 0);
 });
@@ -163,6 +163,56 @@ test('指定帳號時，手機換人登入就不送出', async () => {
   auth.currentUser = user;
   await commitSensitive([write], { uid: 'u1' });
   assert.equal(calls.length, 1);
+});
+
+test('換憑證重試時換人登入：不能用下一個人的身分送出', async () => {
+  const other = { uid: 'u2', getIdToken: async () => 'OTHER' };
+  net(() => { auth.currentUser = other; return err(401, 'UNAUTHENTICATED'); });
+  await assert.rejects(commitSensitive([write]), fails('denied'));
+  assert.deepEqual(calls.map((c) => c.headers.Authorization), ['Bearer T1']);
+});
+
+test('讀取途中換人登入或登出：不交出前一個人的資料', async () => {
+  for (const next of [{ uid: 'u2' }, null]) {
+    auth.currentUser = user;
+    net(() => { auth.currentUser = next; return reply(200, { fields: { birthday: { stringValue: SECRET } } }); });
+    await assert.rejects(readSensitive(write.path), fails('denied'));
+  }
+});
+
+test('報了 offline 之後，不會又把內容送出去', async () => {
+  net(reply(200, {}));
+  auth.currentUser = { uid: 'u1', getIdToken: () => new Promise((res) => { setTimeout(() => res('late'), 40); }) };
+  await assert.rejects(commitSensitive([write], { ms: 10 }), fails('offline'));
+  await new Promise((res) => { setTimeout(res, 80); });
+  assert.equal(calls.length, 0);
+});
+
+test('換新憑證時斷線：伺服器沒收下，是 offline 不是結果不明', async () => {
+  net(err(401, 'UNAUTHENTICATED'));
+  auth.currentUser = { uid: 'u1', getIdToken: (fresh) => (fresh ? new Promise(() => {}) : Promise.resolve('T')) };
+  await assert.rejects(commitSensitive([write], { ms: 20 }), fails('offline'));
+});
+
+test('剛開 App：等讀到登入狀態再判斷，不能當成沒登入', async (t) => {
+  net(reply(200, {}));
+  auth.currentUser = null;
+  auth.authStateReady = async () => { auth.currentUser = user; };
+  t.after(() => { delete auth.authStateReady; });
+  await commitSensitive([write]);
+  assert.equal(calls.length, 1);
+});
+
+test('逾時會中斷連線；其他狀態碼與收到一半斷線', async () => {
+  net(hang);
+  await assert.rejects(commitSensitive([write], { ms: 10 }));
+  assert.equal(calls[0].signal.aborted, true);
+  net(reply(408));
+  await assert.rejects(commitSensitive([write]), fails('unknown'));
+  net(err(401, 'UNAUTHENTICATED'));
+  await assert.rejects(readSensitive(write.path), fails('denied'));
+  net({ status: 200, ok: true, json: async () => { throw new TypeError(SECRET); } });
+  await assert.rejects(readSensitive(write.path), fails('offline'));
 });
 
 test('路徑或內容不對：不送出，錯誤也不帶內容', async () => {
