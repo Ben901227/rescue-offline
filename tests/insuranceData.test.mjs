@@ -80,6 +80,7 @@ test('換受益人一定要重打號碼，不會名字和號碼對不起來', as
   const keep = { idNo: '', birthday: '1990-01-01', beneficiary: '虛構受益人', beneficiaryId: '' };
   assert.deepEqual(ins.formErrors(keep, mine), {});
   assert.deepEqual(Object.keys(ins.formErrors({ ...keep, beneficiary: '另一位' }, mine)), ['beneficiaryId']);
+  assert.match(ins.formErrors({ ...keep, beneficiary: '另一位' }, mine).beneficiaryId, /受益人的姓名改了/);
   assert.deepEqual(Object.keys(ins.formErrors({ ...keep, birthday: '' }, mine)), ['birthday']);
   assert.deepEqual(Object.keys(ins.formErrors({}, null)).sort(), ['beneficiary', 'beneficiaryId', 'birthday', 'idNo']);
 });

@@ -73,6 +73,7 @@ export function formErrors(input, mine) {
   const errors = insuranceErrors(input, todayTW());
   if (mine?.last4 && !normId(input.idNo)) delete errors.idNo;
   if (mine?.beneficiaryLast4 && !normId(input.beneficiaryId) && input.beneficiary?.trim() === mine.beneficiary) delete errors.beneficiaryId;
+  else if (mine?.beneficiaryLast4 && !normId(input.beneficiaryId)) errors.beneficiaryId = '受益人的姓名改了，請重新填受益人的身分證字號';
   return errors;
 }
 

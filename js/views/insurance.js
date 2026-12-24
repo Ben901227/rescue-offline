@@ -163,7 +163,7 @@ async function drawMine(p) {
         await busy(f.querySelector('[type=submit]'), '儲存中…', () => saveInsurance(pid, input, { consent: true }));
       } catch (err) {
         if (alive()) msg.innerHTML = errBox(err);
-        else toast(`保險資料沒有存好：${err.message}`, 8000);
+        else toast(`保險資料：${err.message}`, 8000);
         return;
       }
       toast('保險資料已儲存');
