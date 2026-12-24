@@ -1,8 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { APP_VERSION } from '../js/version.js';
-import { hashedSw } from '../tools/shell-hashes.mjs';
+import { hashedSw, shellFiles } from '../tools/shell-hashes.mjs';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
 
 test('js/version.js 與 sw.js 的版本一致', () => {
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
@@ -14,7 +18,14 @@ test('sw.js 的檔案雜湊是最新的（不對的話手機裝不了新版：�
   assert.ok(sw === hashedSw(sw), '請執行 npm run hashes');
 });
 
-test('sw.js 的預快取清單包含所有 js 檔', () => {
+test('sw.js 的 SHELL 包含所有 App 檔案（漏掉的話離線會打不開）', () => {
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  for (const f of ['js/version.js', 'js/update.js', 'js/log.js', 'js/lib/logFormat.js', 'js/cloud.js', 'js/photos.js', 'js/lib/fsCodec.js', 'js/views/admin.js', 'js/views/casesettings.js', 'js/views/directory.js', 'vendor/firebase/firebase.js', 'guide.html', 'js/views/backup.js', 'js/caseBackup.js', 'js/lib/caseBackup.js', 'js/lib/zip.js', 'js/lib/report.js', 'js/export/docx.js', 'js/views/report.js', 'vendor/docx/docx.mjs', 'js/export/pdf.js', 'js/export/pdfRender.js', 'vendor/html2canvas/html2canvas.esm.js', 'js/lib/trackTags.js', 'js/tracks.js', 'js/tour.js', 'js/lib/tours.js', 'vendor/driver/driver.js.mjs', 'vendor/driver/driver.css']) assert.ok(sw.includes(`'${f}'`), f);
+  const shell = new Set(shellFiles(sw));
+  const onlineOnly = ['icons/icon-maskable-512.png']; // 只有加到主畫面時才用，那時一定有網路
+  const missing = ['index.html', 'guide.html', 'manifest.webmanifest', ...['js', 'css', 'vendor', 'icons', 'cases'].flatMap((dir) =>
+    readdirSync(new URL(`../${dir}/`, import.meta.url), { recursive: true, withFileTypes: true })
+      .filter((f) => f.isFile() && /\.(js|mjs|css|png|json|md)$/.test(f.name))
+      .map((f) => relative(root, join(f.parentPath, f.name)).split(sep).join('/'))
+  )].filter((f) => !shell.has(f) && !onlineOnly.includes(f));
+  assert.deepEqual(missing, [], `請把這些檔案加進 sw.js 的 SHELL，再執行 npm run hashes：${missing.join('、')}`);
 });
