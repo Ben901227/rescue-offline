@@ -65,22 +65,26 @@ function renderHeader() {
 const PHOTO_BOXES = '[data-photo-for], #subjectPhotos, #scenePhotos, #routePhotos';
 const boxKey = (b) => (b.dataset.photoFor ? `for:${b.dataset.photoFor}` : b.id);
 const photoSource = () => ({ from: cloud.email() && `${cloud.email()}|${cloud.casesRoot()}`, id: app.current?.id });
-let drawnFrom = {};
-function takePhotos() {
-  const now = photoSource();
-  const boxes = new Map();
-  if (!now.from || now.from !== drawnFrom.from) return boxes;
-  for (const b of viewEl.querySelectorAll(PHOTO_BOXES)) {
-    if ((b.dataset.photoFor || now.id === drawnFrom.id) && b.querySelector('img, .sens-cover')) boxes.set(boxKey(b), b);
-  }
-  return boxes;
+// 每個照片區塊是用哪一份資料、哪個案件畫的。記在區塊上：任務頁要等讀完資料才換掉舊畫面，這時目前案件可能已經換了
+const drawnFrom = new WeakMap();
+const photoBoxes = () => [...viewEl.querySelectorAll(PHOTO_BOXES)];
+const hasPhoto = (b) => !!b.querySelector('img, .sens-cover');
+function takePhotos(src) {
+  const same = (b) => {
+    const was = drawnFrom.get(b);
+    return !!src.from && was?.from === src.from && (!!b.dataset.photoFor || was.id === src.id);
+  };
+  return new Map(photoBoxes().filter((b) => same(b) && hasPhoto(b)).map((b) => [boxKey(b), b]));
 }
 const sansSrc = (box) => box.innerHTML.replace(/ src="[^"]*"/g, '');
-function putPhotos(boxes) {
-  for (const b of boxes.size ? viewEl.querySelectorAll(PHOTO_BOXES) : []) {
-    const old = boxes.get(boxKey(b));
+// before：這次重畫之前就在畫面上的區塊，不是這次畫的
+function putPhotos(photos, before, src) {
+  for (const b of photoBoxes()) {
+    if (before.has(b)) continue;
+    if (!drawnFrom.has(b)) drawnFrom.set(b, src);
+    const old = photos.get(boxKey(b));
     // 還沒放照片，或放的和舊的一樣（只差圖片網址）：用舊的，已經載入的圖不會閃
-    if (old && old !== b && (!b.querySelector('img, .sens-cover') || sansSrc(b) === sansSrc(old))) b.replaceWith(old);
+    if (old && old !== b && (!hasPhoto(b) || sansSrc(b) === sansSrc(old))) b.replaceWith(old);
   }
 }
 
@@ -96,8 +100,8 @@ async function route({ keepScroll = false } = {}) {
   const inPlace = keepScroll && active === views[name];
   if (inPlace) holdUrls(() => active.destroy?.());
   else active?.destroy?.();
-  const photos = inPlace ? takePhotos() : new Map();
-  drawnFrom = photoSource();
+  const src = photoSource();
+  const photos = inPlace ? takePhotos(src) : new Map();
   if (!inPlace) {
     viewEl.innerHTML = '';
     viewEl.className = '';
@@ -111,10 +115,11 @@ async function route({ keepScroll = false } = {}) {
     viewEl.innerHTML = `<div class="card empty"><p>尚未選擇案件</p><a class="btn primary" href="#/list">選擇案件</a></div>`;
     return;
   }
+  const before = new Set(photoBoxes());
   const done = active.render(viewEl, app);
-  putPhotos(photos); // 馬上畫好的頁面；要等資料的頁面在下面再放一次
+  putPhotos(photos, before, src); // 馬上畫好的頁面；要等資料的頁面在下面再放一次
   await done;
-  if (seq === routeSeq) putPhotos(photos);
+  if (seq === routeSeq) putPhotos(photos, before, src);
   if (keepScroll && seq === routeSeq) window.scrollTo(0, y); // 等待期間換頁或又重畫了，就不要動捲動位置
 }
 

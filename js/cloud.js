@@ -1066,7 +1066,10 @@ export function bindCloudCard(card, onDone) {
     } catch (err) {
       msg().textContent = err.code === 'permission-denied' ? '你的帳號不在成員名單內，請把 Gmail 告訴管理員' : err.message;
       if (err.code === 'permission-denied') handleError(err);
-      else log.warn('同步', '手動同步失敗', err.message);
+      else {
+        log.warn('同步', '手動同步失敗', err.message);
+        toast(`同步失敗：${err.message}`, 5000); // 卡片隨時可能重畫（例如斷線），只寫在卡片上會看不到
+      }
     } finally {
       btn.disabled = false;
     }

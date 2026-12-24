@@ -34,9 +34,10 @@ async function loadTeamTracks(el, c) {
 // 路線圖：別的 App 截的航跡／規劃圖，存成 kind=route 的照片。每張列出說明，上傳者或管理員可刪。
 let routePhotos = [];
 async function loadRoutePhotos(el, c) {
-  const box = el.querySelector('#routePhotos');
-  if (!box) return;
-  routePhotos = (await listPhotos(c.id)).filter((p) => p.kind === 'route');
+  const list = await listPhotos(c.id);
+  const box = el.querySelector('#routePhotos'); // 等照片期間可能重畫過，讀到才找現在的區塊
+  if (!box || !el.isConnected || key(c) !== shownKey) return;
+  routePhotos = list.filter((p) => p.kind === 'route');
   box.innerHTML = routePhotos.length
     ? `<ul class="photo-admin">${routePhotos
         .map(
@@ -59,6 +60,7 @@ export function destroy() {
 }
 
 const key = (c) => `checklist:${c.id}`;
+let shownKey = null; // 畫面上是哪個案件
 // 正在存的勾選。重畫讀資料時舊畫面還能按，那時讀到的是按之前的內容，要改用這一份，剛按的勾選才不會不見
 let saving = null; // { key, checked }
 async function saveChecked(c, checked) {
@@ -82,6 +84,7 @@ export async function render(el, app) {
   if (token !== renderToken) return;
   if (saving?.key === key(c)) checked = saving.checked;
 
+  shownKey = key(c);
   const byDate = c.teams.reduce((acc, t) => {
     (acc[t.date || '未指定日期'] ||= []).push(t);
     return acc;
