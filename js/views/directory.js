@@ -53,7 +53,7 @@ function cardHtml(c, current) {
 export async function render(el, app) {
   const root = document.createElement('div');
   root.className = 'stack';
-  el.append(root);
+  el.replaceChildren(root);
 
   root.innerHTML = `
     <h1 style="font-size:1.3rem">案件目錄</h1>

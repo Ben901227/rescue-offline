@@ -59,25 +59,32 @@ function renderHeader() {
   }
 }
 
+let routeSeq = 0;
 async function route({ keepScroll = false } = {}) {
   if (gated()) return; // 測試站的擋頁還在，確認是測試人員後才畫
+  const seq = ++routeSeq;
   const y = window.scrollY; // 要在清空畫面前記下，清空後高度變小會被歸零
   const tab = (location.hash.match(/^#\/(\w+)/) || [])[1];
   const name = views[tab] ? tab : 'summary';
   active?.destroy?.();
-  viewEl.innerHTML = '';
-  viewEl.className = '';
+  // 背景更新重畫同一頁時不先清空：有些頁面要等讀完資料才畫，先清空會閃一下空白（切換練習模式時會連閃好幾次）。
+  // 舊內容留到新內容畫好時一次換掉，所以每一頁的 render 都要整個取代 el 的內容，不能只往後加
+  const inPlace = keepScroll && active === views[name];
+  if (!inPlace) {
+    viewEl.innerHTML = '';
+    viewEl.className = '';
+  }
   // 同步頁從案件目錄進去，底部仍亮「案件」
   const tabName = name === 'cases' ? 'list' : name;
   document.querySelectorAll('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tabName));
   active = views[name];
-  window.scrollTo(0, 0);
+  if (!inPlace) window.scrollTo(0, 0);
   if (!app.current && !['cases', 'gps', 'settings', 'edit', 'admin', 'list', 'report', 'backup'].includes(name)) {
     viewEl.innerHTML = `<div class="card empty"><p>尚未選擇案件</p><a class="btn primary" href="#/list">選擇案件</a></div>`;
     return;
   }
   await active.render(viewEl, app);
-  if (keepScroll) window.scrollTo(0, y);
+  if (keepScroll && seq === routeSeq) window.scrollTo(0, y); // 等待期間換頁或又重畫了，就不要動捲動位置
 }
 
 function updateNet() {

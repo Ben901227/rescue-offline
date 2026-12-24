@@ -1,5 +1,5 @@
 // 改了任何 App 檔案就把版本號 +1，再執行 npm run hashes。手機下次連線時會更新快取。
-const VERSION = 'v0.0.70';
+const VERSION = 'v0.0.71';
 const SHELL_CACHE = `shell-${VERSION}`;
 const TILE_CACHE = 'tiles-v1';
 const TILE_HOSTS = ['tile.happyman.idv.tw', 'wmts.nlsc.gov.tw'];
@@ -101,13 +101,13 @@ const HASHES = {
   'manifest.webmanifest': '226050f8eb992580',
   'css/app.css': '90ce17de85652878',
   'js/boot.js': '214e5945dff582ca',
-  'js/app.js': 'd15525c210bafce6',
+  'js/app.js': 'f3a249bb10cf2495',
   'js/db.js': '98b7ddb520f53e43',
   'js/ui.js': '1fd67f3d650e432a',
   'js/geo.js': '8747a487943fd124',
   'js/markers.js': '47697f15a7bc6778',
   'js/tiles.js': '0206c2d296d3938b',
-  'js/version.js': '6a695baf98f6aaeb',
+  'js/version.js': 'aed76aaa03b24ef1',
   'js/update.js': '4ebf442563aec65b',
   'js/log.js': '06b5659b818f4d7a',
   'js/lib/logFormat.js': '24f5e9cfd21e178a',
@@ -137,7 +137,7 @@ const HASHES = {
   'js/lib/mask.js': '1cfb75f8757426ad',
   'vendor/geotiff/geotiff.js': 'cb5c9731bfee1f8b',
   'js/lib/fsCodec.js': '512802d814e19eb4',
-  'js/views/admin.js': '2c6864a825c91283',
+  'js/views/admin.js': '988f7faa57ad2b23',
   'js/lib/memberImport.js': '0e6164af737ad857',
   'vendor/firebase/firebase.js': '18a180207ab6cc64',
   'js/lib/twd97.js': '4b6ab963ae578469',
@@ -149,14 +149,14 @@ const HASHES = {
   'js/views/summary.js': '306a2e312c8805a9',
   'js/views/map.js': 'db92907b8b680dca',
   'js/views/gps.js': '152fe80fe51890a5',
-  'js/views/tasks.js': 'ac6b78e66b0f48f1',
-  'js/views/cases.js': 'bb98b109a4bf3c2d',
+  'js/views/tasks.js': 'c6198f065180dc68',
+  'js/views/cases.js': '00770a7c48e836b9',
   'js/views/settings.js': '07db21f14fdd53ca',
   'js/views/casesettings.js': '141e1261f4c0b0e3',
-  'js/views/directory.js': 'ef83f8411c78f919',
+  'js/views/directory.js': '1f8f4b331558c9ac',
   'js/views/editor.js': '0bb95b5ae4f0263d',
   'js/views/report.js': 'cfecec2339ae2a69',
-  'js/views/backup.js': 'b2704554778f1e75',
+  'js/views/backup.js': '2c9149ebc80d74df',
   'js/caseBackup.js': 'e5040c20cef7b889',
   'js/lib/caseBackup.js': 'fb249857eb1edd4e',
   'js/lib/zip.js': 'e31042348464528d',
