@@ -238,7 +238,8 @@ export async function render(el, app) {
     const view = (wptView = map.getBounds().pad(0.5));
     const pts = waypoints.map(({ id, w }) => ({ id, w, ...toXY(map.project([w.lat, w.lng], zoom)) }));
     const want = new Map();
-    for (const g of groupWaypoints(pts, { zoom, merge: shouldCluster(pts.length, zoom) })) {
+    const near = pts.reduce((n, { w }) => n + view.contains([w.lat, w.lng]), 0);
+    for (const g of groupWaypoints(pts, { zoom, merge: shouldCluster(pts.length, zoom, near, map.getMaxZoom()) })) {
       const at = g.items.length === 1 ? [g.items[0].w.lat, g.items[0].w.lng] : centerOf(g.items);
       if (view.contains(at)) want.set(g.key, { ...g, at });
     }
@@ -267,7 +268,8 @@ export async function render(el, app) {
         stopFollow(); // 不然下一次定位又被拉回自己的位置
         const b = L.latLngBounds(items.map((p) => [p.w.lat, p.w.lng]));
         // 至少放大一層，不然點了像沒反應
-        map.setView(b.getCenter(), Math.min(CLUSTER_MAX_ZOOM, Math.max(map.getZoom() + 1, map.getBoundsZoom(b, false, L.point(40, 40)))));
+        const zoom = map.getZoom() + 1;
+        map.setView(b.getCenter(), Math.max(zoom, Math.min(CLUSTER_MAX_ZOOM, map.getBoundsZoom(b, false, L.point(40, 40)))));
       });
   // 縮放結束時 Leaflet 要重畫航跡，航點晚一點再算，不要擠在同一刻
   let wptTimer = null;

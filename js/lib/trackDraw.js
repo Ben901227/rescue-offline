@@ -20,9 +20,12 @@ export function trackSig(t, color, tags = '') {
 
 export const CLUSTER_CELL = 44; // 合併格子的邊長（像素），約一個手指寬
 export const CLUSTER_MIN = 60; // 航點總數不超過這個就不合併
-export const CLUSTER_MAX_ZOOM = 16; // 放大到這一層（含）以上一律各自顯示
+export const CLUSTER_MAX_ZOOM = 16; // 放大到這一層（含）以上各自顯示，除非畫面附近還是太多
+export const CLUSTER_NEAR_MAX = 200; // 畫面附近超過這個數量就繼續合併（有的航跡每幾公尺就有一個航點，全放上去手機會卡）
 
-export const shouldCluster = (total, zoom) => total > CLUSTER_MIN && zoom < CLUSTER_MAX_ZOOM;
+// total：全部航點數；near：畫面附近的航點數；maxZoom：地圖能放到的最大層級，到底了就各自顯示，才點得到每一個
+export const shouldCluster = (total, zoom, near = 0, maxZoom = Infinity) =>
+  total > CLUSTER_MIN && zoom < maxZoom && (zoom < CLUSTER_MAX_ZOOM || near > CLUSTER_NEAR_MAX);
 
 // 把靠在一起的航點併成一組。points：[{ id, x, y, … }]，x、y 是整張地圖在這個縮放層級的像素座標，
 // 所以平移時分組不會變。merge = false 時每個航點各自一組。

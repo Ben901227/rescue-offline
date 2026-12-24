@@ -35,3 +35,11 @@ test('合併後每個航點都還在、只算一次；落單的維持原樣', ()
   assert.ok(gs.some((g) => g.key === 'w|c'));
   assert.deepEqual(groupWaypoints(pts, { zoom: 12, merge: false }).map((g) => g.key), ['w|a', 'w|b', 'w|c']);
 });
+
+test('shouldCluster：放大後畫面附近還是太多就繼續合併，放到最大一定各自顯示', () => {
+  assert.equal(shouldCluster(2846, 16, 1600, 19), true);
+  assert.equal(shouldCluster(2846, 18, 201, 19), true);
+  assert.equal(shouldCluster(2846, 16, 200, 19), false);
+  assert.equal(shouldCluster(2846, 19, 900, 19), false);
+  assert.equal(shouldCluster(60, 10, 60, 19), false);
+});
