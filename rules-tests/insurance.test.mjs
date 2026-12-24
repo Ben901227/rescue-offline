@@ -1,0 +1,90 @@
+// 保險資料的規則：完整資料只有保險承辦人讀得到，三份資料要一起寫而且相符。npm run test:rules
+import { test, before, after, beforeEach } from 'node:test';
+import { assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
+import { getDoc, getDocs, setDoc, deleteDoc, collection, Timestamp } from 'firebase/firestore';
+import * as kit from './calloutKit.mjs';
+const { ref, mail, tweak, insuranceOps, addOps, contactOf, now, ID1, ID2 } = kit;
+
+let k;
+before(async () => { k = await kit.open('demo-insurance'); });
+after(() => k.env.cleanup());
+beforeEach(() => k.reset());
+const ok = (who, ops) => assertSucceeds(k.run(who, ops));
+const no = (who, ops) => assertFails(k.run(who, ops));
+const three = (pid) => ['insurance', 'insuranceMine', 'insuranceStatus'].map((c) => ['delete', `${c}/${pid}`]);
+const clear = (pid) => k.seed(async (db) => { for (const [, p] of three(pid)) await deleteDoc(ref(db, p)); });
+
+test('完整資料：只有保險承辦人讀得到；幹部、其他管理員、帶隊官、本人都讀不到', async () => {
+  for (const n of ['insurer', 'owner']) {
+    await assertSucceeds(getDoc(ref(k.as(n), 'insurance/p4')));
+    await assertSucceeds(getDocs(collection(k.as(n), 'insurance')));
+  }
+  for (const n of ['admin', 'staff', 'leader', 'fresh', 'other', 'lapsed', 'trainee', null]) {
+    await assertFails(getDoc(ref(k.as(n), 'insurance/p4')));
+    await assertFails(getDocs(collection(k.as(n), 'insurance')));
+  }
+});
+
+test('末四碼那份：本人和保險承辦人讀得到，過期也可以；其他人不行', async () => {
+  for (const [n, pid] of [['fresh', 'p4'], ['lapsed', 'p6'], ['insurer', 'p4'], ['owner', 'p4']]) await assertSucceeds(getDoc(ref(k.as(n), `insuranceMine/${pid}`)));
+  for (const n of ['admin', 'staff', 'leader', 'other', 'trainee', null]) await assertFails(getDoc(ref(k.as(n), 'insuranceMine/p4')));
+  await assertFails(getDocs(collection(k.as('fresh'), 'insuranceMine')));
+});
+
+test('已填未填：有效隊員可以單筆查，不能列出；本人過期也查得到自己的', async () => {
+  for (const n of ['fresh', 'other', 'leader', 'staff']) await assertSucceeds(getDoc(ref(k.as(n), 'insuranceStatus/p4')));
+  await assertSucceeds(getDoc(ref(k.as('lapsed'), 'insuranceStatus/p6')));
+  for (const n of ['lapsed', 'trainee', null]) await assertFails(getDoc(ref(k.as(n), 'insuranceStatus/p5')));
+  for (const n of ['fresh', 'leader']) await assertFails(getDocs(collection(k.as(n), 'insuranceStatus')));
+  for (const n of ['staff', 'admin']) await assertSucceeds(getDocs(collection(k.as(n), 'insuranceStatus')));
+});
+
+test('本人可以新增、修改，三份一起寫；過期的人也可以；不能寫別人的', async () => {
+  await ok('fresh', insuranceOps('fresh', 'p4'));
+  await clear('p4');
+  await ok('fresh', insuranceOps('fresh', 'p4'));
+  await ok('lapsed', insuranceOps('lapsed', 'p6'));
+  await no('fresh', insuranceOps('fresh', 'p5'));
+  for (const n of ['admin', 'staff', 'leader', 'trainee', null]) await no(n, insuranceOps(n, 'p4'));
+  await ok('insurer', insuranceOps('insurer', 'p4'));
+});
+
+test('三份要相符，少一份、對不上、格式不對都不收', async () => {
+  await clear('p4');
+  for (const c of ['insurance', 'insuranceMine', 'insuranceStatus']) await no('fresh', tweak(insuranceOps('fresh', 'p4'), { [c]: null }));
+  for (const x of [{ last4: '9999' }, { birthday: '1991-01-01' }, { beneficiary: '別人' }, { beneficiaryLast4: '9999' }, { consentVersion: '1' }, { consentAt: Timestamp.fromMillis(1) }, { idNo: ID1 }]) await no('fresh', insuranceOps('fresh', 'p4', { mine: x }));
+  await no('fresh', insuranceOps('fresh', 'p4', { filled: false }));
+  for (const x of [{ idNo: 'a100000001' }, { idNo: '' }, { beneficiaryId: ID1 }, { beneficiaryId: '1' }, { beneficiary: '' }, { birthday: '1990/01/01' }, { by: mail('other') }, { updatedAt: Timestamp.fromMillis(1) }, { phone: '0900000000' }]) await no('fresh', insuranceOps('fresh', 'p4', { x }));
+});
+
+test('資料不完整時，不能標成已填；承辦人改成不完整時，已填要一起取消', async () => {
+  await no('fresh', [['set', 'insuranceStatus/p4', { filled: true, at: now() }]]);
+  await no('insurer', [['set', 'insurance/p4', { birthday: '1990-01-01' }]]);
+  await ok('insurer', [['set', 'insurance/p4', { birthday: '1990-01-01' }], ['set', 'insuranceStatus/p4', { filled: false, at: now() }]]);
+  await no('insurer', [['set', 'insuranceStatus/p4', { filled: true, at: now() }]]);
+});
+
+test('刪除：本人、承辦人、管理員可以，三份要一起刪；幹部、帶隊官、別人不行', async () => {
+  for (const c of [0, 1, 2]) await no('fresh', three('p4').filter((_, i) => i !== c));
+  for (const n of ['staff', 'leader', 'other', 'trainee', null]) await no(n, three('p4'));
+  await ok('fresh', three('p4'));
+  await ok('fresh', three('p4')); // 本來就沒有也不會失敗
+  await ok('insurer', three('p5'));
+  await ok('admin', three('p3')); // 離隊：能刪，但讀不到
+});
+
+test('帶隊官代填：只能替自己案件裡、完全沒有資料的人新增；填完讀不回來，也不能改', async () => {
+  const fill = (n, pid, x = {}) => insuranceOps(n, pid, { x: { caseId: 'c1', ...x } });
+  await no('leader', fill('leader', 'p5')); // 已經有資料
+  await clear('p5');
+  await no('leader', fill('leader', 'p5')); // 沒有加入這個案件
+  const add = addOps('leader', 'p5');
+  await no('leader', [...add, ...insuranceOps('leader', 'p5')]); // 沒寫是哪個案件
+  await no('leader', [...add, ...fill('leader', 'p5', { caseId: 'c2' })]);
+  await no('recorder', [...addOps('recorder', 'p5'), ...fill('recorder', 'p5')]);
+  await ok('leader', [...add, ...fill('leader', 'p5')]);
+  await assertFails(getDoc(ref(k.as('leader'), 'insurance/p5')));
+  await assertFails(getDoc(ref(k.as('leader'), 'insuranceMine/p5')));
+  await no('leader', fill('leader', 'p5', { beneficiary: '改掉' }));
+  await no('leader', three('p5'));
+});

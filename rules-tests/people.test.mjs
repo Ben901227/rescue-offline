@@ -142,10 +142,10 @@ test('peoplePrivate：本人不能替自己建一份', async () => {
   await assertFails(setDoc(ref(as(VALID), 'peoplePrivate/p-valid'), { phone: '0911222333', emergency: { name: '', phone: '', relation: '' } }));
 });
 
-test('insurance：本人和保險承辦人讀得到；幹部、其他管理員、別人都讀不到；只有保險承辦人能寫', async () => {
-  for (const who of [OWNER, INSURER, VALID]) await assertSucceeds(getDoc(ref(as(who), 'insurance/p-valid')));
+test('insurance：只有保險承辦人讀得到完整資料，本人、幹部、其他管理員都讀不到；不完整的資料只有保險承辦人能寫', async () => {
+  for (const who of [OWNER, INSURER]) await assertSucceeds(getDoc(ref(as(who), 'insurance/p-valid')));
   await assertSucceeds(getDocs(collection(as(INSURER), 'insurance')));
-  for (const who of [ADMIN, STAFF, OTHER, LAPSED, TRAINEE, STRANGER]) {
+  for (const who of [ADMIN, STAFF, VALID, OTHER, LAPSED, TRAINEE, STRANGER]) {
     await assertFails(getDoc(ref(as(who), 'insurance/p-valid')));
     await assertFails(getDocs(collection(as(who), 'insurance')));
   }
