@@ -13,11 +13,19 @@ const step = (done, text) =>
 const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
 
+// 讀資料期間又重畫或換到別頁了，這一次就不畫，不要蓋掉新的頁面
+let renderToken = 0;
+export function destroy() {
+  renderToken++;
+}
+
 export async function render(el, app) {
+  const token = ++renderToken;
   const [tiles, est] = await Promise.all([cachedTileCount().catch(() => 0), navigator.storage?.estimate?.().catch(() => null)]);
   const cur = app.current?._sync?.source === 'cloud' ? app.current : null;
   const ready = !!cur && Object.keys(ALL_LOADED).every((k) => isLoaded(cur, k));
   const persisted = await navigator.storage?.persisted?.().catch(() => false);
+  if (token !== renderToken) return;
 
   el.innerHTML = `
     <div class="stack">

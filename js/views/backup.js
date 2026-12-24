@@ -40,7 +40,7 @@ export async function render(el) {
 
   const root = document.createElement('div');
   root.className = 'stack';
-  el.append(root);
+  el.replaceChildren(root);
   root.innerHTML = `
     <h1 style="font-size:1.3rem">${all ? `匯出全部案件備份（${list.length} 個）` : `匯出備份檔：${esc(raw.meta?.name || id)}`}</h1>
     <section class="card stack">

@@ -36,7 +36,6 @@ async function loadTeamTracks(el, c) {
 // 頁面開著時，別人上傳或刪除也會即時更新
 let routePhotos = [];
 let stopPhotos = null;
-let renderToken = 0;
 function drawRoutePhotos(el, list, partial) {
   const box = el.querySelector('#routePhotos');
   if (!box) return;
@@ -53,6 +52,8 @@ function drawRoutePhotos(el, list, partial) {
     : `<p class="muted small">${partial ? PARTIAL_TEXT : '還沒有路線圖。可上傳其他 App 的航跡或規劃截圖。'}</p>`);
 }
 
+// 讀資料期間又重畫或換到別頁了，這一次就不畫，不要蓋掉新的頁面
+let renderToken = 0;
 export function destroy() {
   renderToken++;
   stopPhotos?.();
@@ -63,17 +64,30 @@ export function destroy() {
 }
 
 const key = (c) => `checklist:${c.id}`;
+// 正在存的勾選。重畫讀資料時舊畫面還能按，那時讀到的是按之前的內容，要改用這一份，剛按的勾選才不會不見
+let saving = null; // { key, checked }
+async function saveChecked(c, checked) {
+  const mine = (saving = { key: key(c), checked });
+  try {
+    await kv.set(mine.key, checked);
+  } finally {
+    if (saving === mine) saving = null;
+  }
+}
 
 export async function render(el, app) {
   const c = app.current;
   if (!c) return;
+  const token = ++renderToken;
   // 別人分享、改標的航跡同步進來時重列（在第一個 await 之前掛上，destroy 才一定卸得掉）
   if (onTracks) window.removeEventListener('tracks-data', onTracks);
   onTracks = (e) => e.detail === c.id && loadTeamTracks(el, c);
   window.addEventListener('tracks-data', onTracks);
-  const token = ++renderToken;
+  const trackCount = (await db.byCase('tracks', c.id)).length;
+  // 勾選要最後讀，讀完到畫出來之間不能再等別的，否則等待期間按的勾選會不見
   let checked = (await kv.get(key(c))) || {};
-  if (token !== renderToken) return; // 等待期間已經換頁
+  if (token !== renderToken) return;
+  if (saving?.key === key(c)) checked = saving.checked;
 
   const byDate = c.teams.reduce((acc, t) => {
     (acc[t.date || '未指定日期'] ||= []).push(t);
@@ -81,7 +95,7 @@ export async function render(el, app) {
   }, {});
   const dates = Object.keys(byDate);
   // 路線還沒從雲端下載：不要寫成「沒有路線」
-  const tracksNote = c.teams.length ? notLoadedText(c, 'tracks', { online: navigator.onLine, signedIn: !!cloud.user, count: (await db.byCase('tracks', c.id)).length }) : '';
+  const tracksNote = c.teams.length ? notLoadedText(c, 'tracks', { online: navigator.onLine, signedIn: !!cloud.user, count: trackCount }) : '';
   const routesNote = notLoadedText(c, 'routes', { online: navigator.onLine, signedIn: !!cloud.user, count: c.routes.length });
 
   el.innerHTML = `
@@ -194,13 +208,13 @@ export async function render(el, app) {
     const id = e.target.dataset.id;
     if (!id) return;
     checked = { ...checked, [id]: e.target.checked };
-    await kv.set(key(c), checked);
+    await saveChecked(c, checked);
     draw();
   });
   el.querySelector('#resetBtn')?.addEventListener('click', async () => {
     if (!(await confirmBox('清除所有勾選？'))) return;
     checked = {};
-    await kv.set(key(c), checked);
+    await saveChecked(c, checked);
     draw();
   });
 }
