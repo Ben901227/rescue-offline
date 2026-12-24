@@ -131,7 +131,7 @@ const HASHES = {
   'js/people.js': 'ca0e25054448b58a',
   'js/lib/people.js': '4e571d2d01d35c14',
   'js/lib/points.js': 'fccfb85e6f83707d',
-  'js/lib/bindMatch.js': 'bb2c76253c6a5631',
+  'js/lib/bindMatch.js': '2f11b2ae8be11564',
   'js/icons.js': '3bb268592ef33970',
   'js/mapPicker.js': 'eba3292f28ab2d25',
   'js/lib/path.js': '55395d8ca5eed3c0',

@@ -97,15 +97,26 @@ test('各錯一項：申請只看得到資料不符和次數，什麼都沒綁',
   assert.equal((await get('peoplePrivate/p1')).email, null);
 });
 
-test('轉人工：保留手機與生日給管理員比對；原因只寫在管理員才看得到的紀錄', async () => {
+test('不管什麼原因，申請人看到的都是資料不符；真正原因只寫在管理員才看得到的紀錄', async () => {
   await addPerson('p1', { email: B });
-  await apply(A, { attempts: 1 });
+  await apply(A);
   await apply('c@example.com', { name: '李大華', phone: '0987654321' });
+  await apply('d@example.com', { birthday: '1990-01-03' });
   run(loadGas({ fetch: emulator }));
-  assert.deepEqual(await get(`bindRequests/${A}`), { name: '王小明', cohort: 6, phone: PHONE, birthday: BIRTHDAY, status: 'manual', attempts: 1, at: OLD });
-  assert.equal((await get('bindRequests/c@example.com')).status, 'manual');
+  for (const who of [A, 'c@example.com', 'd@example.com']) {
+    const { name, ...r } = await get(`bindRequests/${who}`);
+    assert.deepEqual(r, { cohort: 6, status: 'mismatch', attempts: 1, at: OLD });
+  }
   assert.equal((await get('peoplePrivate/p1')).email, B);
-  assert.deepEqual((await all('audit')).map((x) => x.detail.reason).sort(), ['notFound', 'taken']);
+  assert.deepEqual((await all('audit')).map((x) => x.detail.reason).sort(), ['notFound', 'taken', 'wrong']);
+});
+
+test('第 5 次轉人工：手機與生日留給管理員比對，原因不寫在申請裡', async () => {
+  await addPerson('p1', { email: B });
+  await apply(A, { attempts: 4 });
+  run(loadGas({ fetch: emulator }));
+  assert.deepEqual(await get(`bindRequests/${A}`), { name: '王小明', cohort: 6, phone: PHONE, birthday: BIRTHDAY, status: 'manual', attempts: 5, at: OLD });
+  assert.equal((await all('audit'))[0].detail.reason, 'taken');
 });
 
 test('第 5 次錯轉人工', async () => {
@@ -132,16 +143,16 @@ test('名單上已有別的帳號用這個人員編號：就算人員檔沒記�
   await put(`members/${B}`, { role: 'member', personId: 'p1' });
   await apply(A);
   run(loadGas({ fetch: emulator }));
-  assert.equal((await get(`bindRequests/${A}`)).status, 'manual');
+  assert.equal((await get(`bindRequests/${A}`)).status, 'mismatch');
 });
 
-test('兩個帳號申請同一人：只有一個成功，另一個轉人工', async () => {
+test('兩個帳號申請同一人：只有一個成功，另一個資料不符', async () => {
   await addPerson('p1');
   await apply(A);
   await apply(B);
   assert.equal(run(loadGas({ fetch: emulator })).bound, 1);
   const status = [(await get(`bindRequests/${A}`)).status, (await get(`bindRequests/${B}`)).status];
-  assert.deepEqual(status.sort(), ['linked', 'manual']);
+  assert.deepEqual(status.sort(), ['linked', 'mismatch']);
   assert.equal((await all('members')).length, 1);
 });
 
@@ -162,7 +173,7 @@ test('兩份程式同時處理：讀完到寫入之間被別人綁走，就重�
   });
   assert.equal(run(g).failed, 0);
   assert.ok(raced);
-  assert.deepEqual([(await get(`bindRequests/${A}`)).status, (await get(`bindRequests/${B}`)).status].sort(), ['linked', 'manual']);
+  assert.deepEqual([(await get(`bindRequests/${A}`)).status, (await get(`bindRequests/${B}`)).status].sort(), ['linked', 'mismatch']);
   assert.equal((await all('members')).length, 1);
   assert.equal((await all('audit')).length, 2);
 });
@@ -350,7 +361,7 @@ test('讀完之後這個人才被別的帳號綁走（申請本身沒被動過�
   assert.ok(r.done);
   assert.equal((await get('peoplePrivate/p1')).email, B);
   assert.equal(await get(`members/${A}`), undefined);
-  assert.equal((await get(`bindRequests/${A}`)).status, 'manual');
+  assert.equal((await get(`bindRequests/${A}`)).status, 'mismatch');
 });
 
 test('寫入前設定被切回 open、期別或生日被改：都要重新判斷', async () => {
@@ -378,7 +389,7 @@ test('重算時別人剛好也寫了分數：重讀再寫，不用舊的蓋掉',
   assert.equal((await get('people/p1')).points, 5);
 });
 
-test('換不同帳號猜同一個人，合計錯 5 次後，填對也要人工', async () => {
+test('換不同帳號猜同一個人，合計錯 5 次後，填對也不自動綁定', async () => {
   await addPerson('p1');
   for (let i = 0; i < 5; i++) await apply(`x${i}@example.com`, { cohort: i });
   const g = loadGas({ fetch: emulator });
@@ -387,7 +398,7 @@ test('換不同帳號猜同一個人，合計錯 5 次後，填對也要人工',
   assert.ok((await all('audit')).every((x) => x.detail.near[0] === 'p1'));
   await apply(A);
   assert.equal(run(g).bound, 0);
-  assert.equal((await get(`bindRequests/${A}`)).status, 'manual');
+  assert.equal((await get(`bindRequests/${A}`)).status, 'mismatch');
 });
 
 test('自己填錯幾次後填對：綁定成功，累計歸零', async () => {
@@ -398,7 +409,7 @@ test('自己填錯幾次後填對：綁定成功，累計歸零', async () => {
   assert.equal('bindFails' in (await get('peoplePrivate/p1')), false);
 });
 
-test('被移出名單的人、帳號已屬於別人的：四項全對也轉人工', async () => {
+test('被移出名單的人、帳號已屬於別人的：四項全對也不綁定', async () => {
   await addPerson('p1', { email: A }); // 名冊記著這個 Gmail，但不在名單內
   await apply(A);
   await addPerson('p2', { name: '李大華', phone: '0987654321' });
