@@ -6,6 +6,7 @@ import { col, ref, iso, fail, fresh, send, sendOps, audit } from './people.js';
 import { pokeBackend } from './backend.js';
 import { HELD, OWNER_EMAIL } from './config.js';
 import { validUntilOf, todayTW } from './lib/roster.js';
+import { normName } from './lib/bindMatch.js';
 import { formErrors, bindRows, approveBlocked, needsHelp } from './lib/bindView.js';
 import * as log from './log.js';
 import {
@@ -19,6 +20,9 @@ const dataOf = (snap) => (snap.exists() ? snap.data() : null);
 // 監看自己的申請。有畫面在看，或帳號不在名單內（等綁定成功）時才連線
 const watchers = new Set();
 let sub = null; // { who, store, stop, request, error }；request：undefined 還沒讀到、null 沒有申請
+const RETRY = [5000, 15000, 45000]; // 監看中斷後，隔多久自動重試；用完就等重新連線或重新打開畫面
+let tries = 0;
+let retryTimer = null;
 let restarted = false; // 這次綁定成功已經重新連線過
 
 const view = () => ({ request: sub?.request, error: sub?.error || null });
@@ -28,18 +32,23 @@ function refresh() {
   const who = email();
   const want = who && !HELD && (watchers.size || state.status === 'denied');
   // 清掉離線快取後 fs 會換新的，舊的監聽已經停了
-  if (sub && (!want || sub.who !== who || sub.store !== fs)) {
+  let last = null;
+  if (sub && (!want || sub.who !== who || sub.store !== fs || sub.broken)) {
     sub.stop();
+    if (want && sub.who === who) last = sub; // 重新監看時先留著原本的內容，畫面才不會閃掉、填到一半的不會不見
     sub = null;
+    clearTimeout(retryTimer);
   }
   if (want && !sub) {
-    const mine = (sub = { who, store: fs, stop: () => {}, request: undefined, error: null });
+    const mine = (sub = { who, store: fs, stop: () => {}, request: last?.request, error: last?.error || null });
     mine.stop = onSnapshot(
       ref('bindRequests', who),
       { includeMetadataChanges: true }, // 離線時會先說「沒有」，要等伺服器確認才算
       (snap) => {
         if (sub !== mine) return;
         if (!snap.exists() && snap.metadata.fromCache) return;
+        if (snap.metadata.hasPendingWrites) return; // 還沒送到雲端的不算，送出失敗時會退回去
+        tries = 0;
         mine.request = dataOf(snap);
         mine.error = null;
         tell();
@@ -50,6 +59,8 @@ function refresh() {
         mine.error = e;
         log.warn('綁定', '讀不到綁定申請', e.code || e.message);
         tell();
+        const ms = RETRY[tries++];
+        if (ms) retryTimer = setTimeout(() => again(mine), ms);
       }
     );
   }
@@ -64,12 +75,23 @@ function startSync() {
   log.info('綁定', '綁定完成，開始同步');
   recheckAccess();
 }
+// 監聽出錯一次就不會再收到更新，要重新監看
+function again(which = sub) {
+  if (!sub?.error || sub !== which) return;
+  sub.broken = true;
+  refresh();
+}
 onChange(refresh);
+window.addEventListener('online', () => {
+  tries = 0;
+  again();
+});
 window.addEventListener('cloud-data', refresh); // 手機資料清完時會通知
 
 // cb({ request, error })：request 是 undefined 代表還沒讀到，null 是沒有申請過。回傳停止監看的函式
 export function watchBind(cb) {
   watchers.add(cb);
+  again();
   refresh();
   cb(view());
   return () => {
@@ -108,9 +130,9 @@ export async function loadBinds() {
   const open = requests.filter((r) => ['manual', 'mismatch'].includes(r.status));
   await fresh(() =>
     Promise.all(open.map(async (r) => {
-      const logs = rows(await getDocsFromServer(query(col('audit'), where('target', '==', r.email)))).filter((x) => x.action === 'bind.auto');
+      const logs = rows(await getDocsFromServer(query(col('audit'), where('target', '==', r.email)))).filter((x) => x.action === 'bind.auto' && x.by === 'backend');
       const last = logs.sort((a, b) => String(iso(b.at)).localeCompare(String(iso(a.at))))[0];
-      Object.assign(r, { reason: last?.detail?.reason, near: last?.detail?.near || [] });
+      Object.assign(r, { reason: last?.detail?.reason, near: Array.isArray(last?.detail?.near) ? last.detail.near : [] });
     }))
   );
   const data = { requests, members: rows(members).map((m) => ({ ...m, email: m.id })), people: rows(people), privs: rows(privs) };
@@ -136,6 +158,8 @@ export async function birthdayOf(pid) {
 }
 
 const doneWith = { phone: deleteField(), birthday: deleteField() }; // 處理完就刪掉個資
+// 標成沒通過，本人不能自己再申請。沒有申請過的（例如匯入時就綁好的）也要留
+const rejectOp = (who, exists) => (b) => (exists ? b.update(ref('bindRequests', who), { status: 'rejected', ...doneWith }) : b.set(ref('bindRequests', who), { status: 'rejected', at: serverTimestamp() }));
 
 // 核准：把申請的帳號綁到這個人。名單、人員檔、申請、操作紀錄同一批寫入。
 // openOk：案件還沒改成「只有參與的人看得到」時，新帳號會看到全部案件，管理員確認過才帶 true
@@ -169,7 +193,7 @@ export async function approveBind(mail, personId, { openOk = false } = {}) {
     m
       ? (b) => b.update(ref('members', who), { ...link, ...(m.via === 'batch' ? { via: deleteField() } : {}) }) // 批次加入的標記還在的話，規則不讓改
       : (b) => b.set(ref('members', who), { role: 'member', name: person.data().name, via: 'bind', addedBy: email(), addedAt: new Date().toISOString(), personId, ...(expiry ? { validUntil: link.validUntil } : {}) }),
-    (b) => b.update(ref('peoplePrivate', personId), { email: who, bindFails: deleteField() }),
+    (b) => b.update(ref('peoplePrivate', personId), { email: who, bindFails: deleteField(), bindHold: deleteField() }),
     (b) => b.update(ref('bindRequests', who), { status: 'linked', personId, ...doneWith }),
     audit('bind.approve', who, { personId }),
   ], '核准綁定');
@@ -177,10 +201,10 @@ export async function approveBind(mail, personId, { openOk = false } = {}) {
 
 export async function rejectBind(mail) {
   const who = lower(mail);
-  const req = dataOf(await fresh(() => getDocFromServer(ref('bindRequests', who))));
+  const [req, member] = (await fresh(() => Promise.all([getDocFromServer(ref('bindRequests', who)), getDocFromServer(ref('members', who))]))).map(dataOf);
   if (!req) throw fail('找不到這筆申請，請重新整理。');
-  if (req.status === 'linked') throw fail('這個帳號已經綁定了，請改用「解除」。');
-  await sendOps([(b) => b.update(ref('bindRequests', who), { status: 'rejected', ...doneWith }), audit('bind.reject', who, {})], '拒絕綁定申請');
+  if (req.status === 'linked' || member?.personId) throw fail('這個帳號已經綁定了，請改用「解除」。');
+  await sendOps([rejectOp(who, true), audit('bind.reject', who, {})], '拒絕綁定申請');
 }
 
 // 解除後只剩「因為綁定才加進名單」這個身分的隊員，會一起移出名單；管理員自己加的人留在名單
@@ -201,14 +225,34 @@ export async function unlink(mail) {
   await sendOps([
     ...(removed ? [(b) => b.delete(ref('members', who))] : m ? [(b) => b.update(ref('members', who), { personId: deleteField(), validUntil: deleteField(), ...(m.via === 'batch' ? { via: deleteField() } : {}) })] : []),
     ...pids.map((pid) => (b) => b.update(ref('peoplePrivate', pid), { email: deleteField() })),
-    ...(req.exists() ? [(b) => b.update(ref('bindRequests', who), { status: 'rejected', ...doneWith })] : []),
+    rejectOp(who, req.exists()),
     audit('bind.unlink', who, { personId, removed }),
   ], '解除綁定');
 }
 
-// 移出成員名單之後留下記號：不然從沒綁定過的人，四項填對就會自動加回來。
-// 學員不留：上完課移出後，正式入隊時會用同一個帳號申請
-export async function blockRebind(mail, role) {
-  if (role === 'trainee') return;
-  await send(() => setDoc(ref('bindRequests', lower(mail)), { status: 'rejected', at: serverTimestamp(), ...doneWith }, { merge: true }), '停止移出的帳號自行申請');
+// 移出成員名單，並讓他不能自己申請回來（後端看記號，見 js/lib/bindMatch.js）：
+//   同一個 Gmail：申請改成沒通過。換 Gmail：綁定過的，人員檔還記著原本的 Gmail；從沒綁定過的，只能用姓名找到名冊上的人做記號
+// 學員不留：上完課移出後，正式入隊時會用同一個帳號申請。
+// 回傳 'ok'；'unsure' 是名冊上找不到或有同名的人，沒擋住他換 Gmail 申請
+export async function removeAccount(mail) {
+  const who = lower(mail);
+  const [member, req, bound] = await fresh(() =>
+    Promise.all([getDocFromServer(ref('members', mail)), getDocFromServer(ref('bindRequests', who)), getDocsFromServer(query(col('peoplePrivate'), where('email', '==', who)))])
+  );
+  const m = dataOf(member);
+  const ops = [(b) => b.delete(ref('members', mail)), audit('member.remove', who, { role: m?.role || null })];
+  let result = 'ok';
+  if (m?.role !== 'trainee') {
+    ops.push(rejectOp(who, req.exists()));
+    if (!m?.personId && !bound.docs.length) {
+      const [people, privs] = await fresh(() => Promise.all([getDocsFromServer(col('people')), getDocsFromServer(col('peoplePrivate'))]));
+      const name = normName(m?.name);
+      const same = people.docs.filter((d) => name && normName(d.data().name) === name);
+      const priv = same.length === 1 && privs.docs.find((d) => d.id === same[0].id);
+      if (!priv) result = people.docs.length ? 'unsure' : 'ok'; // 名冊還沒匯入時，本來就不會自動綁定
+      else if (!priv.data().email) ops.push((b) => b.update(ref('peoplePrivate', priv.id), { bindHold: true }));
+    }
+  }
+  await sendOps(ops, '移出成員名單');
+  return result;
 }

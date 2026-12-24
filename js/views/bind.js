@@ -39,7 +39,7 @@ export async function render(el) {
     else if (!outside() && isTrainee()) [key, html] = ['trainee', card('<p>學員帳號不用綁定。</p>')];
     else if (!outside() && !cloud.role) [key, html] = ['role', card('<p>確認權限中…</p>')];
     else if ((!outside() && pid) || request?.status === 'linked') [key, html] = ['done', doneHtml()];
-    else if (error) [key, html] = ['error', card('<p>現在不能申請綁定。請把你的 Gmail 告訴管理員。</p>')];
+    else if (error && request === undefined) [key, html] = ['error', card('<p>現在不能申請綁定。請把你的 Gmail 告訴管理員。</p>')];
     else if (request === undefined || (!outside() && pid === undefined)) [key, html] = [`load${navigator.onLine}`, card(`<p>${navigator.onLine ? '讀取中…' : '目前離線，連上網路後才能申請。'}</p>`)];
     else [key, html] = [`${request?.status}|${request?.attempts}`, null];
     if (key === drawn) return; // 內容沒變就不重畫，正在填的不會不見
@@ -66,7 +66,7 @@ export async function render(el) {
     const cohorts = Array.from({ length: MAX_COHORT + 1 }, (_, i) => `<option value="${i}" ${request?.cohort === i ? 'selected' : ''}>${cohortText(i)}</option>`).join('');
     body.innerHTML = `${note}<p class="banner" role="status" data-offline hidden>目前離線，連上網路後才能送出。</p>
       <form class="card" id="bindForm" novalidate>
-        <p>把 <b style="overflow-wrap:anywhere">${esc(email())}</b> 連到名冊上的你。四項都和名冊相同，就會自動通過。</p>
+        <p>把 <b style="overflow-wrap:anywhere">${esc(email())}</b> 連到名冊上的你。四項都要和名冊相同。</p>
         <div style="margin-top:14px">
         ${fld('name', '姓名', `<input type="text" id="f-name" autocomplete="name" maxlength="60" value="${esc(request?.name || '')}">`, '中文全名，和入隊時填的一樣')}
         ${fld('cohort', '期別', `<select id="f-cohort"><option value="">請選擇</option>${cohorts}</select>`)}
@@ -126,12 +126,12 @@ export function bindCard(box) {
     if (!box.isConnected) return;
     const { request, error } = bind;
     // 名單內的人不靠綁定也能用，讀不到就不打擾；已經綁好的不用再提
-    if (outside() ? error : pid !== null || error || request === undefined || request?.status === 'linked') return void (box.hidden = true);
+    if (outside() ? error && request === undefined : pid !== null || request === undefined || request?.status === 'linked') return void (box.hidden = true);
     const v = requestView(request);
     const text = request?.status === 'linked'
       ? '這個帳號綁定過，但已經不在成員名單內，請聯絡管理員。'
       : v.title ? v.text
-        : outside() ? '你是隊員的話，填姓名、期別、手機和生日就能申請，和名冊相同會自動通過。' : '把帳號連到名冊，就能看自己的效期、積分和人員名單。';
+        : outside() ? '你是隊員的話，填姓名、期別、手機和生日就能申請，四項都要和名冊相同。' : '把帳號連到名冊，就能看自己的效期、積分和人員名單。';
     box.innerHTML = `<h2>${v.title && request.status !== 'linked' ? `綁定申請：${esc(v.title)}` : '申請綁定'}</h2><p class="small">${esc(text)}</p>
       ${v.form ? `<div class="btn-row" style="margin-top:10px"><a class="btn ${outside() ? 'primary' : ''}" href="#/bind">${request ? '重新填寫' : '申請綁定'}</a></div>` : ''}`;
     box.hidden = false;

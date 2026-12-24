@@ -17,6 +17,7 @@ import {
 
 const MAX_OPS = 500; // Firestore 一批最多幾筆
 const WAIT = 15000;
+const READ_WAIT = 20000;
 const col = (name) => collection(fs, name);
 const ref = (name, id) => doc(fs, name, id);
 const first = (errors) => Object.values(errors)[0];
@@ -163,15 +164,22 @@ const needNet = () => {
 // 讀到的會疊上這支手機還在排隊的寫入（上次逾時的），那些可能被拒絕：等它們有結果後再讀一次
 async function fresh(get) {
   needNet();
+  const read = async () => {
+    let timer;
+    const late = new Promise((_, rej) => {
+      timer = setTimeout(() => rej(fail('雲端一直沒有回應。請確認訊號；如果同時開著兩個 App 分頁，請全部關掉再重新打開。', 'timeout')), READ_WAIT);
+    });
+    return Promise.race([get(), late]).finally(() => clearTimeout(timer));
+  };
   try {
-    const got = await get();
+    const got = await read();
     if (![got].flat().some((s) => s?.metadata?.hasPendingWrites)) return got;
     let timer;
     const late = new Promise((_, rej) => {
       timer = setTimeout(() => rej(fail('上一次送出的內容還在等雲端確認。請到訊號好的地方等一下，再試一次。', 'timeout')), WAIT);
     });
     await Promise.race([waitForPendingWrites(fs), late]).finally(() => clearTimeout(timer));
-    return await get();
+    return await read();
   } catch (e) {
     throw explain(e);
   }

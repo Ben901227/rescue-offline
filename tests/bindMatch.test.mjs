@@ -45,6 +45,11 @@ test('缺欄位或格式不對的申請不會對到人', () => {
   assert.equal(run({ input: {}, candidates: [{ personId: 'p1' }] }).status, 'mismatch');
 });
 
+test('被移出過名單的人：換 Gmail、四項全對也不自動綁定，申請人只看到資料不符', () => {
+  assert.deepEqual(run({ candidates: [person({ hold: true })] }), { status: 'mismatch', reason: 'removed', attempts: 1 });
+  assert.deepEqual(run({ candidates: [person({ hold: true })], attempts: 4 }), { status: 'manual', reason: 'removed', attempts: 5 });
+});
+
 test('第 5 次錯轉人工；已經錯滿 5 次的，全對也不自動綁定', () => {
   const wrong = input({ birthday: '1990-01-03' });
   assert.equal(MAX_ATTEMPTS, 5);

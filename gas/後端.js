@@ -235,6 +235,7 @@ function candidates_(input, applicant) {
         birthday: insurance ? insurance.data.birthday : null,
         email: others[0] || own,
         fails: (priv && priv.data.bindFails) || 0,
+        hold: !!(priv && priv.data.bindHold),
       },
     };
   }).filter(Boolean);

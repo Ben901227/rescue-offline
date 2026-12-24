@@ -16,13 +16,14 @@ export function toParts(data, split) {
   return { photos: { ...rest, split: true }, [FULL]: { image, by: data.by } };
 }
 
+// fs：取得目前 Firestore 的函式。清掉離線快取後會換新的，不能先存起來
 // fb：doc、getDoc、getDocFromCache、setDoc、deleteDoc、writeBatch
 // getCarry／remember：換雲端時留在手機上、還沒送出的內容（js/carry.js）
-export function createPhotoStore({ fb, fs, getCarry = async () => null, remember = async () => false, toBytes = (v) => v, onError = () => {}, timeout = 20000 }) {
-  const ref = (root, caseId, sub, id) => fb.doc(fs, root, caseId, sub, id);
+export function createPhotoStore({ fb, fs = () => undefined, getCarry = async () => null, remember = async () => false, toBytes = (v) => v, onError = () => {}, timeout = 20000 }) {
+  const ref = (root, caseId, sub, id) => fb.doc(fs(), root, caseId, sub, id);
   const commit = (list, one, many) => {
     if (list.length === 1) return one(...list[0]);
-    const batch = fb.writeBatch(fs);
+    const batch = fb.writeBatch(fs());
     list.forEach((x) => many(batch, ...x));
     return batch.commit();
   };

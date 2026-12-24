@@ -422,6 +422,16 @@ test('被移出名單的人、帳號已屬於別人的：四項全對也不綁�
   assert.deepEqual((await all('audit')).map((x) => x.detail.reason).sort(), ['accountLinked', 'accountLinked', 'removed']);
 });
 
+test('移出名單時從沒綁定過的人：換 Gmail 申請也不綁，真正原因只寫在紀錄', async () => {
+  await addPerson('p1');
+  await patch('peoplePrivate/p1', { bindHold: true });
+  await apply(A);
+  assert.equal(run(loadGas({ fetch: emulator })).bound, 0);
+  assert.equal(await get(`members/${A}`), undefined);
+  assert.equal((await get(`bindRequests/${A}`)).status, 'mismatch');
+  assert.deepEqual((await all('audit')).map((x) => x.detail.reason), ['removed']);
+});
+
 test('時間不夠：沒做到的留到下次，不會漏', async () => {
   await addPerson('p1');
   await addPoint('x1', 'p1', 12);

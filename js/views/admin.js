@@ -2,11 +2,11 @@
 // 真正的權限檢查在 firestore.rules；這裡只是不讓沒有權限的人看到操作介面。
 import { esc, toast, copyText, pickFile, sheet, closeSheet, confirmBox } from '../ui.js';
 import { icon } from '../icons.js';
-import { state, isAdmin, isStaff, ROLE_LABEL as ROLE, listMembers, setMember, removeMember, addMembers, listLogs, newerLogs, logText, clearPractice } from '../cloud.js';
+import { state, isAdmin, isStaff, ROLE_LABEL as ROLE, listMembers, setMember, addMembers, listLogs, newerLogs, logText, clearPractice } from '../cloud.js';
 import { parseMemberText, planImport, decodeMemberFile, MAX_BATCH, NOT_SENT, batchSummary } from '../lib/memberImport.js';
 import { runImport } from './backup.js';
 import { fmtStamp } from '../lib/logFormat.js';
-import { blockRebind } from '../bind.js';
+import { removeAccount } from '../bind.js';
 import { bindAdmin } from './bind.js';
 import { addBlocked, memberMatches, countByRole, logErrors, logScope, loadMoreLogs, logMatches, countLogs, paginate } from '../lib/adminLists.js';
 
@@ -310,7 +310,7 @@ ${BACKUP_SECTIONS()}`;
       const cur = (await listMembers({ fresh: true })).find((m) => m.email === mail);
       const blocked = addBlocked(cur, role);
       if (blocked) return toast(`${mail} ${blocked}`, 5000);
-      await setMember(mail, { role, name: root.querySelector('#mName').value.trim(), expiresAt: role === 'trainee' && exp ? endOfDay(exp) : null });
+      await setMember(mail, { role, name: root.querySelector('#mName').value.trim(), expiresAt: role === 'trainee' && exp ? endOfDay(exp) : null }, { from: cur?.role });
       root.querySelector('#mEmail').value = '';
       root.querySelector('#mName').value = '';
       toast(cur ? `已更新 ${mail}` : `已加入 ${mail}`);
@@ -327,16 +327,22 @@ ${BACKUP_SECTIONS()}`;
     try {
       if (b.dataset.act === 'remove') {
         if (!(await confirmBox(`把 ${mail} 移出成員名單？對方之後就看不到任何案件。`))) return;
-        await removeMember(mail);
-        // 留下記號，對方不能自己申請綁定再加回來
-        const marked = await blockRebind(mail, memState.list?.find((m) => m.email === mail)?.role).then(() => true, () => false);
-        toast(marked ? '已移除' : '已移除，但沒能停止對方自己申請綁定。之後看到他的申請請按「拒絕」', marked ? undefined : 8000);
+        const result = await removeAccount(mail);
+        if (result === 'ok') toast('已移除');
+        else {
+          const note = sheet(`<h2>已移出名單，但有一點要留意</h2>
+            <p style="overflow-wrap:anywhere"><b>${esc(mail)}</b> 不能自己申請回來。</p>
+            <p style="margin-top:8px">名冊上找不到他，或有同名的人，所以沒辦法擋住他改用別的 Gmail 申請。之後在「綁定申請」的「已綁定」看到他，請按「解除」。</p>
+            <div class="btn-row" style="margin-top:14px"><button type="button" class="btn primary" id="rmOk">知道了</button></div>`);
+          note.querySelector('#rmOk').onclick = closeSheet;
+          note.querySelector('#rmOk').focus();
+        }
         redrawBinds();
       } else {
         // 降級先問一次；管理員改掉之後，App 裡沒有按鈕可以改回來
         if (b.dataset.from === 'admin' && !(await confirmBox(`把 ${mail} 從管理員改成幹部？對方就不能再管理名單、刪除案件或看使用記錄，在 App 裡也不能再改回管理員。`))) return;
         if (b.dataset.from === 'staff' && !(await confirmBox(`把 ${mail} 從幹部改成隊員？對方就不能再匯出、還原案件，或刪除別人的照片和航跡。`))) return;
-        await setMember(mail, { role: b.dataset.next });
+        await setMember(mail, { role: b.dataset.next }, { from: b.dataset.from });
         toast(`已改成${ROLE[b.dataset.next]}`);
       }
       drawMembers();

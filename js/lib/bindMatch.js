@@ -42,8 +42,8 @@ export const looksLike = (input, c) => check(input, c).found;
 //   input：申請的 { name, cohort, phone, birthday }；attempts：這個帳號之前已經錯幾次
 //   account：申請的帳號 { email, role, personId }，不在名單內時 role 是 null；personId 是這個帳號已經綁定的人
 //   restricted：案件是否已改成只有參與的人看得到（settings/access.cases == 'restricted'）
-//   candidates：名冊上姓名或手機可能相符的人 [{ personId, name, cohort, phone, birthday, email, fails }]
-//     email：已綁的 Gmail；fails：這個人被填錯幾次，不分帳號，防止換帳號一直猜
+//   candidates：名冊上姓名或手機可能相符的人 [{ personId, name, cohort, phone, birthday, email, fails, hold }]
+//     email：已綁的 Gmail；fails：這個人被填錯幾次，不分帳號，防止換帳號一直猜；hold：移出名單時做的記號
 // 回傳 { status: 'linked', personId } | { status: 'mismatch', attempts, reason } | { status: 'manual', reason, attempts? }
 // 只要和填的內容有關，沒綁定成功一律是 mismatch 並計次，第 5 次才 manual：從結果看不出姓名在不在名冊、哪一項錯、是否已經有人綁定。
 // reason 只給管理員看，不能寫進申請人讀得到的地方。
@@ -67,6 +67,8 @@ export function decideBind({ input, attempts = 0, account, restricted, candidate
     if (account.personId && account.personId !== p.personId) return no('accountLinked');
     // 名冊上就是這個 Gmail，卻不在名單內：是被管理員移出的，不能自己申請回來
     if (p.email && !account.role) return no('removed');
+    // 從沒綁定過就被移出名單的人：換別的 Gmail 也一樣，要由管理員核准
+    if (p.hold) return no('removed');
     return { status: 'linked', personId: p.personId };
   }
   if (!found.length) return no('notFound');

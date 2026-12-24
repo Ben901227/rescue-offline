@@ -52,9 +52,14 @@ test('送出時不能自己寫結果、次數、人員編號或其他欄位', as
   }
 });
 
+test('期別 0 到 20 都收', async () => {
+  await assertSucceeds(setDoc(mine(), form({ cohort: 20 })));
+  await assertSucceeds(setDoc(mine(MEMBER), form({ cohort: 0 })));
+});
+
 test('四個欄位的格式都要對，時間一定是伺服器時間', async () => {
   const bad = [
-    { name: '' }, { name: 'x'.repeat(61) }, { name: 1 }, { cohort: '6' }, { cohort: -1 }, { cohort: 9 }, { cohort: 1.5 },
+    { name: '' }, { name: 'x'.repeat(61) }, { name: 1 }, { cohort: '6' }, { cohort: -1 }, { cohort: 21 }, { cohort: 1.5 },
     { phone: '912345678' }, { phone: '0912-345-678' }, { phone: 912345678 }, { birthday: '1990/1/2' }, { birthday: 19900102 },
     { at: Timestamp.fromMillis(0) },
   ];
@@ -192,4 +197,15 @@ test('App 實際送出的三種批次：核准、解除、移出後留記號', a
   await assertSucceeds(setDoc(doc(db, 'bindRequests', 'left@example.com'), mark, { merge: true })); // 沒申請過
   await seed((d) => setDoc(doc(d, 'bindRequests', 'half@example.com'), { name: '王小明', cohort: 6, phone: '0912345678', birthday: '1990-01-02', status: 'pending', at: Timestamp.now() }));
   await assertSucceeds(setDoc(doc(db, 'bindRequests', 'half@example.com'), mark, { merge: true })); // 申請到一半
+});
+
+test('移出名單：名單、記號、人員檔的標記、操作紀錄同一批', async () => {
+  await seed((d) => setDoc(doc(d, 'peoplePrivate', 'p1'), { email: '', phone: '', emergency: {} }));
+  const batch = (db) => writeBatch(db)
+    .delete(doc(db, 'members', MEMBER))
+    .set(doc(db, 'bindRequests', MEMBER), { status: 'rejected', at: serverTimestamp() })
+    .update(doc(db, 'peoplePrivate', 'p1'), { bindHold: true })
+    .set(doc(db, 'audit', 'x1'), { at: serverTimestamp(), by: ADMIN, action: 'member.remove', target: MEMBER, detail: { role: 'member' } });
+  await assertFails(batch(as(STAFF)).commit());
+  await assertSucceeds(batch(as(ADMIN)).commit());
 });

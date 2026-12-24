@@ -224,6 +224,11 @@ test('拒絕：刪掉手機與生日、留紀錄；已綁定的不能用拒絕',
   assert.deepEqual(audits().map((x) => x.action), ['bind.reject']);
   request(A, { status: 'linked' });
   await assert.rejects(bind.rejectBind(A), /解除/);
+  // 申請還在等，但帳號已經綁定（例如匯入時綁的）
+  request(STAFF, { status: 'pending' });
+  remote.set(`members/${STAFF}`, { role: 'staff', personId: 'p2' });
+  await assert.rejects(bind.rejectBind(STAFF), /解除/);
+  assert.equal(remote.get(`bindRequests/${STAFF}`).status, 'pending');
 });
 
 test('解除：因為綁定才加進名單的隊員一起移出；其他人留在名單，只清掉綁定', async () => {
@@ -240,30 +245,113 @@ test('解除：因為綁定才加進名單的隊員一起移出；其他人留�
   assert.equal(remote.get(`bindRequests/${A}`).status, 'rejected'); // 不能自己再申請
   await bind.unlink(STAFF);
   assert.deepEqual(remote.get(`members/${STAFF}`), { role: 'staff', via: 'bind' });
-  assert.equal(remote.get(`bindRequests/${STAFF}`), undefined);
+  // 匯入時就綁好、沒有申請紀錄的，也要留記號，不然四項填對就自動綁回來
+  const mark = remote.get(`bindRequests/${STAFF}`);
+  assert.deepEqual([mark.status, Object.keys(mark).sort()], ['rejected', ['at', 'status']]);
   assert.deepEqual(audits().map((x) => [x.action, x.target, x.detail]).sort(), [['bind.unlink', A, { personId: 'p1', removed: true }], ['bind.unlink', STAFF, { personId: 'p2', removed: false }]].sort());
 });
 
-test('移出名單時留記號，後端就不會讓他自己申請回來；學員不留', async () => {
+const removal = async (mail, member, priv) => {
+  if (member) remote.set(`members/${mail}`, member);
+  if (priv) addPerson('p1', '王小明', priv);
   await signIn(ADMIN);
-  await bind.blockRebind(A, 'member');
-  assert.equal(remote.get(`bindRequests/${A}`).status, 'rejected');
-  request('b@example.com', { status: 'pending' });
-  await bind.blockRebind('b@example.com', 'staff');
-  const r = remote.get('bindRequests/b@example.com');
+  batches.length = 0;
+  return bind.removeAccount(mail);
+};
+test('移出名單：名單、記號、紀錄同一批；申請裡的個資一起刪', async () => {
+  request(A, { status: 'pending' });
+  assert.equal(await removal(A, { role: 'member', name: '外人甲', personId: 'p1' }, { email: A }), 'ok');
+  assert.equal(batches.length, 1);
+  assert.equal(remote.get(`members/${A}`), undefined);
+  const r = remote.get(`bindRequests/${A}`);
   assert.deepEqual([r.status, 'phone' in r, 'birthday' in r], ['rejected', false, false]);
-  await bind.blockRebind('t@example.com', 'trainee');
+  assert.equal(remote.get('peoplePrivate/p1').email, A); // 還記著 Gmail，換帳號會被當成已綁定別的
+  assert.equal('bindHold' in remote.get('peoplePrivate/p1'), false);
+  const [log] = audits();
+  assert.deepEqual([log.by, log.action, log.target, log.detail], [ADMIN, 'member.remove', A, { role: 'member' }]);
+});
+
+test('移出從沒綁定過的人：在名冊上同名的那一位做記號，換 Gmail 也不會自動加回來；核准後取消', async () => {
+  assert.equal(await removal(A, { role: 'member', name: '王小明（六期）' }), 'ok');
+  assert.equal(remote.get('peoplePrivate/p1').bindHold, true);
+  assert.equal(remote.get(`bindRequests/${A}`).status, 'rejected');
+  request('new@example.com');
+  await bind.approveBind('new@example.com', 'p1');
+  assert.equal('bindHold' in remote.get('peoplePrivate/p1'), false);
+});
+
+test('移出時名冊上找不到或有同名的人：照樣移出，並說明沒擋住', async () => {
+  assert.equal(await removal(A, { role: 'member', name: '沒這個人' }), 'unsure');
+  assert.equal(await removal(A, { role: 'member' }), 'unsure');
+  addPerson('p3', '王小明');
+  assert.equal(await removal(A, { role: 'member', name: '王小明' }), 'unsure');
+  assert.equal(remote.get(`members/${A}`), undefined);
+  for (const p of ['p1', 'p3']) assert.equal('bindHold' in remote.get(`peoplePrivate/${p}`), false);
+});
+
+test('移出學員：不留記號，之後正式入隊可以用同一個帳號申請', async () => {
+  assert.equal(await removal('t@example.com', { role: 'trainee', name: '王小明' }), 'ok');
   assert.equal(remote.get('bindRequests/t@example.com'), undefined);
+  assert.equal('bindHold' in remote.get('peoplePrivate/p1'), false);
+  assert.equal(audits()[0].action, 'member.remove');
+});
+
+test('讀雲端一直沒有回應：不會一直停在送出中', async (t) => {
+  await signIn(A);
+  net.silent = true;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const p = bind.submitBind(form);
+  const seen = assert.rejects(p, /分頁/);
+  t.mock.timers.tick(20000);
+  await seen;
+  t.mock.timers.reset();
+});
+
+test('還沒送到雲端的內容不算已經送出', async () => {
+  await signIn(A);
+  let got;
+  stop = bind.watchBind((x) => (got = x.request));
+  await wait();
+  assert.equal(got, null);
+  net.unsent = true;
+  request(A, { status: 'pending' });
+  await wait();
+  assert.equal(got, null);
+  net.unsent = false;
+  request(A, { status: 'pending' });
+  await wait();
+  assert.equal(got.status, 'pending');
+});
+
+test('監看申請中斷：重新連線後會接著看，畫面上的內容不會先消失', async () => {
+  request(A, { status: 'mismatch', attempts: 1 });
+  await signIn(A);
+  const seen = [];
+  stop = bind.watchBind((x) => seen.push(x.request?.status));
+  await wait();
+  net.breakWatch('bindRequests');
+  assert.equal(seen.at(-1), 'mismatch');
+  globalThis.window.dispatchEvent(new Event('online'));
+  await wait();
+  request(A, { status: 'manual' });
+  await wait();
+  assert.equal(seen.at(-1), 'manual');
+  assert.ok(!seen.slice(1).includes(undefined));
 });
 
 test('loadBinds：附上原因、可能的人和後端狀態', async () => {
   request(A, { status: 'mismatch', attempts: 1 });
   remote.set('audit/1', { by: 'backend', action: 'bind.auto', target: A, at: '2026-12-01T00:00:00.000Z', detail: { result: 'mismatch', reason: 'wrong' } });
   remote.set('audit/2', { by: 'backend', action: 'bind.auto', target: A, at: '2026-12-02T00:00:00.000Z', detail: { result: 'mismatch', reason: 'taken', near: ['p1'] } });
+  // 不是後端寫的不算；near 不是陣列當作沒有
+  remote.set('audit/3', { by: STAFF, action: 'bind.auto', target: A, at: '2026-12-03T00:00:00.000Z', detail: { reason: 'wrong', near: 'p2' } });
+  request('b@example.com', { status: 'manual' });
+  remote.set('audit/4', { by: 'backend', action: 'bind.auto', target: 'b@example.com', at: '2026-12-03T00:00:00.000Z', detail: { reason: 'attempts', near: 'p2' } });
   remote.set('settings/backend', { lastRunAt: '2026-12-02T00:00:00.000Z', failed: 1 });
   await signIn(ADMIN);
   const r = await bind.loadBinds();
   assert.deepEqual(r.help.map((x) => [x.email, x.reason, x.near]), [[A, 'taken', ['p1']]]);
+  assert.deepEqual(r.todo.map((x) => x.near), [[]]);
   assert.equal(r.restricted, true);
   assert.deepEqual(r.backend, { lastRunAt: '2026-12-02T00:00:00.000Z', failed: 1 });
 });

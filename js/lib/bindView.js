@@ -2,7 +2,7 @@
 // 誰能綁誰、算不算相符的規則在 js/lib/bindMatch.js（後端也用同一份）
 import { MAX_ATTEMPTS, normName, normPhone } from './bindMatch.js';
 
-export const MAX_COHORT = 8; // 和 firestore.rules 相同
+export const MAX_COHORT = 20; // 和 firestore.rules 相同
 const lower = (s) => String(s ?? '').trim().toLowerCase();
 const realDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s || '') && !Number.isNaN(Date.parse(s)) && new Date(s).toISOString().slice(0, 10) === s;
 
@@ -10,7 +10,7 @@ const realDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s || '') && !Number.isNaN(Dat
 export function formErrors(input, today) {
   const value = {
     name: String(input.name ?? '').trim(),
-    cohort: /^\d$/.test(String(input.cohort ?? '')) ? Number(input.cohort) : null,
+    cohort: /^\d{1,2}$/.test(String(input.cohort ?? '')) ? Number(input.cohort) : null,
     phone: normPhone(input.phone),
     birthday: String(input.birthday ?? ''),
   };
@@ -44,7 +44,7 @@ export const REASONS = {
   many: '符合的人不只一個',
   taken: '填的都對，但這個人已經綁定別的 Gmail',
   accountLinked: '這個 Gmail 已經綁定名冊上的另一個人',
-  removed: '這個帳號被移出過名單',
+  removed: '這個帳號或這個人被移出過名單',
   guessed: '這個人被填錯太多次，先停止自動綁定',
   trainee: '學員帳號',
   notOpen: '案件還沒改成只有參與的人看得到，新帳號要由管理員核准',

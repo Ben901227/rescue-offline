@@ -74,3 +74,28 @@ test('listMembers：管理員在最前面，接著是幹部，再來是其他人
   const list = await cloud.listMembers();
   assert.deepEqual(list.filter((m) => !m.owner).map((m) => m.role), ['admin', 'staff', 'member', 'trainee']);
 });
+
+const memberLogs = () => remote.ids('audit').map((id) => remote.get(`audit/${id}`)).filter((x) => x.action.startsWith('member.'));
+test('改名單會留操作紀錄：誰、哪個帳號、改前改後的身分，不記姓名', async () => {
+  await signInAs(OWNER_EMAIL);
+  await settle();
+  await cloud.setMember(WHO, { role: 'member', name: '王小明' });
+  await cloud.setMember(WHO, { role: 'staff' }, { from: 'member' });
+  const logs = memberLogs();
+  assert.deepEqual(logs.map((x) => [x.by, x.action, x.target, x.detail]).sort((a, b) => a[1].localeCompare(b[1])), [
+    [OWNER_EMAIL, 'member.add', WHO, { role: 'member' }],
+    [OWNER_EMAIL, 'member.role', WHO, { from: 'member', role: 'staff' }],
+  ]);
+  assert.ok(logs.every((x) => x.at));
+});
+
+test('批次加入：每個人各留一筆，一個人失敗不影響其他人', async () => {
+  await signInAs(OWNER_EMAIL);
+  await settle();
+  const r = await cloud.addMembers([{ email: 'x1@example.com', name: '甲' }, { email: 'x2@example.com', name: '乙' }]);
+  assert.equal(r.ok.length, 2);
+  assert.deepEqual(memberLogs().map((x) => [x.action, x.target, x.detail]).sort((a, b) => a[1].localeCompare(b[1])), [
+    ['member.add', 'x1@example.com', { role: 'member', via: 'batch' }],
+    ['member.add', 'x2@example.com', { role: 'member', via: 'batch' }],
+  ]);
+});

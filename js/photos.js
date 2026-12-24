@@ -106,7 +106,7 @@ export async function addPhoto(caseId, file, { kind = 'scene', caption = '', lat
 
 export const photoStore = createPhotoStore({
   fb: { doc, getDoc, getDocFromCache, setDoc, deleteDoc, writeBatch },
-  fs,
+  fs: () => fs,
   remember,
   getCarry,
   toBytes: (v) => Bytes.fromUint8Array(v),

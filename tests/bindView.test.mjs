@@ -8,12 +8,13 @@ const TODAY = '2026-12-25';
 
 test('formErrors：整理成規則收的格式', () => {
   assert.deepEqual(formErrors(ok, TODAY), { errors: {}, value: { name: '王小明', cohort: 6, phone: '0912345678', birthday: '1990-01-02' } });
+  assert.equal(formErrors({ ...ok, cohort: '20' }, TODAY).value.cohort, 20);
   assert.equal(formErrors({ ...ok, cohort: '0', phone: '+886 912 345 678' }, TODAY).value.cohort, 0);
 });
 
 test('formErrors：每個欄位各有說明', () => {
   assert.deepEqual(Object.keys(formErrors({}, TODAY).errors), ['name', 'cohort', 'phone', 'birthday']);
-  const bad = { name: ['  ', '（備註）', '王'.repeat(61)], cohort: ['', '9', '-1', '1.5', 'x'], phone: ['0223456789', '091234567'], birthday: ['', '2026-12-26', '1990-02-30', '1890-01-01'] };
+  const bad = { name: ['  ', '（備註）', '王'.repeat(61)], cohort: ['', '21', '100', '-1', '1.5', 'x'], phone: ['0223456789', '091234567'], birthday: ['', '2026-12-26', '1990-02-30', '1890-01-01'] };
   for (const [k, list] of Object.entries(bad)) for (const v of list) assert.deepEqual(Object.keys(formErrors({ ...ok, [k]: v }, TODAY).errors), [k], `${k}=${v}`);
 });
 

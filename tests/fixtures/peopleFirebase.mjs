@@ -8,11 +8,13 @@ export * from './fakeFirebase.mjs';
 export const batches = []; // 每一批送出幾筆
 // queue：送出後連線斷了，手機先當成寫好並排隊；之後連上時 'accept' 會送到、'reject' 被規則拒絕、'stuck' 一直連不上
 // cache：手機離線，單筆資料只讀得到快取，沒有的會丟錯
+// silent：讀伺服器一直沒有回應；unsent：監聽收到的是還沒送到雲端的內容；breakWatch(集合)：監聽中斷
 // deny：下一批被拒絕；hang：一直等不到回應；down：讀不到伺服器；onCommit：每一批送出前先執行
-export const net = { deny: false, hang: false, down: false, onCommit: null, queue: null, cache: false };
+export const net = { deny: false, hang: false, down: false, onCommit: null, queue: null, cache: false, silent: false, unsent: false, breakWatch: (name) => [...watching].filter((w) => w.path.startsWith(name)).forEach((w) => (w.stop(), w.fail?.(err('unavailable')))) };
+const watching = new Set();
 let queued = null; // 排隊中的寫入送出之前，雲端原本的樣子
 export const resetNet = () => {
-  Object.assign(net, { deny: false, hang: false, down: false, onCommit: null, queue: null, cache: false });
+  Object.assign(net, { deny: false, hang: false, down: false, onCommit: null, queue: null, cache: false, silent: false, unsent: false });
   queued = null;
   batches.length = 0;
 };
@@ -28,7 +30,16 @@ export const initializeFirestore = () => ({ path: '' });
 export const terminate = async (store) => void (store.dead = true);
 export const doc = (base, ...segs) => mark(fake.doc(alive(base), ...segs), base);
 export const collection = (base, ...segs) => mark(fake.collection(alive(base), ...segs), base);
-export const onSnapshot = (ref, ...args) => fake.onSnapshot(ref, ...args.map((a) => (typeof a === 'function' ? (x) => !ref.store?.dead && a(x) : a)));
+export const onSnapshot = (ref, ...args) => {
+  const [next, fail] = args.filter((a) => typeof a === 'function');
+  const w = { path: ref.path, fail };
+  const off = fake.onSnapshot(ref, ...args.filter((a) => typeof a !== 'function'), (x) => {
+    if (!ref.store?.dead) next(ref.isDoc && net.unsent ? { ...x, exists: x.exists, data: x.data, metadata: { ...x.metadata, hasPendingWrites: true } } : x);
+  }, (e) => !ref.store?.dead && fail?.(e));
+  w.stop = () => (watching.delete(w), off());
+  watching.add(w);
+  return w.stop;
+};
 
 export const where = (field, op, value) => ({ field, op, value });
 export const query = (ref, ...conds) => ({ ...ref, conds: [...(ref.conds || []), ...conds.filter((c) => c?.field)] });
@@ -44,6 +55,7 @@ export async function getDocsFromServer(ref) {
   return getDocs(ref);
 }
 export async function getDocFromServer(ref) {
+  if (net.silent) return new Promise(() => {});
   if (net.down) throw err('unavailable');
   return { ...(await fake.getDocFromServer(ref)), metadata: meta(false) };
 }

@@ -126,7 +126,7 @@ test('照片大小限制、只能用自己的名義上傳、只能刪自己的',
 });
 
 // App 實際用的讀寫程式（js/lib/photoStore.js），接到模擬器
-const store = (who) => createPhotoStore({ fb: { doc, getDoc, getDocFromCache, setDoc, deleteDoc, writeBatch }, fs: as(who) });
+const store = (who) => createPhotoStore({ fb: { doc, getDoc, getDocFromCache, setDoc, deleteDoc, writeBatch }, fs: () => as(who) });
 const newPhoto = (by, extra = {}) => ({ kind: 'scene', caption: 'a', sensitive: false, image: bytes(300 * 1024), thumb: bytes(20 * 1024), by, created: 'x', ...extra });
 
 for (const root of ['cases', 'trainingCases']) {

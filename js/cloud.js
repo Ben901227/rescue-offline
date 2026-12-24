@@ -1850,13 +1850,21 @@ export async function listMembers({ fresh = false } = {}) {
 
 // 加入成員或改角色。只動這裡列出的欄位：名單上其他欄位（人員編號、效期、保險承辦人、測試人員、Google 名字）都保留。
 // data.name：有填才寫；data.expiresAt：學員的到期時間（Date），沒給就清掉（不會到期）
-export async function setMember(mail, data) {
+// 改名單時同一批寫一筆操作紀錄。只記帳號與身分，不記姓名
+const memberLog = (batch, action, target, detail) =>
+  batch.set(doc(collection(fs, 'audit')), { at: serverTimestamp(), by: email(), action: `member.${action}`, target, detail });
+
+// from：改之前的身分，沒有就是新加入
+export async function setMember(mail, data, { from = null } = {}) {
   const id = mail.trim().toLowerCase();
   const body = { role: data.role, addedBy: email(), addedAt: new Date().toISOString() };
   if (data.name) body.name = data.name;
   body.expiresAt = data.role === 'trainee' && data.expiresAt ? data.expiresAt : deleteField();
   body.via = deleteField(); // 批次加入的標記還在的話，規則不讓改（見 firestore.rules）
-  await setDoc(doc(fs, 'members', id), body, { merge: true });
+  const batch = writeBatch(fs);
+  batch.set(doc(fs, 'members', id), body, { merge: true });
+  memberLog(batch, from ? 'role' : 'add', id, { ...(from ? { from } : {}), role: data.role });
+  await batch.commit();
   log.info('成員', `${{ admin: '設為管理員', staff: '設為幹部', member: '設為隊員', trainee: '加入學員' }[data.role] || '更新成員'}：${id}`);
 }
 
@@ -1870,7 +1878,12 @@ export async function addMembers(entries, onProgress, { role = 'member', expires
   if (plan.add.length > MAX_BATCH) throw new Error(`一次最多加入 ${MAX_BATCH} 位`);
   const stamp = { addedBy: email(), addedAt: new Date().toISOString() };
   const extra = role === 'trainee' && expiresAt ? { expiresAt } : {};
-  const r = await writeEach(plan.add, (m) => setDoc(doc(fs, 'members', m.email), { role, name: m.name || '', via: 'batch', ...extra, ...stamp }), { onProgress, isOnline: () => navigator.onLine });
+  const r = await writeEach(plan.add, (m) => {
+    const batch = writeBatch(fs); // 一人一批：名單和紀錄一起成功，單筆失敗不影響其他人
+    batch.set(doc(fs, 'members', m.email), { role, name: m.name || '', via: 'batch', ...extra, ...stamp });
+    memberLog(batch, 'add', m.email, { role, via: 'batch' });
+    return batch.commit();
+  }, { onProgress, isOnline: () => navigator.onLine });
   // 被拒絕的可能是剛好已經在名單內（例如前一次逾時的寫入後來補送成功）：重讀名單，已經在的算略過、不算失敗
   if (r.failed.some((f) => f.error === 'permission-denied')) {
     try {
@@ -1883,11 +1896,6 @@ export async function addMembers(entries, onProgress, { role = 'member', expires
   }
   (r.failed.length ? log.warn : log.info)('成員', `批次加入${role === 'trainee' ? '學員' : ''}：成功 ${r.ok.length} 位、失敗 ${r.failed.length} 位`, [...new Set(r.failed.map((f) => f.error))].join('、'));
   return { ...r, skipped: plan.existing };
-}
-
-export async function removeMember(mail) {
-  await deleteDoc(doc(fs, 'members', mail));
-  log.info('成員', `移除成員：${mail}`);
 }
 
 export async function deleteCase(id, root = casesRoot()) {
