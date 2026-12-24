@@ -90,3 +90,13 @@ test('帶隊官代填：只能替自己案件裡、完全沒有資料的人新�
   await no('leader', fill('leader', 'p5', { beneficiary: '改掉' }));
   await no('leader', three('p5'));
 });
+
+test('audit：保險承辦人只能留下「查看投保名單」，內容固定；不能藉此寫其他紀錄', async () => {
+  const view = (n, x = {}) => [['set', 'audit/v1', { action: 'insurance.view', target: 'c1', detail: {}, by: mail(n), at: kit.now(), ...x }]];
+  for (const n of ['fresh', 'leader', 'lapsed', 'trainee', null]) await no(n, view(n));
+  for (const x of [{ action: 'point.void' }, { action: 'insurance.view2' }, { target: 'c9' }, { target: '' }, { target: 5 }, { target: 'c1/x' }, { detail: { note: 'x' } }, { detail: 'x' }, { by: mail('staff') }, { at: new Date(0) }, { extra: 1 }]) await no('insurer', view('insurer', x));
+  await ok('insurer', view('insurer'));
+  await no('insurer', view('insurer')); // 不能改
+  await no('insurer', [['delete', 'audit/v1']]);
+  await assertFails(getDoc(ref(k.as('insurer'), 'audit/v1')));
+});

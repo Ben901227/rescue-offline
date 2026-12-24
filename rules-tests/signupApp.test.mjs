@@ -104,6 +104,8 @@ test('召集結束後：本人不能報名，帶隊官還能補加', async () =>
   await signIn('leader');
   assert.equal(await send(form('p4', { kind: 'added' })), 'sent');
   assert.equal((await signupOf('p4')).name, nameOf('p4'));
+  await t.put({ 'cases/c1': { ...(await t.read('cases/c1')), closedAtMs: 1000 } });
+  await assert.rejects(ins.submitSignup(form('p5', { kind: 'added' })), /已結案.*幹部/);
 });
 
 test('本人填保險資料、只補受益人、刪除', async () => {

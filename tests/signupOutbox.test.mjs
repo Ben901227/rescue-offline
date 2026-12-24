@@ -474,3 +474,15 @@ test('幹部加入隊員時抄聯絡資料；被加入的人自己改日期也�
   await ins.submitSignup({ ...FORM, dates: [D[0]], signature: null });
   assert.equal(remote.get('cases/c1/contacts/p1').phone, '0900000000');
 });
+
+test('結案後加人：帶隊官送出前就說明要找幹部；幹部可以', async () => {
+  remote.set('cases/c1', { ...remote.get('cases/c1'), closedAtMs: 1000 });
+  const role = cloud.state.role;
+  await signIn(LEAD);
+  cloud.state.role = 'member';
+  for (const x of [GUEST, { ...FORM, kind: 'added', reason: '協助' }]) await assert.rejects(ins.submitSignup(x), /已結案.*幹部/);
+  assert.deepEqual(await ins.pendingSignups(), []);
+  cloud.state.role = 'staff';
+  assert.equal(await ins.submitSignup(GUEST), 'sent');
+  cloud.state.role = role;
+});

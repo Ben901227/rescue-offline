@@ -207,6 +207,9 @@ function oneAtATime(fn) {
 const refuse = (message) => fail(message, 'refused');
 const REFUSED = '雲端沒有接受這筆報名。可能是召集已結束、效期已過或身分有變動，請重新打開召集頁確認。';
 
+// 結案後只有幹部能再加人，和 firestore.rules 的 mayAddPeople 相同，要改就兩邊一起改
+const mayAddPeople = async (caseId, read) => isStaff() || (await read(`cases/${caseId}`))?.closedAtMs == null;
+
 // 組出要整批寫入的內容。先讀雲端最新的報名：submitId 相同就是上次已經送到，回傳 null
 async function buildSignup(item) {
   const { uid, caseId, personId: pid, kind } = item;
@@ -222,6 +225,7 @@ async function buildSignup(item) {
 
   const self = kind === 'self';
   if (!self && active(cur)) throw refuse(known ? '上次其實已經送到了，這次改的內容沒有存。要改的話，請先移除這個人再重新加入。' : '這個人已經在名單上，請重新打開名單。');
+  if (!self && !(await mayAddPeople(caseId, read))) throw refuse('這個案件已結案，要加人請找幹部。');
   const priv = self || (kind === 'added' && isStaff()) ? await read(`peoplePrivate/${pid}`) : null;
   if (self && state.role && !(isStaff() || (priv?.expiry && todayTW() <= priv.expiry))) throw refuse('效期已過，不能自行報名，請聯絡帶隊官');
   const [notice, person, status] = await Promise.all([

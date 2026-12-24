@@ -5,7 +5,18 @@ import { calcAllowance } from '../js/lib/allowance.js';
 
 const rate = { first: 700, next: 300 };
 const on = (group, ...days) => Object.fromEntries(days.map((d) => [d, group]));
-const calc = (actual, x = {}) => calcAllowance({ actual, capDays: 3, rate, expiry: '2031-01-01', ...x });
+const full = (actual, x = {}) => calcAllowance({ actual, capDays: 3, rate, expiry: '2031-01-01', ...x });
+const calc = (actual, x) => {
+  const r = full(actual, x);
+  return r && { days: r.days, amount: r.amount };
+};
+
+test('列出補貼算的是哪幾天：由早到晚，只有上限內、效期內、不是後勤的', () => {
+  const actual = { ...on('field', '2030-01-05', '2030-01-02', '2030-01-04', '2030-01-03'), ...on('support', '2030-01-01') };
+  assert.deepEqual(full(actual).dates, ['2030-01-02', '2030-01-03', '2030-01-04']);
+  assert.deepEqual(full(actual, { validFrom: '2030-01-04' }).dates, ['2030-01-04', '2030-01-05']);
+  assert.deepEqual(full(actual, { expiry: null }).dates, []);
+});
 
 test('上限只影響補貼', () => {
   assert.deepEqual(calc(on('field', '2030-01-01')), { days: 1, amount: 700 });

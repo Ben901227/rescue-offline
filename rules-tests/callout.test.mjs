@@ -450,5 +450,70 @@ test('刪除案件時，管理員可以清掉報名、名單、聯絡資料、�
   await k.put({ ...approvedDocs('p4'), 'cases/c1/allowances/p4': { days: 1, amount: 700 } });
   const all = ['signups/p4', 'team/p4', 'contacts/p4', 'allowances/p4', 'finance/rate'];
   for (const n of ['staff', 'fresh', 'joined']) await no(n, all.map((p) => ['delete', `cases/c1/${p}`]));
-  await ok('admin', all.map((p) => ['delete', `cases/c1/${p}`]));
+  // 案件還在就不能刪報名：人數會對不上，那個人也不能再報名
+  await no('admin', all.map((p) => ['delete', `cases/c1/${p}`]));
+  await no('admin', [['delete', 'cases/c1/signups/p4']]);
+  await ok('admin', [...all.map((p) => ['delete', `cases/c1/${p}`]), ['delete', 'cases/c1'], ['delete', 'notices/c1']]);
+  await k.put({ 'cases/c1/signups/p5': signupDoc('other', 'p5') });
+  await ok('admin', [['delete', 'cases/c1/signups/p5']]); // 案件先刪了，沒清完的可以再清
+});
+
+test('notices：last 只能是報名的人的編號，改內容時不能動', async () => {
+  const edit = (n, x) => [['update', 'notices/c1', { rev: 2, updatedAt: now(), by: mail(n), ...x }]];
+  await k.put({ [S('p4')]: signupDoc('fresh', 'p4') });
+  for (const last of [{ name: '虛構' }, '失蹤者的描述', 'p5', 'x'.repeat(200), 5]) {
+    await no('leader', edit('leader', { last }));
+    await no('leader', edit('leader', { last, area: '別的山區' }));
+  }
+  await no('leader', edit('leader', { last: 'p4', area: '別的山區' }));
+  await no('leader', [['set', 'notices/c3', noticeOf('leader', { last: 'p4' })]]);
+  await no('staff', [['set', 'notices/c3', noticeOf('staff', { last: 'p4' })]]);
+  await ok('staff', [['set', 'notices/c3', noticeOf('staff')]]);
+  await ok('leader', edit('leader', { last: 'p4' }));
+  await ok('leader', edit('leader', { area: '別的山區', rev: 3 })); // 原本就有的 last 留著
+});
+
+test('notices：保險承辦人看得到已發送的召集，包括演練、自己已過期時；草稿看不到', async () => {
+  const sent = (n) => query(collection(k.as(n), 'notices'), where('status', 'in', ['open', 'cancelled', 'ended']));
+  await k.seed((db) => updateDoc(ref(db, `members/${mail('insurer')}`), { validUntil: Timestamp.fromMillis(1) }));
+  await k.put({ 'notices/c1': noticeOf('staff', { drill: true, audience: ['p4'] }) });
+  await assertSucceeds(getDocs(sent('insurer')));
+  await assertFails(getDocs(sent('other')));
+  await assertFails(getDocs(sent('lapsed')));
+  await k.put({ 'notices/c1': noticeOf('leader', { status: 'draft' }) });
+  await assertFails(getDoc(ref(k.as('insurer'), 'notices/c1')));
+  await no('insurer', [['update', 'notices/c2', { rev: 2, area: 'x', updatedAt: now(), by: mail('insurer') }]]);
+});
+
+test('結案後加人：只有幹部能補加與核准還沒審核的，帶隊官不行；核准過的仍可以換組', async () => {
+  const GUEST = [...addOps('leader', 'guest-1', { x: { reason: '志工' } }), ['set', 'cases/c1/contacts/guest-1', contactOf()], ...insuranceOps('leader', 'guest-1', { x: { caseId: 'c1' } })];
+  const nod = (n, rev) => approve(n, 'guest-1', { rev }).filter(([, p]) => p !== 'cases/c1' && !p.includes('/history/'));
+  await k.put({ [S('guest-2')]: signupDoc('leader', 'guest-2', { kind: 'guest', reason: '志工' }), 'insuranceStatus/guest-2': { filled: true, at: now() } });
+  await k.seed((db) => updateDoc(ref(db, 'cases/c1'), { closedAtMs: 1000 }));
+  await no('leader', GUEST);
+  for (const pid of ['p3', 'p4']) await no('leader', addOps('leader', pid));
+  const two = (n) => approve(n, 'guest-2').filter(([, p]) => p !== 'cases/c1' && !p.includes('/history/'));
+  await no('leader', two('leader'));
+  await ok('staff', addOps('staff', 'p5'));
+  await ok('staff', two('staff'));
+  await ok('leader', approve('leader', 'guest-2', { rev: 3, was: 'field', group: 'support' }).filter(([, p]) => p !== 'cases/c1' && !p.includes('/history/')));
+  await k.seed((db) => updateDoc(ref(db, 'cases/c1'), { closedAtMs: deleteField() }));
+  await ok('leader', GUEST);
+  await ok('leader', nod('leader', 4));
+});
+
+test('contacts：報名後本人不能把電話或緊急聯絡人清空', async () => {
+  await ok('fresh', signup('fresh'));
+  const full = contactOf();
+  for (const x of [{ phone: '' }, { emergency: { ...full.emergency, name: '' } }, { emergency: { ...full.emergency, phone: '' } }]) await no('fresh', [['update', 'peoplePrivate/p4', x], ['update', 'cases/c1/contacts/p4', x]]);
+});
+
+test('本人取消：之前已有出勤的人保留檢視權；沒有出勤的一定要收回', async () => {
+  const stay = () => tweak(leave('fresh', 'p4'), { cases: null, history: null });
+  await k.put(approvedDocs('p4'));
+  await no('fresh', stay());
+  await k.reset();
+  await k.put(approvedDocs('p4', { actual: { [day(-5)]: 'field' } }));
+  await ok('fresh', stay());
+  await assertSucceeds(getDoc(ref(k.as('fresh'), 'cases/c1')));
 });

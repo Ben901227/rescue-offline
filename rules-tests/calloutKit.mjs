@@ -164,14 +164,16 @@ export const leave = (who, pid, { group = 'field', status = 'cancelled', people 
 
 // ---------- 出勤（Task 9；一個人一批） ----------
 export const attendanceDoc = (who, pid, actual, rev = 1, x = {}) => ({ personId: pid, caseId: 'c1', title: '示範山', category: 'mission', actual, days: Object.keys(actual).length, rev, by: mail(who), at: now(), ...x });
+// 積分編號最後的數字平常是 1；同一天要再補一筆（作廢過、改類別）才用核定的 rev，只有幹部能寫
 export const pointDoc = (who, pid, date, rev = 1, x = {}) => ({
   personId: pid, activityId: `mission~c1~${date}~${rev}`, caseId: 'c1', name: '示範山', date, category: 'mission', days: 1, points: 2, by: mail(who), at: now(), changedAt: now(), ...x,
 });
 export const pointOp = (who, pid, date, rev = 1, x = {}) => ['set', `points/mission~c1~${date}~${rev}_${pid}`, pointDoc(who, pid, date, rev, x)];
-export const allowanceDoc = (who, days, rev = 1, x = {}) => ({ days, amount: days ? RATE.first + (days - 1) * RATE.next : 0, rev, by: mail(who), at: now(), log: [], ...x });
-export const finalize = (who, pid, actual, { paid = Math.min(2, Object.values(actual).filter((g) => g !== 'support').length), rev = 1 } = {}) => [
+// 補貼：dates 是哪幾天，由早到晚，每一天都要有出勤而且在效期內
+export const allowanceDoc = (who, dates, rev = 1, x = {}) => ({ days: dates.length, dates, amount: dates.length ? RATE.first + (dates.length - 1) * RATE.next : 0, rev, by: mail(who), at: now(), log: [], ...x });
+export const finalize = (who, pid, actual, { paid = Object.keys(actual).filter((d) => actual[d] !== 'support').sort().slice(0, 2), rev = 1 } = {}) => [
   ['set', `attendance/c1_${pid}`, attendanceDoc(who, pid, actual, rev)],
-  ...Object.keys(actual).map((d) => pointOp(who, pid, d, rev)),
+  ...Object.keys(actual).map((d) => pointOp(who, pid, d)),
   ['set', `cases/c1/allowances/${pid}`, allowanceDoc(who, paid, rev)],
 ];
 export const voidOp = (who, id) => ['update', `points/${id}`, { voidedAt: now(), voidedBy: mail(who), voidReason: '更正出勤', changedAt: now() }];

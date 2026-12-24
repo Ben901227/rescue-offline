@@ -133,14 +133,13 @@ service cloud.firestore {
       function okMission(d) {
         let a = getAfter(attendancePath(d.caseId, d.personId)).data;
         return pointId == d.activityId + '_' + d.personId
-          && d.activityId == 'mission~' + d.caseId + '~' + d.date + '~' + string(a.rev)
+          // 編號最後固定是 1，所以一個人在一個案件裡，每天最多一筆：不管重新核定幾次、換類別、清空再補回都一樣。
+          // 作廢過要補回來、或改了類別，由幹部用這次核定的 rev 另外補一筆（js/lib/attendance.js 的 pointChanges）
+          && (d.activityId == 'mission~' + d.caseId + '~' + d.date + '~1'
+            || (isStaff() && d.activityId == 'mission~' + d.caseId + '~' + d.date + '~' + string(a.rev)))
           && d.days == 1 && d.points == 2 && d.category in ['mission', 'official'] && d.category == a.category
           && d.name == a.title && d.date in a.actual && d.changedAt == request.time
-          && dayStart(d.date) <= request.time
-          // 更正時只能補上這次新增的日期，上次就有的那天已經有積分了，不然重複核定會一直加分。
-          // 積分曾經被人工作廢、要再補回來的，由幹部核定
-          && (a.rev == 1 || isStaff() || !(d.date in get(attendancePath(d.caseId, d.personId)).data.actual)
-            || get(attendancePath(d.caseId, d.personId)).data.category != a.category);
+          && dayStart(d.date) <= request.time;
       }
       allow create: if isMember()
         && request.resource.data.keys().hasOnly(['personId', 'activityId', 'caseId', 'name', 'date', 'category', 'days', 'points', 'by', 'at', 'changedAt'])
@@ -159,8 +158,13 @@ service cloud.firestore {
 
     // 操作紀錄（改名冊、調整效期、作廢、結算、匯出）：只能新增，只有管理員看得到
     match /audit/{id} {
+      // 保險承辦人不一定是幹部，只能留下「查看了哪個召集的投保名單」這一種
+      function viewsInsured(d) {
+        return isInsurer() && d.action == 'insurance.view' && d.detail == {}
+          && exists(/databases/$(database)/documents/notices/$(d.target));
+      }
       allow read: if isAdmin();
-      allow create: if isStaff()
+      allow create: if (isStaff() || viewsInsured(request.resource.data))
         && request.resource.data.keys().hasOnly(['at', 'by', 'action', 'target', 'detail'])
         && request.resource.data.by == myEmail()
         && request.resource.data.at == request.time
@@ -262,6 +266,9 @@ service cloud.firestore {
     function isMe(pid) { return signedIn() && me().get('personId', null) == pid && (me().role in ['admin', 'staff', 'member'] || isOwner()); }
     // 能管這個案件的召集：幹部以上，或帶隊官。結案後也算，因為出勤常在結案後才核定
     function leads(c) { return isOwner() || (signedIn() && actsAs(me(), c, 'aclLeaders')); }
+    // 能不能再加人（替別人報名、核准還沒審核的）。結案後只有幹部可以，避免結案後才新增的簽名圖檔一直留著。
+    // 要讓帶隊官在結案後也能加，把這裡改成 return leads(c)，再改 js/insurance.js 的 mayAddPeople
+    function mayAddPeople(c) { return isStaff() || (leads(c) && get(caseDoc(c)).data.get('closedAtMs', null) == null); }
     // 能填實際出勤：帶隊官，或記錄人
     function records(c) { return leads(c) || (signedIn() && actsAs(me(), c, 'aclRecorders')); }
     function actsAs(m, c, role) {
@@ -348,8 +355,10 @@ service cloud.firestore {
       // 沒有這樣綁在一起的話，人數可以亂填，已核准的人會因為減不下去而無法取消
       // 只改人數時內容沒有動，不用再檢查整份召集；改內容時不能同時改人數
       function seatsOnly(d, b) { return d.diff(b).affectedKeys().hasOnly(['approved', 'last', 'rev', 'updatedAt', 'by']); }
+      function sameLast(d, b) { return d.get('last', null) == b.get('last', null); }
       function okSeats(d, b) {
         return stamped(d) && d.rev == b.rev + 1
+          && (sameLast(d, b) || existsAfter(signupPath(caseId, d.last)))
           && (d.approved == b.approved || seatMoved(d, b, get(signupPath(caseId, d.last)).data, getAfter(signupPath(caseId, d.last)).data));
       }
       function seatMoved(d, b, was, now) {
@@ -358,7 +367,7 @@ service cloud.firestore {
           && d.approved.diff(b.approved).affectedKeys().hasOnly(was.status == 'approved' ? [was.group, now.group] : [now.group]);
       }
       function okChange(d, b) {
-        return d.rev == b.rev + 1 && d.approved == b.approved
+        return d.rev == b.rev + 1 && d.approved == b.approved && sameLast(d, b)
           && (b.status == 'draft'
             ? d.status in ['draft', 'open'] && (!d.drill || b.drill || isStaff())
             : d.status != 'draft' && (b.status != 'cancelled' || d.status == 'cancelled') && d.drill == b.drill && d.audience == b.audience);
@@ -375,9 +384,11 @@ service cloud.firestore {
       }
       allow read: if isStaff()
         || (isValid() && resource.data.status in ['open', 'cancelled', 'ended'] && resource.data.audience.hasAny(['all', myPid()]));
+      // 保險承辦人要看得到每一個已發送的召集，自己過期或不在演練名單裡也一樣
+      allow read: if isInsurer() && resource.data.status in ['open', 'cancelled', 'ended'];
       allow get: if leads(caseId);
       allow create: if leads(caseId) && okNotice(request.resource.data)
-        && request.resource.data.rev == 1 && request.resource.data.status in ['draft', 'open'] && okStatus(request.resource.data)
+        && request.resource.data.rev == 1 && !('last' in request.resource.data) && request.resource.data.status in ['draft', 'open'] && okStatus(request.resource.data)
         && request.resource.data.approved == {'field': 0, 'support': 0, 'drone': 0}
         && (!request.resource.data.drill || isStaff());
       allow update: if leads(caseId) ? (seatsOnly(request.resource.data, resource.data) ? okSeats(request.resource.data, resource.data)
@@ -449,16 +460,16 @@ service cloud.firestore {
           && changed(d).hasOnly(['status', 'cancelReason', 'updatedAt', 'by'])
           && d.status == status && text(d.cancelReason, 1, 200);
       }
-      // 本人取消：還沒核准隨時可以；核准後只到第一個核准日的前一天
+      // 本人取消：還沒核准隨時可以；核准後只到第一個核准日的前一天。之前已經有實際出勤的人可以保留案件權限
       function selfCancel(d, b) {
         return isMe(pid) && ends(d, b, 'cancelled')
-          && (b.status == 'pending' || (request.time < dayStart(b.approvedDates[0]) && gone() && counted(b.group, -1)));
+          && (b.status == 'pending' || (request.time < dayStart(b.approvedDates[0]) && (b.actual.size() > 0 || gone()) && counted(b.group, -1)));
       }
 
       // 帶隊官替別人加入，之後還要另外核准。過期、沒有效期的人和非搜救員都要寫原因
       function leaderAdd(d) {
         let n = get(noticeDoc(caseId)).data;
-        return leads(caseId) && fresh(d) && n.status in ['open', 'ended'] && inPeriod(d, n)
+        return mayAddPeople(caseId) && fresh(d) && n.status in ['open', 'ended'] && inPeriod(d, n)
           // 過期的帶隊官不能把自己加進來，要由別人加
           && (me().get('personId', null) != pid || isValid())
           && insured() && signed(d, true)
@@ -480,7 +491,7 @@ service cloud.firestore {
       }
       // 核准、換組、核准新日期。日期只能從本人簽過的裡面挑
       function approves(d, b) {
-        return leads(caseId) && b.status in ['pending', 'approved'] && stamped(d)
+        return (b.status == 'approved' ? leads(caseId) : b.status == 'pending' && mayAddPeople(caseId)) && stamped(d)
           && changed(d).hasOnly(['status', 'group', 'dates', 'approvedDates', 'updatedAt', 'by'])
           && d.status == 'approved' && d.group in ['field', 'support', 'drone']
           && fewer(d, b) && d.dates.hasAll(d.approvedDates) && d.approvedDates.size() > 0
@@ -526,7 +537,8 @@ service cloud.firestore {
       allow create: if joins(request.resource.data);
       // 規則對每一筆寫入最多算 1000 個運算式，所以先看這次改的是什麼，只檢查那一種
       allow update: if updates(request.resource.data, resource.data, changed(request.resource.data));
-      allow delete: if isAdmin();
+      // 只能跟著案件一起刪（同一批，或案件先刪）。單獨刪的話，核准人數會對不上，那個人也不能再報名
+      allow delete: if isAdmin() && !existsAfter(caseDoc(caseId));
     }
 
     // 已核准的名單，參與這個案件的人都看得到；內容一定和核准的報名相同
@@ -558,7 +570,9 @@ service cloud.firestore {
         return s.status in ['pending', 'approved'] || s.actual.size() > 0;
       }
       allow read: if leads(caseId) || isInsurer();
-      allow create, update: if (isMe(pid) || isStaff()) && !isGuest(pid) && active()
+      // 本人不能報名後又把電話或緊急聯絡人清空
+      function filled(d) { return text(d.phone, 1, 20) && text(d.emergency.name, 1, 60) && text(d.emergency.phone, 1, 20); }
+      allow create, update: if (isStaff() || (isMe(pid) && filled(request.resource.data))) && !isGuest(pid) && active()
         && copied(request.resource.data, getAfter(privatePath(pid)).data);
       allow create, update: if isGuest(pid) && leads(caseId) && active() && okGuestContact(request.resource.data);
       allow delete: if isAdmin() || ((isMe(pid) || leads(caseId)) && !active());
@@ -575,25 +589,27 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // 補貼：只有帶隊官與幹部看得到，本人也看不到自己的。金額要等於單價算出來的，天數不超過上限與可補貼的出勤天數
+    // 補貼：只有帶隊官與幹部看得到，本人也看不到自己的。金額要等於單價算出來的，天數不超過上限與可補貼的出勤天數。
+    // dates 是補貼哪幾天，由早到晚，每一天都要有出勤而且在效期內
     match /cases/{caseId}/allowances/{pid} {
       function okAllowance(d) {
         let a = getAfter(attendancePath(caseId, pid)).data;
         let r = get(/databases/$(database)/documents/cases/$(caseId)/finance/rate).data;
-        return d.keys().hasOnly(['days', 'amount', 'rev', 'by', 'at', 'log'])
+        return d.keys().hasOnly(['days', 'dates', 'amount', 'rev', 'by', 'at', 'log'])
           && d.by == myEmail() && d.at == request.time && d.rev == a.rev
           && count(d.days) && d.days <= get(noticeDoc(caseId)).data.capDays && d.days <= a.actual.values().removeAll(['support']).size()
           && d.amount == (d.days == 0 ? 0 : r.first + (d.days - 1) * r.next)
-          && (d.days == 0 || inDate(get(contactPath(caseId, pid)).data, get(noticeDoc(caseId)).data));
+          && (d.days == 0 ? d.dates == []
+            : d.dates.size() == d.days && okDays(d.dates) && a.actual.keys().hasAll(d.dates) && inDate(get(contactPath(caseId, pid)).data, d.dates));
       }
-      // 不知道效期，或整段召集都不在效期內，就沒有補貼。只有部分日期過期的，由 js/lib/allowance.js 逐日計算，規則沒有逐日核對
-      function inDate(c, n) {
-        return isDay(c.get('expiry', null)) && c.expiry >= n.startDate && (c.get('validFrom', null) == null || c.validFrom <= n.endDate);
+      // 不知道效期就沒有補貼。日期已經排好，頭尾都在效期內就是每一天都在。和實際出勤日比，不看召集期間（帶隊官可以改）
+      function inDate(c, days) {
+        return isDay(c.get('expiry', null)) && c.expiry >= days[days.size() - 1] && (c.get('validFrom', null) == null || c.validFrom <= days[0]);
       }
       // 重新核定時，把改之前的天數與金額接在紀錄後面，不能改也不能漏
       function keepsLog(d, b) {
         let last = d.log[d.log.size() - 1];
-        return d.log == b.log.concat([last]) && last == {'days': b.days, 'amount': b.amount, 'by': b.by, 'at': b.at};
+        return d.log == b.log.concat([last]) && last == {'days': b.days, 'dates': b.dates, 'amount': b.amount, 'by': b.by, 'at': b.at};
       }
       allow read: if leads(caseId);
       allow create: if leads(caseId) && okAllowance(request.resource.data) && request.resource.data.log == [];
