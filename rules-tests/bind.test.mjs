@@ -2,7 +2,7 @@
 import { test, before, after, beforeEach } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
-import { doc, getDoc, getDocs, collection, setDoc, updateDoc, deleteDoc, deleteField, serverTimestamp, Timestamp, query, where } from 'firebase/firestore';
+import { doc, getDoc, getDocs, collection, setDoc, updateDoc, deleteDoc, deleteField, serverTimestamp, Timestamp, query, where, writeBatch } from 'firebase/firestore';
 
 const OWNER = 'ben901227@gmail.com';
 const ADMIN = 'admin2@example.com';
@@ -119,4 +119,77 @@ test('settings/backend：只有幹部以上讀得到，只有管理員能寫', a
   for (const who of [MEMBER, TRAINEE, ME]) await assertFails(getDoc(doc(as(who), 'settings', 'backend')));
   for (const who of [STAFF, MEMBER, ME]) await assertFails(setDoc(doc(as(who), 'settings', 'backend'), { lastRunAt: Timestamp.now() }));
   await assertSucceeds(setDoc(doc(as(ADMIN), 'settings', 'backend'), { lastRunAt: Timestamp.now() }));
+});
+
+// ---------- 管理員在 App 上核准、解除、移出 ----------
+test('移出名單時可以留「不能自己申請」的記號，別的狀態不能憑空建立', async () => {
+  const at = serverTimestamp();
+  await assertSucceeds(setDoc(doc(as(ADMIN), 'bindRequests', ME), { status: 'rejected', at }));
+  await assertFails(setDoc(mine(), form()));
+  await assertFails(updateDoc(mine(), form()));
+  await assertFails(setDoc(doc(as(STAFF), 'bindRequests', 'x@example.com'), { status: 'rejected', at }));
+  await assertFails(setDoc(doc(as(ADMIN), 'bindRequests', 'x@example.com'), { status: 'linked', at }));
+  await assertFails(setDoc(doc(as(ADMIN), 'bindRequests', 'x@example.com'), { status: 'rejected', at, name: '王小明' }));
+});
+
+const priv = (x = {}) => seed((db) => setDoc(doc(db, 'peoplePrivate', 'p1'), { email: '', phone: '0912345678', ...x }));
+test('人員檔的 Gmail 不能直接換成另一個：兩個帳號搶同一人，後寫的整批失敗', async () => {
+  const db = as(ADMIN);
+  const approve = (email) => {
+    const b = writeBatch(db);
+    b.set(doc(db, 'members', email), { role: 'member', name: '王小明', personId: 'p1' });
+    b.update(doc(db, 'peoplePrivate', 'p1'), { email });
+    return b.commit();
+  };
+  await priv();
+  await assertSucceeds(approve(ME));
+  await assertFails(approve('b@example.com'));
+  await assertSucceeds(updateDoc(doc(db, 'peoplePrivate', 'p1'), { phone: '0922222222' }));
+  await assertSucceeds(updateDoc(doc(db, 'peoplePrivate', 'p1'), { email: deleteField() }));
+  await assertSucceeds(approve('b@example.com'));
+});
+
+test('名單的人員編號不能直接換成另一個人，要先解除', async () => {
+  const m = doc(as(ADMIN), 'members', MEMBER);
+  await assertSucceeds(updateDoc(m, { personId: 'p1' }));
+  await assertFails(updateDoc(m, { personId: 'p2' }));
+  await assertSucceeds(updateDoc(m, { role: 'staff' }));
+  await assertSucceeds(updateDoc(m, { personId: deleteField() }));
+  await assertSucceeds(updateDoc(m, { personId: 'p2' }));
+});
+
+test('還綁著的申請不能改成沒通過；同一批解除就可以', async () => {
+  const db = as(ADMIN);
+  await put({ status: 'linked', personId: 'p1' });
+  await seed((d) => setDoc(doc(d, 'members', ME), { role: 'member', personId: 'p1' }));
+  const r = doc(db, 'bindRequests', ME);
+  await assertFails(updateDoc(r, { status: 'rejected' }));
+  const b = writeBatch(db);
+  b.update(r, { status: 'rejected' });
+  b.delete(doc(db, 'members', ME));
+  await assertSucceeds(b.commit());
+});
+
+test('App 實際送出的三種批次：核准、解除、移出後留記號', async () => {
+  const db = as(ADMIN);
+  const log = (b, action, detail) => b.set(doc(collection(db, 'audit')), { at: serverTimestamp(), by: ADMIN, action, target: ME, detail });
+  const gone = { phone: deleteField(), birthday: deleteField() };
+  await priv({ bindFails: 5 });
+  await put({ status: 'manual', phone: '0912345678', birthday: '1990-01-02', attempts: 5 });
+  const a = writeBatch(db);
+  a.set(doc(db, 'members', ME), { role: 'member', name: '王小明', via: 'bind', addedBy: ADMIN, addedAt: 'x', personId: 'p1', validUntil: new Date() });
+  a.update(doc(db, 'peoplePrivate', 'p1'), { email: ME, bindFails: deleteField() });
+  a.update(doc(db, 'bindRequests', ME), { status: 'linked', personId: 'p1', ...gone });
+  log(a, 'bind.approve', { personId: 'p1' });
+  await assertSucceeds(a.commit());
+  const u = writeBatch(db);
+  u.delete(doc(db, 'members', ME));
+  u.update(doc(db, 'peoplePrivate', 'p1'), { email: deleteField() });
+  u.update(doc(db, 'bindRequests', ME), { status: 'rejected', ...gone });
+  log(u, 'bind.unlink', { personId: 'p1', removed: true });
+  await assertSucceeds(u.commit());
+  const mark = { status: 'rejected', at: serverTimestamp(), ...gone };
+  await assertSucceeds(setDoc(doc(db, 'bindRequests', 'left@example.com'), mark, { merge: true })); // 沒申請過
+  await seed((d) => setDoc(doc(d, 'bindRequests', 'half@example.com'), { name: '王小明', cohort: 6, phone: '0912345678', birthday: '1990-01-02', status: 'pending', at: Timestamp.now() }));
+  await assertSucceeds(setDoc(doc(db, 'bindRequests', 'half@example.com'), mark, { merge: true })); // 申請到一半
 });

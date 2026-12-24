@@ -3,6 +3,7 @@ import { icon } from '../icons.js';
 import { cachedTileCount } from '../tiles.js';
 import { ALL_LOADED, isLoaded } from '../lib/liveCase.js';
 import { cloudCardHtml, bindCloudCard } from '../cloud.js';
+import { bindCard } from './bind.js';
 
 // 同步頁：登入、雲端同步狀態、新增案件、離線準備。案件列表在「案件目錄」（directory.js）。
 
@@ -15,8 +16,10 @@ const standalone = matchMedia('(display-mode: standalone)').matches || navigator
 
 // 讀資料期間又重畫或換到別頁了，這一次就不畫，不要蓋掉新的頁面
 let renderToken = 0;
+let stopBind = () => {};
 export function destroy() {
   renderToken++;
+  stopBind();
 }
 
 export async function render(el, app) {
@@ -32,6 +35,7 @@ export async function render(el, app) {
       <p><a href="#/list">← 回案件目錄</a></p>
       <h1 style="font-size:1.3rem">同步與登入</h1>
       <section class="card" id="syncCard">${cloudCardHtml()}</section>
+      <section class="card accent" id="bindCard" hidden></section>
       <a class="btn" style="width:100%" href="#/edit">${icon('plus', { size: 18 })}新增案件</a>
       <section class="card">
         <h2>離線準備</h2>
@@ -49,5 +53,7 @@ export async function render(el, app) {
     </div>`;
 
   bindCloudCard(el.querySelector('#syncCard'), () => render(el, app));
+  stopBind();
+  stopBind = bindCard(el.querySelector('#bindCard'));
 
 }

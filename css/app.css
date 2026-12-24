@@ -627,3 +627,8 @@ input[type="search"] { -webkit-appearance: none; appearance: none; }
 .plain-set { margin: 0; min-width: 0; }
 .plain-set:disabled { opacity: .6; }
 .pick-list { max-height: 45vh; overflow-y: auto; margin-top: 10px; border-top: 1px solid var(--line); }
+
+/* 綁定申請 */
+.back-link { display: inline-flex; align-items: center; min-height: 44px; }
+#bindBox details.fold > summary { min-height: 44px; }
+#bindBox .banner, #bindBox .chip.warn { color: var(--text); } /* 淺色時原本的字色對比只有 4.4 */

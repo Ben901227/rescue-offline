@@ -14,6 +14,18 @@ export const resetNet = () => {
 };
 const err = (code) => Object.assign(new Error(code), { code });
 
+// 和真的一樣：terminate 之後，那一個 Firestore 不能再用，它的監聽也停了；要重新 initializeFirestore
+const alive = (base) => {
+  if (base?.dead) throw err('failed-precondition');
+  return base;
+};
+const mark = (ref, base) => Object.assign(ref, { store: base?.store || base });
+export const initializeFirestore = () => ({ path: '' });
+export const terminate = async (store) => void (store.dead = true);
+export const doc = (base, ...segs) => mark(fake.doc(alive(base), ...segs), base);
+export const collection = (base, ...segs) => mark(fake.collection(alive(base), ...segs), base);
+export const onSnapshot = (ref, ...args) => fake.onSnapshot(ref, ...args.map((a) => (typeof a === 'function' ? (x) => !ref.store?.dead && a(x) : a)));
+
 export const where = (field, op, value) => ({ field, op, value });
 export const query = (ref, ...conds) => ({ ...ref, conds: [...(ref.conds || []), ...conds.filter((c) => c?.field)] });
 export async function getDocs(ref) {
