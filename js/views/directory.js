@@ -4,6 +4,7 @@ import { esc, sheet, closeSheet, toast, ask, confirmBox } from '../ui.js';
 import { icon } from '../icons.js';
 import { db, kv } from '../db.js';
 import { caseStatus } from '../lib/caseSchema.js';
+import { isLoaded } from '../lib/liveCase.js';
 import { isAdmin, deleteCase, saveAndUpload, state as cloud } from '../cloud.js';
 import { listPhotos, photoImg, releaseUrls } from '../photos.js';
 
@@ -43,7 +44,7 @@ function cardHtml(c, current) {
         <span class="dir-title"><b>${esc(c.meta.name)}</b> <span class="chip ${s === '已尋獲' ? 'ok' : s === '搜索中' ? '' : 'muted'}">${esc(s)}</span>${current ? ' <span class="chip muted">目前</span>' : ''}</span>
         ${c.meta.title && c.meta.title !== c.meta.name ? `<span class="small">${esc(c.meta.title)}</span>` : ''}
         <span class="muted small">${esc([c.meta.reportDate, c.meta.location, days ? `搜索第 ${days} 天` : ''].filter(Boolean).join('・'))}</span>
-        <span class="muted small">${c._sync?.source === 'cloud' ? '雲端・全隊共用' : '只在這支手機'}</span>
+        <span class="muted small">${c._sync?.source === 'cloud' ? `雲端・全隊共用${isLoaded(c, 'routes') ? '' : c.routes.length ? '・路線可能不是全部，打開後自動更新' : '・路線還沒下載，打開後自動下載'}` : '只在這支手機'}</span>
       </span>
     </button>
     <button type="button" class="btn small dir-more" data-more="${esc(c.id)}" aria-label="「${esc(c.meta.name)}」更多操作">${icon('more')}</button>
@@ -128,6 +129,7 @@ export async function render(el, app) {
         ${c._sync?.source === 'cloud' ? (isAdmin() ? '<button class="btn danger" style="width:100%" id="delCloud">從雲端刪除（全隊都會移除）</button>' : '') : '<button class="btn danger" style="width:100%" id="del">從這支手機刪除</button>'}
       </div>`);
     s.querySelector('#up')?.addEventListener('click', async () => {
+      if (!isLoaded(c, 'routes') && !(await confirmBox(`「${c.meta.name}」的路線可能不完整：當時還沒從雲端下載完。上傳後全隊會以為這就是全部，確定要上傳？`))) return;
       const r = await saveAndUpload({ ...(await db.get('cases', c.id)), _sync: undefined });
       closeSheet();
       toast(r.uploaded ? '已上傳到雲端' : r.reason, 5000);

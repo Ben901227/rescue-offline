@@ -261,7 +261,9 @@ textarea { min-height: 120px; font-family: ui-monospace, Menlo, monospace; font-
 .map-tools .btn { width: 48px; height: 48px; padding: 0; min-height: 0; border-radius: 50%; box-shadow: 0 2px 8px rgba(0,0,0,.25); font-size: 1.1rem; }
 .map-tools .btn { color: var(--text); }
 .map-tools .btn.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
-.map-hint { position: absolute; top: 10px; left: 60px; z-index: 500; font-size: .75rem; background: color-mix(in srgb, var(--surface) 90%, transparent); padding: 4px 8px; border-radius: 8px; color: var(--muted); max-width: calc(100% - 130px); }
+.map-hints { position: absolute; top: 10px; left: 60px; z-index: 500; max-width: calc(100% - 130px); display: flex; flex-direction: column; align-items: flex-start; gap: 4px; pointer-events: none; }
+.map-hint { font-size: .75rem; background: color-mix(in srgb, var(--surface) 90%, transparent); padding: 4px 8px; border-radius: 8px; color: var(--muted); }
+.map-hint.warn { color: var(--text); font-weight: 600; border: 1px solid var(--line); }
 .sheet {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 1500;
   background: var(--surface); border-top-left-radius: 18px; border-top-right-radius: 18px;

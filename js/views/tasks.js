@@ -6,6 +6,7 @@ import { fmtDist } from '../markers.js';
 import { state as cloud } from '../cloud.js';
 import { listPhotos, personLabel, deletePhoto, photoImg, openLightbox, releaseUrls, pickAndUpload } from '../photos.js';
 import { trackInTeam, trackColorAt, teamDateToIso, shortDate, cleanDate } from '../lib/trackTags.js';
+import { notLoadedText } from '../lib/liveCase.js';
 import { pickTrackFiles, importTrackFiles, importMessage } from '../tracks.js';
 
 // 分組的航跡：地圖頁匯入的航跡標了這個隊伍（日期也對得上）就列在分組底下，點了到地圖並移到那一條。
@@ -71,6 +72,9 @@ export async function render(el, app) {
     return acc;
   }, {});
   const dates = Object.keys(byDate);
+  // 路線還沒從雲端下載：不要寫成「沒有路線」
+  const tracksNote = c.teams.length ? notLoadedText(c, 'tracks', { online: navigator.onLine, signedIn: !!cloud.user, count: (await db.byCase('tracks', c.id)).length }) : '';
+  const routesNote = notLoadedText(c, 'routes', { online: navigator.onLine, signedIn: !!cloud.user, count: c.routes.length });
 
   el.innerHTML = `
     <div class="stack">
@@ -83,6 +87,7 @@ export async function render(el, app) {
       </section>
       <section class="card" data-tour="teams">
         <h2>任務分組</h2>
+        ${tracksNote ? `<p class="small" role="note">${esc(tracksNote)}</p>` : ''}
         ${
           dates.length
             ? dates
@@ -107,6 +112,7 @@ export async function render(el, app) {
       </section>
       <section class="card" data-tour="routes">
         <h2>搜救路線</h2>
+        ${routesNote ? `<p class="small" role="note">${esc(routesNote)}</p>` : ''}
         ${
           c.routes.length
             ? c.routes
@@ -118,7 +124,7 @@ export async function render(el, app) {
                     ${icon('map')}</a>`
                 )
                 .join('')
-            : '<p class="muted">尚未規劃路線。到「地圖」按路線按鈕，點地圖即可畫出搜救路線（離線也可以）。</p>'
+            : routesNote ? '' : '<p class="muted">尚未規劃路線。到「地圖」按路線按鈕，點地圖即可畫出搜救路線（離線也可以）。</p>'
         }
         ${cloud.user ? `<h3 style="margin-top:12px">路線圖</h3><div id="routePhotos"><p class="muted small">讀取中…</p></div>
           <div class="btn-row" style="margin-top:8px"><button type="button" class="btn small" id="addRoutePhoto">${icon('camera', { size: 18 })}上傳路線圖</button></div>` : ''}

@@ -12,6 +12,13 @@ export const db = {
     of(name).set(k, copy(value));
     return k;
   },
+  // 和 js/db.js 一樣：讀到寫之間不會被插隊；fn 回傳 undefined 就不寫
+  update: async (name, key, fn) => {
+    const next = fn(copy(of(name).get(key)));
+    if (next === undefined) return false;
+    of(name).set(key, copy(next));
+    return true;
+  },
   delete: async (name, key) => void of(name).delete(key),
   byCase: async (name, caseId) => [...of(name).values()].filter((v) => v.caseId === caseId).map(copy),
   deleteByCase: async (name, caseId) => {

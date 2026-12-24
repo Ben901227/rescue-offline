@@ -123,7 +123,7 @@ const distText = (c) => {
   return d ? (d.auto ? `${d.text}（依座標自動計算）` : d.text) : '';
 };
 
-export function buildArchive(c, photos, { exportedAt, exportedBy, version, photosPartial = false }) {
+export function buildArchive(c, photos, { exportedAt, exportedBy, version, photosPartial = false, routesPartial = false }) {
   const m = isObj(c.meta) ? c.meta : {};
   const s = isObj(c.subject) ? c.subject : {};
   const r = isObj(c.reporter) ? c.reporter : {};
@@ -233,8 +233,9 @@ export function buildArchive(c, photos, { exportedAt, exportedBy, version, photo
         ['公頻', c.radio?.public],
         ['小隊頻', c.radio?.team],
       ]),
+      routesPartial ? [heading('搜救路線'), { type: 'note', text: '匯出時沒能從雲端讀到最新的路線，下面可能不完整。' }] : null,
       titled(
-        '搜救路線',
+        routesPartial ? '手機上已有的路線' : '搜救路線',
         table(
           ['名稱', '負責隊伍', '顏色', '長度', '點數', '備註'],
           rowsOf('routes', c.routes).map((x) => [x.name, x.team, x.color, Array.isArray(x.points) ? `${(routeLength(x.points) / 1000).toFixed(1)} km` : '', Array.isArray(x.points) ? x.points.length : '', x.note])

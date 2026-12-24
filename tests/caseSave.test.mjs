@@ -10,7 +10,7 @@ const config = await import('../js/config.js');
 const { LEGACY_PROJECT } = await import('../js/lib/site.js');
 const cloud = await import('../js/cloud.js');
 const { importBackup } = await import('../js/caseBackup.js');
-cloud.start({ reload: async () => {} });
+cloud.start({ current: { id: 'demo-case' }, reload: async () => {} });
 
 const ME = 'a@example.com';
 const ID = 'demo-case';

@@ -88,3 +88,11 @@ test('手機上的修改：只是比較舊不算，未上傳的修改與路線�
   assert.equal(hasPhoneEdits(p({ ...extra, _localEdit: true }), s), true);
   assert.equal(hasPhoneEdits(p({ routes: [{ id: 'r', points: [9], updated: '2026-01-05' }] }), s), true);
 });
+
+test('手機上的路線從沒下載完整過：條數不同不算修改，自己畫的那條還是算', () => {
+  const server = { id: 'a', meta: { name: 'x' }, routes: [{ id: 'r1', points: [] }] };
+  const phone = { id: 'a', meta: { name: 'x' }, routes: [], _localEdit: true, _sync: { source: 'cloud', loaded: { routes: false } } };
+  assert.equal(hasPhoneEdits(phone, server), false);
+  assert.equal(hasPhoneEdits({ ...phone, _sync: { source: 'cloud', loaded: { routes: true } } }, server), true);
+  assert.equal(hasPhoneEdits({ ...phone, routes: [{ id: 'mine', points: [] }] }, server), true);
+});

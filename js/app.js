@@ -33,6 +33,7 @@ const app = {
     const id = await kv.get('currentCase');
     this.current = this.cases.find((c) => c.id === id) || this.cases[0] || null;
     renderHeader();
+    cloud.followCase(this.current?.id); // 選定的案件開始同步路線、航跡、握手範圍
   },
   async select(id) {
     await kv.set('currentCase', id);

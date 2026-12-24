@@ -19,6 +19,7 @@ import { createHandshakeLayer } from '../handshakeLayer.js';
 import { VIEWSHED_DEFAULTS } from '../lib/viewshed.js';
 import { MAX_DISTANCE } from '../lib/terrarium.js';
 import { TRACK_COLORS, trackColorAt, shortDate, cleanTeam, cleanDate, filterTracks, tagOptions, commonTags, NONE } from '../lib/trackTags.js';
+import { notLoadedText } from '../lib/liveCase.js';
 import { canShareTracks, pickTrackFiles, importTrackFiles, importMessage } from '../tracks.js';
 
 // 可以自己挑的航跡顏色（前 6 個是預設輪流用的）
@@ -31,6 +32,7 @@ let hsUnsub = null;
 let cloudUnsub = null;
 let abort = null;
 let onTracks = null;
+let onCloudData = null;
 
 const pref = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
@@ -63,7 +65,10 @@ export async function render(el, app) {
   el.innerHTML = `
     <div class="map-wrap">
       <div id="map"></div>
-      <div class="map-hint" id="hint">長按地圖可查座標、加標記</div>
+      <div class="map-hints">
+        <div class="map-hint" id="hint">長按地圖可查座標、加標記</div>
+        <div class="map-hint warn hidden" id="routeNote" role="status"></div>
+      </div>
       <div class="route-bar hidden" id="routeBar" role="toolbar" aria-label="規劃路線">
         <div class="route-info"><b id="routeDist">0 m</b><span class="muted small" id="routeCount">點地圖加入路線點</span></div>
         <button class="btn small" id="routeUndo" aria-label="復原上一點">${icon('undo')}</button>
@@ -271,7 +276,31 @@ export async function render(el, app) {
   };
   window.addEventListener('tracks-data', onTracks);
 
+  // 這個案件的路線、航跡、握手範圍還沒從雲端下載：不要寫成「沒有」
+  const notYet = (part, count) => notLoadedText(c, part, { online: navigator.onLine, signedIn: !!cloud.user, count });
+  function drawRouteNote() {
+    const text = c ? notYet('routes', c.routes.length) : '';
+    const box = el.querySelector('#routeNote');
+    if (!box) return; // 等待期間換頁了
+    box.textContent = text;
+    box.classList.toggle('hidden', !text);
+  }
+  // 雲端的路線同步進來時重畫（地圖頁不會整頁重畫）
+  const routeState = (x) => JSON.stringify([x.routes, x._sync?.loaded]);
+  onCloudData = () => {
+    drawRouteNote(); // 上線、離線時文字不同
+    if (app.current?.id !== c?.id || routeState(app.current) === routeState(c)) return;
+    const changed = JSON.stringify(app.current.routes) !== JSON.stringify(c.routes);
+    c = app.current;
+    drawRouteNote();
+    if (changed) drawRoutes();
+    refreshTrackList?.();
+    refreshHandshakeSection();
+  };
+  for (const ev of ['cloud-data', 'online', 'offline']) window.addEventListener(ev, onCloudData);
+
   await Promise.all([drawMarkers(), drawTracks()]);
+  drawRouteNote();
   drawPhotos();
   drawRoutes();
 
@@ -549,6 +578,7 @@ export async function render(el, app) {
     const canDelete = (t) => !t.cloudId || (!HELD && (t.by === email() || isAdmin()));
     const s = sheet(`
       <h2>航跡與標記</h2>
+      <p class="small" id="trackNote" role="note"></p>
       <div id="trackFilter"></div>
       <div id="trackList"></div>
       <div class="btn-row" style="margin-top:10px"><button class="btn primary" id="importTrack">匯入 GPX / KML</button>${tracks.length >= 2 ? '<button class="btn" id="mergeTrack">合併航跡</button>' : ''}</div>
@@ -782,7 +812,8 @@ export async function render(el, app) {
       const list = filterTracks(tracks, trackFilter);
       s.querySelector('#trackList').innerHTML = list.length
         ? list.map((t) => `<label class="check"><input type="checkbox" data-track="${esc(t.id)}" ${t.hidden ? '' : 'checked'}><button type="button" class="track-swatch" data-trackcolor="${esc(t.id)}" style="background:${esc(trackColor(t))}" aria-label="更換「${esc(t.name)}」的顏色" title="更換顏色"></button><span class="track-name">${esc(t.name)}<br><button type="button" class="tag-btn" data-tagtrack="${esc(t.id)}" aria-label="修改「${esc(t.name)}」的隊伍與日期">${tagLine(t) ? esc(tagLine(t)) : '標隊伍／日期'}</button><br><span class="muted small">${trackInfo(t)}</span></span>${canShare && !t.cloudId ? `<button class="btn small" data-sharetrack="${esc(t.id)}">分享給全隊</button>` : ''}<button type="button" class="btn small" data-gotrack="${esc(t.id)}" aria-label="移到「${esc(t.name)}」" title="移到這份航跡">${icon('locate')}</button><button type="button" class="btn small" data-dltrack="${esc(t.id)}" aria-label="下載「${esc(t.name)}」GPX" title="下載 GPX">${icon('download')}</button>${canDelete(t) ? `<button class="btn small danger" data-deltrack="${esc(t.id)}">刪除</button>` : ''}</label>`).join('')
-        : `<p class="muted">${tracks.length ? '沒有符合篩選條件的航跡' : '尚未匯入航跡'}</p>`;
+        : `<p class="muted">${tracks.length ? '沒有符合篩選條件的航跡' : notYet('tracks', 0) ? '' : '尚未匯入航跡'}</p>`;
+      s.querySelector('#trackNote').textContent = notYet('tracks', tracks.length);
       const n = s.querySelector('#trackCount');
       if (n) n.textContent = trackFilter.date || trackFilter.team ? `符合 ${list.length}／${tracks.length} 份` : `共 ${tracks.length} 份`;
       bindRows();
@@ -847,8 +878,8 @@ export async function render(el, app) {
       <label class="check"><input type="checkbox" id="hsShow" ${pref.get('handshake') !== '0' ? 'checked' : ''}><span>顯示握手範圍</span></label>
       <label class="check"><input type="checkbox" id="hsUnion" ${hsUnion() ? 'checked' : ''}><span>全部聯集（合成一個紅色範圍）</span></label>
       ${handshakes.length
-        ? `${handshakes.map(row).join('')}<p class="muted small" style="margin-top:6px">依連線時間由早到晚編號，沒填時間的排在最後。每筆可以各自勾選要不要顯示。</p>`
-        : '<p class="muted">尚無握手資料</p>'}
+        ? `${notYet('handshakes', handshakes.length) ? `<p class="small" role="note">${notYet('handshakes', handshakes.length)}</p>` : ''}${handshakes.map(row).join('')}<p class="muted small" style="margin-top:6px">依連線時間由早到晚編號，沒填時間的排在最後。每筆可以各自勾選要不要顯示。</p>`
+        : `<p class="muted">${notYet('handshakes', 0) || '尚無握手資料'}</p>`}
       <div class="btn-row" style="margin-top:10px"><button class="btn" id="hsImport">匯入 TIFF</button><button class="btn" id="hsCompute">計算</button></div>`;
   }
 
@@ -1080,6 +1111,8 @@ export function destroy() {
   unsub = null;
   if (onTracks) window.removeEventListener('tracks-data', onTracks);
   onTracks = null;
+  for (const ev of ['cloud-data', 'online', 'offline']) if (onCloudData) window.removeEventListener(ev, onCloudData);
+  onCloudData = null;
   closeSheet();
   map?.remove();
   map = null;
