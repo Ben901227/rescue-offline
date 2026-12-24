@@ -2,6 +2,7 @@
 //   登入：Google 帳號，只要求 email；登入狀態存在手機，離線也維持。
 //   權限：Firestore 規則 + members 名單（見 firestore.rules）。
 //   資料：cases/{id}（案件）、cases/{id}/routes/{id}（路線）、cases/{id}/photos/{id}（照片）、
+//         cases/{id}/photoFull/{id}（新格式照片的原圖，見 js/lib/photoStore.js）、
 //         cases/{id}/tracks/{id}（匯入的 GPX/KML 航跡）、
 //         logs/{帳號_手機代號}（使用記錄）、members/{email}（成員名單）。
 //   練習資料：trainingCases/{id}，底下結構和 cases 一樣。學員（role 'trainee'）只能用這份；
@@ -1084,8 +1085,12 @@ export async function removeMember(mail) {
 }
 
 export async function deleteCase(id, root = casesRoot()) {
-  for (const sub of ['routes', 'photos', 'handshakes', 'tracks']) {
-    for (const d of (await getDocs(collection(fs, root, id, sub))).docs) await deleteDoc(d.ref);
+  for (const sub of ['routes', 'photoFull', 'photos', 'handshakes', 'tracks']) {
+    const snap = await getDocs(collection(fs, root, id, sub)).catch((e) => {
+      if (sub === 'photoFull' && e.code === 'permission-denied') return { docs: [] }; // 新格式的規則還沒部署，不會有資料
+      throw e;
+    });
+    for (const d of snap.docs) await deleteDoc(d.ref);
   }
   await deleteDoc(doc(fs, root, id));
   log.info('案件', `刪除雲端${root === PRACTICE_ROOT ? '練習' : ''}案件：${id}`);

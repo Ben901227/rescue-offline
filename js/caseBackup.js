@@ -4,7 +4,8 @@
 import { db as local } from './db.js';
 import { fs, state, email, saveAndUpload, casesRoot, freshRoutes } from './cloud.js';
 import { withCarried } from './carry.js';
-import { HELD } from './config.js';
+import { photoStore, changed } from './photos.js';
+import { HELD, SPLIT_PHOTOS } from './config.js';
 import * as log from './log.js';
 import { isLoaded } from './lib/liveCase.js';
 import { decode } from './lib/fsCodec.js';
@@ -22,7 +23,9 @@ async function readSub(caseId, name, toJson, sortKey) {
   try {
     const snap = await getDocs(collection(fs, casesRoot(), caseId, name));
     // 換雲端前後還沒送出的也要匯出
-    const docs = await withCarried(casesRoot(), caseId, name, snap.docs.map((d) => ({ ...d.data(), id: d.id })), (v) => Bytes.fromUint8Array(v));
+    let docs = await withCarried(casesRoot(), caseId, name, snap.docs.map((d) => ({ ...d.data(), id: d.id })), (v) => Bytes.fromUint8Array(v));
+    // 新格式的照片：原圖另外讀，合回一筆。讀不到原圖的放不進備份，buildCaseBackup 會標成不完整
+    if (name === 'photos') docs = await photoStore.withFull(casesRoot(), caseId, docs);
     const list = docs.map(toJson).sort(byTime(sortKey));
     return { status: snap.metadata.fromCache ? 'partial' : 'included', list };
   } catch (e) {
@@ -153,7 +156,8 @@ const TIMEOUT = Symbol('timeout');
 // 把一種附帶資料寫回雲端。已經在雲端的（同一個 id）不動：規則不允許覆蓋照片與握手範圍，也避免重複。
 // 檢查有沒有在雲端時一筆一筆問（getDoc），不把整個子集合（所有照片原圖）抓下來塞進手機的離線快取。
 // 寫入 30 秒還沒回應的算 pending：已經排進佇列，連線穩定後會自己送出，不是失敗。
-async function restoreSub(caseId, name, list, toDoc) {
+// write(item)：自己決定還缺什麼、要怎麼寫（照片用），都不缺就回傳 null
+async function restoreSub(caseId, name, list, toDoc, write = null) {
   const out = { added: 0, skipped: 0, pending: 0, failed: 0, errors: [], ok: new Set() };
   const fail = (e) => {
     out.failed++;
@@ -162,15 +166,16 @@ async function restoreSub(caseId, name, list, toDoc) {
   for (const item of list) {
     const ref = doc(fs, casesRoot(), caseId, name, item.id);
     try {
-      if ((await getDoc(ref)).exists()) {
+      // 包在陣列裡：只要知道有沒有東西要寫，不要在這裡等它寫完
+      const [sending] = write ? await write(item) : [(await getDoc(ref)).exists() ? null : setDoc(ref, toDoc(item))];
+      if (!sending) {
         out.skipped++;
         out.ok.add(item.id);
         continue;
       }
-      const write = setDoc(ref, toDoc(item));
-      const done = await Promise.race([write, new Promise((res) => setTimeout(() => res(TIMEOUT), 30000))]);
+      const done = await Promise.race([sending, new Promise((res) => setTimeout(() => res(TIMEOUT), 30000))]);
       if (done === TIMEOUT) {
-        write.catch((e) => log.warn('匯入', `還原${name}的一筆資料失敗`, e.message));
+        sending.catch((e) => log.warn('匯入', `還原${name}的一筆資料失敗`, e.message));
         out.pending++;
       } else out.added++;
       out.ok.add(item.id);
@@ -222,10 +227,13 @@ export async function importBackup(data, onProgress) {
   onProgress?.(`「${name}」：還原握手範圍 ${handshakes.length} 筆…`);
   parts.handshakes = await restoreSub(id, 'handshakes', handshakes, (h) => handshakeDoc(h, me, toBytes));
   let n = 0;
-  parts.photos = await restoreSub(id, 'photos', photos, (p) => {
+  parts.photos = await restoreSub(id, 'photos', photos, null, async (p) => {
     onProgress?.(`「${name}」：還原照片 ${++n}／${photos.length}…`);
-    return photoDoc(p, me, toBytes);
+    const root = casesRoot();
+    const lacking = await photoStore.missingParts(root, id, p.id, photoDoc(p, me, toBytes), SPLIT_PHOTOS);
+    return [Object.keys(lacking).length ? photoStore.put(root, id, p.id, lacking) : null];
   });
+  changed(id);
   // 這支手機上原本沒分享的航跡，還原後雲端已有一份（同一個內容算出的 id），本機那份拿掉以免地圖上重複
   for (const t of await local.byCase('tracks', id)) {
     if (!t.cloudId && typeof t.id !== 'string' && parts.tracks.ok.has(trackToJson(t).id)) await local.delete('tracks', t.id);

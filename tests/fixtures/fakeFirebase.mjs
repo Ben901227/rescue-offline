@@ -55,10 +55,19 @@ export const doc = (base, ...segs) => {
   const path = join(base, segs.length ? segs : [`auto${++autoId}`]);
   return { path, id: idOf(path), isDoc: true };
 };
+// 篩選、排序、筆數都不處理（目前的測試用不到）
 export const query = (ref) => ref;
 export const orderBy = () => null;
+export const where = () => null;
+export const limit = () => null;
+export const startAfter = () => null;
 export const getDoc = async (ref) => snapOf(ref.path, store.get(ref.path));
 export const getDocFromServer = async (ref) => remote.read(ref);
+// 和真的一樣：快取裡沒有這份文件時失敗
+export const getDocFromCache = async (ref) => {
+  if (!store.has(ref.path)) throw Object.assign(new Error('Failed to get document from cache.'), { code: 'unavailable' });
+  return snapOf(ref.path, store.get(ref.path));
+};
 export const getDocs = async (ref) => colSnap(ref.path);
 export const getDocsFromServer = getDocs;
 export async function setDoc(ref, data, { merge = false } = {}) {
@@ -106,6 +115,19 @@ export const offline = {
 export async function deleteDoc(ref) {
   calls.push({ op: 'delete', path: ref.path });
   write(ref.path, undefined);
+}
+export function writeBatch() {
+  const ops = [];
+  const add = (fn) => (...args) => (ops.push(() => fn(...args)), batch);
+  const batch = {
+    set: add(setDoc),
+    update: add(updateDoc),
+    delete: add(deleteDoc),
+    commit: async () => {
+      for (const op of ops) await op();
+    },
+  };
+  return batch;
 }
 export function onSnapshot(ref, ...args) {
   const next = args.find((a) => typeof a === 'function');

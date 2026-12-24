@@ -4,7 +4,7 @@ import { icon } from '../icons.js';
 import { routeLength } from '../lib/route.js';
 import { fmtDist } from '../markers.js';
 import { state as cloud } from '../cloud.js';
-import { listPhotos, personLabel, deletePhoto, photoImg, openLightbox, releaseUrls, pickAndUpload } from '../photos.js';
+import { watchPhotos, PARTIAL_TEXT, personLabel, deletePhoto, photoImg, swapHtml, openLightbox, releaseUrls, pickAndUpload } from '../photos.js';
 import { trackInTeam, trackColorAt, teamDateToIso, shortDate, cleanDate } from '../lib/trackTags.js';
 import { notLoadedText } from '../lib/liveCase.js';
 import { pickTrackFiles, importTrackFiles, importMessage } from '../tracks.js';
@@ -33,12 +33,15 @@ async function loadTeamTracks(el, c) {
 }
 
 // 路線圖：別的 App 截的航跡／規劃圖，存成 kind=route 的照片。每張列出說明，上傳者或管理員可刪。
+// 頁面開著時，別人上傳或刪除也會即時更新
 let routePhotos = [];
-async function loadRoutePhotos(el, c) {
+let stopPhotos = null;
+let renderToken = 0;
+function drawRoutePhotos(el, list, partial) {
   const box = el.querySelector('#routePhotos');
   if (!box) return;
-  routePhotos = (await listPhotos(c.id)).filter((p) => p.kind === 'route');
-  box.innerHTML = routePhotos.length
+  routePhotos = list.filter((p) => p.kind === 'route');
+  swapHtml(box, routePhotos.length
     ? `<ul class="photo-admin">${routePhotos
         .map(
           (p) => `<li><button type="button" class="thumb" data-photo-view="${esc(p.id)}" aria-label="放大路線圖${p.caption ? `：${esc(p.caption)}` : ''}">${photoImg(p)}</button>
@@ -47,10 +50,13 @@ async function loadRoutePhotos(el, c) {
             <button type="button" class="btn small danger" data-photo-del="${esc(p.id)}" aria-label="刪除路線圖">${icon('x')}</button></li>`
         )
         .join('')}</ul>`
-    : '<p class="muted small">還沒有路線圖。可上傳其他 App 的航跡或規劃截圖。</p>';
+    : `<p class="muted small">${partial ? PARTIAL_TEXT : '還沒有路線圖。可上傳其他 App 的航跡或規劃截圖。'}</p>`);
 }
 
 export function destroy() {
+  renderToken++;
+  stopPhotos?.();
+  stopPhotos = null;
   releaseUrls();
   if (onTracks) window.removeEventListener('tracks-data', onTracks);
   onTracks = null;
@@ -65,7 +71,9 @@ export async function render(el, app) {
   if (onTracks) window.removeEventListener('tracks-data', onTracks);
   onTracks = (e) => e.detail === c.id && loadTeamTracks(el, c);
   window.addEventListener('tracks-data', onTracks);
+  const token = ++renderToken;
   let checked = (await kv.get(key(c))) || {};
+  if (token !== renderToken) return; // 等待期間已經換頁
 
   const byDate = c.teams.reduce((acc, t) => {
     (acc[t.date || '未指定日期'] ||= []).push(t);
@@ -151,21 +159,20 @@ export async function render(el, app) {
     };
   });
 
-  loadRoutePhotos(el, c);
-  el.querySelector('#addRoutePhoto')?.addEventListener('click', async () => {
-    if (await pickAndUpload(c.id, 'route', { caption: '', placeholder: '例如：第一組 上午' })) loadRoutePhotos(el, c);
-  });
+  stopPhotos?.();
+  stopPhotos = watchPhotos(c.id, (list, partial) => drawRoutePhotos(el, list, partial));
+  el.querySelector('#addRoutePhoto')?.addEventListener('click', () => pickAndUpload(c.id, 'route', { caption: '', placeholder: '例如：第一組 上午' }));
   el.querySelector('#routePhotos')?.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-photo-view],[data-photo-del]');
     if (!b) return;
     if (b.dataset.photoView) return openLightbox(routePhotos.find((p) => p.id === b.dataset.photoView), routePhotos);
-    if (!(await confirmBox('刪除這張路線圖？全隊都會移除。'))) return;
+    const photo = routePhotos.find((p) => p.id === b.dataset.photoDel);
+    if (!photo || !(await confirmBox('刪除這張路線圖？全隊都會移除。'))) return;
     try {
-      await deletePhoto(c.id, b.dataset.photoDel);
+      await deletePhoto(c.id, photo);
     } catch (err) {
       return toast(err.code === 'permission-denied' ? '只能刪除自己上傳的路線圖（管理員可刪全部）' : `刪除失敗：${err.message}`, 5000);
     }
-    loadRoutePhotos(el, c);
   });
 
   const lists = el.querySelector('#checklists');

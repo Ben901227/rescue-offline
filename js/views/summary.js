@@ -3,7 +3,7 @@ import { icon } from '../icons.js';
 import { caseStatus, foundDistance, hasDebrief, debriefForEdit, signalPoints } from '../lib/caseSchema.js';
 import { wgs84ToTwd97 } from '../lib/twd97.js';
 import { KEY_POINTS } from '../lib/mapLabels.js';
-import { listPhotos, thumbsHtml, bindThumbs, releaseUrls, photoImg, sensLabel, pickAndUpload } from '../photos.js';
+import { watchPhotos, PARTIAL_TEXT, thumbsHtml, bindThumbs, releaseUrls, photoImg, upgradeImg, swapHtml, sensLabel, pickAndUpload } from '../photos.js';
 import { state as cloud } from '../cloud.js';
 import { isLoaded } from '../lib/liveCase.js';
 import { createFoldState } from '../lib/foldState.js';
@@ -336,7 +336,13 @@ export function render(el, app) {
   }
   let moved = false;
   if (at) addEventListener('touchstart', () => (moved = true), { once: true, passive: true });
-  loadPhotos(wrap, c).then(() => at && !moved && backTo());
+  let first = true;
+  stopPhotos?.();
+  stopPhotos = watchPhotos(c.id, (list, partial) => {
+    drawPhotos(wrap, c, list, partial);
+    if (first && at && !moved) backTo();
+    first = false;
+  });
   // 全部展開／收合
   wrap.insertAdjacentHTML(
     'afterbegin',
@@ -362,40 +368,43 @@ export function render(el, app) {
 }
 
 // 照片：失聯者照片放在「失聯者」區塊最上面；現場照片另成一區（離線時用手機上的快取）
-async function loadPhotos(wrap, c) {
-  if (!cloud.user) return;
-  const list = await listPhotos(c.id);
+// 頁面開著時，別人新增、刪除或改標記也會呼叫這裡，只換有變的那一塊
+let stopPhotos = null;
+function drawPhotos(wrap, c, list, partial) {
   const subject = list.filter((p) => p.kind === 'subject');
   const scene = list.filter((p) => p.kind !== 'subject' && p.kind !== 'route');
   const sp = wrap.querySelector('#subjectPhotos');
   if (sp) {
     const [main, ...more] = subject;
-    sp.innerHTML = main
+    const html = main
       ? `<div class="portrait-row">
           <button type="button" class="portrait" data-photo="${esc(main.id)}" aria-label="放大失蹤者照片${sensLabel(main)}">${photoImg(main, { which: 'image', alt: main.caption || '失蹤者照片' })}</button>
           ${more.length ? `<div class="portrait-more">${thumbsHtml(more)}</div>` : ''}
         </div>
         <button type="button" class="btn small" id="addSubjectPhoto">${icon('camera', { size: 18 })}再加一張</button>`
-      : `<div class="portrait-empty">${icon('camera', { size: 28 })}<span>還沒有失蹤者照片</span>
+      : `<div class="portrait-empty">${icon('camera', { size: 28 })}<span>${partial ? PARTIAL_TEXT : '還沒有失蹤者照片'}</span>
           <button type="button" class="btn small primary" id="addSubjectPhoto">上傳失蹤者照片</button></div>`;
     bindThumbs(sp, subject);
-    sp.querySelector('#addSubjectPhoto')?.addEventListener('click', async () => {
-      if (await pickAndUpload(c.id, 'subject')) loadPhotos(wrap, c);
-    });
+    if (swapHtml(sp, html)) {
+      if (main) upgradeImg(sp.querySelector('.portrait img'), main);
+      sp.querySelector('#addSubjectPhoto')?.addEventListener('click', () => pickAndUpload(c.id, 'subject'));
+    }
   }
   const sc = wrap.querySelector('#scenePhotos');
   if (sc) {
-    sc.innerHTML = scene.length
+    swapHtml(sc, scene.length
       ? thumbsHtml(scene) +
         `<ul class="photo-notes">${scene
           .filter((p) => p.caption || p.lat != null || p.sensitive)
           .map((p) => `<li>${p.sensitive ? '<span class="chip warn">敏感</span> ' : ''}${esc(p.caption || '（無說明）')}${p.lat != null ? `　<a href="#/map?lat=${p.lat}&lng=${p.lng}">在地圖上看</a>` : ''}</li>`)
           .join('')}</ul>`
-      : '<p class="muted small">還沒有現場照片。在地圖上按住某個位置，可以拍照並標在那裡。</p>';
+      : `<p class="muted small">${partial ? PARTIAL_TEXT : '還沒有現場照片。在地圖上按住某個位置，可以拍照並標在那裡。'}</p>`);
     bindThumbs(sc, scene);
   }
 }
 
 export function destroy() {
+  stopPhotos?.();
+  stopPhotos = null;
   releaseUrls();
 }

@@ -10,6 +10,11 @@ export const NOTICE = '含個資，僅限隊內存檔';
 const NO_PHOTOS = '沒有照片';
 const PHOTOS_UNAVAILABLE = '照片未讀取（未登入、離線，或案件只在這支手機）';
 const PHOTOS_PARTIAL = '離線匯出：只含這支手機看過的照片，可能不完整';
+// 新格式的照片讀不到原圖時只有縮圖，文件裡要寫清楚
+const missingNote = (photos) => {
+  const n = photos.filter((p) => p.imageMissing).length;
+  return n ? { type: 'note', text: `有 ${n} 張照片讀不到原圖，先放縮圖，這份文件不完整。請在有網路時重新匯出` } : null;
+};
 const PHOTO_KINDS = [
   ['subject', '失聯者'],
   ['scene', '現場'],
@@ -100,7 +105,7 @@ function photoSection(photos, partial) {
         return { photo: p, caption: str(p.caption), info: [when, where, personLabel(p)].filter(Boolean).join('・'), sensitive: !!p.sensitive };
       }),
     }));
-  return section('照片', [head, { type: 'photos', groups }]);
+  return section('照片', [head, missingNote(photos), { type: 'photos', groups }]);
 }
 
 function appendix(c, extra) {
@@ -392,7 +397,7 @@ export function buildAssistReport(c, photos, { exportedAt, photosPartial = false
   let pics;
   if (photos == null) pics = section('現場照片', [{ type: 'note', text: PHOTOS_UNAVAILABLE }]);
   // 離線時就算一張都沒讀到也要留提醒，不能讓圖片章節整段消失、看起來像本來就沒照片
-  else pics = section('現場照片', [photosPartial ? { type: 'note', text: PHOTOS_PARTIAL } : null, figureRows(pairs)]);
+  else pics = section('現場照片', [photosPartial ? { type: 'note', text: PHOTOS_PARTIAL } : null, missingNote(usable), figureRows(pairs)]);
 
   // 最後一行：協勤人員名單（沒有標題）
   const crew = section('', [names.length ? text(`協勤人員：${names.join('、')}`) : null]);

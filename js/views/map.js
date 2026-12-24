@@ -6,7 +6,7 @@ import { toGpx, mergeTracks } from '../lib/gpx.js';
 import { routeLength, ROUTE_COLORS, applyRouteChange } from '../lib/route.js';
 import { validateCase, caseStatus } from '../lib/caseSchema.js';
 import { saveAndUpload, shareTrack, deleteTrack, setTrackColor, setTrackTags, email, isAdmin, state as cloud, onChange as onCloudChange } from '../cloud.js';
-import { listPhotos, personLabel, photoImg, sensLabel, openLightbox, releaseUrls, pickAndUpload } from '../photos.js';
+import { watchPhotos, personLabel, photoImg, sensLabel, openLightbox, releaseUrls, pickAndUpload } from '../photos.js';
 import * as log from '../log.js';
 import { subscribe } from '../geo.js';
 import { pinnedLabel, foundLinks, ringsOf, showRings, RING_PALETTE, ringColor, KEY_POINTS, focusMarker } from '../lib/mapLabels.js';
@@ -30,6 +30,7 @@ let map = null;
 let unsub = null;
 let hsUnsub = null;
 let cloudUnsub = null;
+let stopPhotos = null;
 let abort = null;
 let onTracks = null;
 let onCloudData = null;
@@ -100,14 +101,31 @@ export async function render(el, app) {
   const photoLayer = L.layerGroup().addTo(map);
   let photos = [];
   // 有座標的照片標在地圖上（相機圖示），點開看縮圖，再點放大
-  async function drawPhotos() {
-    photoLayer.clearLayers();
-    if (!c || !cloud.user) return;
-    photos = (await listPhotos(c.id)).filter((p) => p.lat != null);
+  // 頁面開著時別人新增、刪除、改標記也會更新：只動有變的那幾個，正在看的說明框不會被關掉
+  const photoPins = new Map(); // 照片 id → { pin, sig }
+  function drawPhotos(list) {
+    photos = list.filter((p) => p.lat != null);
+    const keep = new Set(photos.map((p) => p.id));
+    for (const [id, { pin }] of photoPins) {
+      if (keep.has(id)) continue;
+      photoLayer.removeLayer(pin); // 地圖還沒定位好時 pin.remove() 沒有作用
+      photoPins.delete(id);
+    }
     for (const p of photos) {
-      L.marker([p.lat, p.lng], { icon: L.divIcon({ className: '', html: `<div class="pin photo">${icon('camera', { size: 14 })}</div>`, iconSize: [26, 26], iconAnchor: [13, 13], popupAnchor: [0, -12] }) })
+      const sig = JSON.stringify([p.lat, p.lng, p.caption, !!p.sensitive, personLabel(p)]);
+      const old = photoPins.get(p.id);
+      if (old?.sig === sig) continue;
+      const wasOpen = !!old?.pin.isPopupOpen();
+      if (old) photoLayer.removeLayer(old.pin);
+      const pin = L.marker([p.lat, p.lng], { icon: L.divIcon({ className: '', html: `<div class="pin photo">${icon('camera', { size: 14 })}</div>`, iconSize: [26, 26], iconAnchor: [13, 13], popupAnchor: [0, -12] }) })
         .bindPopup(`<button type="button" class="popup-photo" data-photo-open="${esc(p.id)}" aria-label="放大照片${sensLabel(p)}">${photoImg(p)}</button>${p.caption ? `<br><b>${esc(p.caption)}</b>` : ''}<br><span class="muted small">${esc((p.created || '').replace('T', ' ').slice(0, 16))}・${esc(personLabel(p))}</span>`)
         .addTo(photoLayer);
+      photoPins.set(p.id, { pin, sig });
+      if (!wasOpen) continue;
+      // 內容變了（例如剛被標成敏感）：重新打開，地圖不要跟著移動
+      pin.getPopup().options.autoPan = false;
+      pin.openPopup();
+      pin.getPopup().options.autoPan = true;
     }
   }
   const trackLayer = L.featureGroup().addTo(map);
@@ -267,6 +285,7 @@ export async function render(el, app) {
   }
   startHandshakes();
   cloudUnsub = onCloudChange(() => startHandshakes());
+  if (c && map === thisMap) stopPhotos = watchPhotos(c.id, drawPhotos);
 
   // 別人分享的航跡同步進來時重畫
   onTracks = async (e) => {
@@ -301,7 +320,6 @@ export async function render(el, app) {
 
   await Promise.all([drawMarkers(), drawTracks()]);
   drawRouteNote();
-  drawPhotos();
   drawRoutes();
 
   // 初始視角：網址指定 > 案件範圍 > 標記與航跡 > 台灣
@@ -543,7 +561,7 @@ export async function render(el, app) {
     s.querySelector('#addPhoto')?.addEventListener('click', async () => {
       // 手機會直接開相機（也可以選相簿），照片標在這個位置
       closeSheet();
-      if (await pickAndUpload(c.id, 'scene', { caption: '', lat: +lat.toFixed(6), lng: +lng.toFixed(6), camera: true })) drawPhotos();
+      pickAndUpload(c.id, 'scene', { caption: '', lat: +lat.toFixed(6), lng: +lng.toFixed(6), camera: true });
     });
     s.querySelector('#addMark').onclick = async () => {
       const name = await ask('標記名稱', { value: `標記 ${fmtTime()}`, ok: '儲存' });
@@ -1101,6 +1119,8 @@ export async function render(el, app) {
 }
 
 export function destroy() {
+  stopPhotos?.();
+  stopPhotos = null;
   releaseUrls();
   hsUnsub?.();
   hsUnsub = null;

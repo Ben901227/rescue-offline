@@ -96,3 +96,12 @@ test('手機上的路線從沒下載完整過：條數不同不算修改，自�
   assert.equal(hasPhoneEdits({ ...phone, _sync: { source: 'cloud', loaded: { routes: true } } }, server), true);
   assert.equal(hasPhoneEdits({ ...phone, routes: [{ id: 'mine', points: [] }] }, server), true);
 });
+
+test('新格式照片的縮圖與原圖都會帶到新雲端', () => {
+  const m = (sub) => ({ update: { name: `${base}cases/a/${sub}/p1`, fields: { by: { stringValue: 'x' } } } });
+  assert.deepEqual(pendingUploads([{ batchId: 1, mutations: [m('photos'), m('photoFull'), { delete: `${base}cases/a/photoFull/p2` }] }]), [
+    { path: 'cases/a/photos/p1', data: { by: 'x' }, merge: false },
+    { path: 'cases/a/photoFull/p1', data: { by: 'x' }, merge: false },
+    { path: 'cases/a/photoFull/p2', remove: true },
+  ]);
+});
