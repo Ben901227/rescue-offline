@@ -153,9 +153,27 @@ test('restricted：沒有設定、或設成 open 時是 false，不是錯誤；�
   await assertFails(read(MEMBER, 'probeOpen/x'));
 });
 
-test('settings 還沒開放讀寫；切換設定不影響現在的案件規則', async () => {
+test('settings：開放設定登入就讀得到，其他文件只有幹部以上；只有管理員能寫', async () => {
+  await seed(async (db) => {
+    await setDoc(doc(db, 'settings', 'access'), { cases: 'open' });
+    await setDoc(doc(db, 'settings', 'other'), { x: 1 });
+  });
+  for (const who of [OWNER, ADMIN, STAFF, MEMBER, TRAINEE, STRANGER]) await assertSucceeds(read(who, 'settings/access'));
+  await assertFails(getDoc(doc(env.unauthenticatedContext().firestore(), 'settings', 'access')));
+  for (const who of [OWNER, ADMIN, STAFF]) {
+    await assertSucceeds(read(who, 'settings/other'));
+    await assertSucceeds(getDocs(collection(as(who), 'settings')));
+  }
+  for (const who of [VALID, MEMBER, TRAINEE, STRANGER]) {
+    await assertFails(read(who, 'settings/other'));
+    await assertFails(getDocs(collection(as(who), 'settings')));
+  }
+  for (const who of [STAFF, VALID, STRANGER]) await assertFails(setDoc(doc(as(who), 'settings', 'access'), { cases: 'restricted' }));
+  await assertSucceeds(setDoc(doc(as(ADMIN), 'settings', 'access'), { cases: 'restricted', minVersion: 'v0.0.90' }));
+  await assertFails(setDoc(doc(as(ADMIN), 'settings', 'access'), { cases: 'closed' }));
+});
+
+test('切換設定還不影響現在的案件規則', async () => {
   await seed((db) => setDoc(doc(db, 'settings', 'access'), { cases: 'restricted' }));
-  await assertFails(read(OWNER, 'settings/access'));
-  await assertFails(setDoc(doc(as(ADMIN), 'settings', 'access'), { cases: 'open' }));
   assert.equal((await assertSucceeds(getDocs(collection(as(MEMBER), 'cases')))).size, 1);
 });

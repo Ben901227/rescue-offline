@@ -47,6 +47,15 @@ service cloud.firestore {
         || (root == 'trainingCases' && (isMember() || isTrainee()));
     }
 
+    // 全隊共用的設定。access 決定案件開不開放，登入就要讀得到；其他文件（例如補貼單價）只有幹部以上
+    match /settings/{id} {
+      allow get: if isStaff() || (id == 'access' && signedIn());
+      allow list: if isStaff();
+      allow create, update: if isAdmin()
+        && (id != 'access' || request.resource.data.get('cases', 'open') in ['open', 'restricted']);
+      allow delete: if isAdmin();
+    }
+
     // 成員名單：文件 ID 是小寫 email
     match /members/{email} {
       allow read: if isAdmin() || (signedIn() && email == myEmail());
