@@ -8,7 +8,7 @@ import { kv, db as local } from './db.js';
 import * as log from './log.js';
 import { OWNER_EMAIL } from './config.js';
 import { RATES, settle } from './lib/points.js';
-import { byCohort, contactErrors, activityErrors, validUntilOf, exportSheets } from './lib/roster.js';
+import { byCohort, contactErrors, activityErrors, newPersonErrors, cohortText, validUntilOf, exportSheets } from './lib/roster.js';
 import { buildXlsx } from './lib/xlsx.js';
 import {
   doc, collection, query, where, getDoc, getDocs, getDocFromServer, getDocsFromServer, updateDoc, writeBatch, serverTimestamp, deleteField, waitForPendingWrites,
@@ -231,6 +231,40 @@ export async function savePerson(pid, input, was = null) {
   if (!keys.length) return;
   const change = Object.fromEntries(keys.map((k) => [k, after[k]]));
   await sendOps([(b) => b.update(ref('people', pid), { ...change, updatedAt: serverTimestamp() }), audit('person.save', pid, { before, after: { ...before, ...change } })], '修改名冊');
+}
+
+// 新增人員用的編號。和活動一樣，畫面在第一次送出前先取好，重送時用同一個
+export const newPersonId = () => doc(col('people')).id;
+
+// 管理員：在名冊新增一個人。名冊、效期、操作紀錄同一批寫入，回傳人員編號。
+// 姓名和期別都相同時丟出 code 'same'，確定是不同人才帶 allowSame 再送
+export async function addPerson({ id, ...input }, { allowSame = false } = {}) {
+  if (!isAdmin()) throw fail('只有管理員可以新增人員', 'permission-denied');
+  const { errors, value: v } = newPersonErrors(input);
+  if (first(errors)) throw fail(first(errors));
+  const pid = id || newPersonId();
+  const person = { name: v.name, cohort: v.cohort, note: v.note, points: 0, periodPoints: 0 };
+  const base = { start: v.start, expiry: v.expiry, reason: '新增人員' };
+  const contact = { phone: v.phone, emergency: v.emergency };
+  const [people, priv] = await fresh(() => Promise.all([getDocsFromServer(col('people')), getDocFromServer(ref('peoplePrivate', pid))]));
+  const old = people.docs.find((d) => d.id === pid);
+  if (old) {
+    // 上一次逾時的其實有送到
+    const { phone, emergency = {}, base: b = {} } = priv.data() || {};
+    const flat = (p, e, x) => JSON.stringify([p.name, p.cohort, p.note, x.phone, x.emergency.name, x.emergency.phone, x.emergency.relation, e.start, e.expiry]);
+    if (flat(old.data(), b, { phone, emergency }) === flat(person, base, contact)) return pid;
+    throw fail('這個人剛才已經新增了，內容和現在填的不同。請關掉這個視窗，到名單上點他的名字再修改。');
+  }
+  if (!allowSame && people.docs.some((d) => d.data().name === v.name && d.data().cohort === v.cohort)) throw fail(`名冊上已經有${cohortText(v.cohort)}的「${v.name}」，還沒有新增。`, 'same');
+  await sendOps(
+    [
+      (b) => b.set(ref('people', pid), { ...person, updatedAt: serverTimestamp() }),
+      (b) => b.set(ref('peoplePrivate', pid), { email: '', ...contact, base, start: v.start, expiry: v.expiry }),
+      audit('person.add', pid, { name: v.name, cohort: v.cohort, note: v.note, start: v.start, expiry: v.expiry }),
+    ],
+    '新增人員'
+  );
+  return pid;
 }
 
 // 一次登記用的編號。畫面在第一次送出前先取好，重送時用同一個，才不會登記成兩場

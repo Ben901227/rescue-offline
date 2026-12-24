@@ -490,7 +490,7 @@ details.fold > summary h2 { flex: 1; min-width: 0; }
 .link-card { display: flex; align-items: center; gap: 12px; color: var(--text); text-decoration: none; }
 .link-card > span:nth-child(2) { flex: 1; }
 .link-card .ico { color: var(--accent); flex: none; }
-.btn.danger-fill { background: var(--danger); border-color: var(--danger); color: #fff; }
+.btn.danger-fill { background: var(--danger); border-color: var(--danger); color: var(--accent-ink); } /* 深色模式的紅底是淺紅，字要用深色才看得清楚 */
 
 /* 案件目錄 */
 .case-switch::after { content: "▾"; flex: none; font-size: .85rem; color: var(--muted); margin-left: -2px; }
@@ -630,4 +630,4 @@ input[type="search"] { -webkit-appearance: none; appearance: none; }
 .banner.note { color: var(--text); }
 .sheet details.fold > summary { min-height: 44px; }
 #actPick { scroll-margin-top: 72px; }
-.btn.danger-fill.void-go { color: var(--accent-ink); } /* 深色模式的紅底是淺紅，白字看不清楚 */
+.check[hidden] { display: none; }

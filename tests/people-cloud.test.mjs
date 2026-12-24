@@ -402,3 +402,71 @@ test('listPeople：快取被清空後離線，不要說名冊是空的', async (
   cachedCols.add('people');
   await assert.rejects(people.listPeople(), /還沒有下載過/);
 });
+
+// ---------- 新增人員 ----------
+const newbie = { name: ' 周小山 ', cohort: 9, start: '2026-12-01', expiry: '2029-12-01', phone: '', emergency: {}, note: '' };
+
+test('addPerson：名冊、效期、操作紀錄一次寫好；選填的可以留空', async () => {
+  await signIn(OWNER_EMAIL);
+  const id = await people.addPerson(newbie);
+  assert.deepEqual(batches, [3]);
+  const { updatedAt, ...p } = remote.get(`people/${id}`);
+  assert.ok(updatedAt);
+  assert.deepEqual(p, { name: '周小山', cohort: 9, note: '', points: 0, periodPoints: 0 });
+  assert.deepEqual(remote.get(`peoplePrivate/${id}`), { email: '', phone: '', emergency: { name: '', phone: '', relation: '' }, base: { start: '2026-12-01', expiry: '2029-12-01', reason: '新增人員' }, start: '2026-12-01', expiry: '2029-12-01' });
+  const [a] = audits();
+  assert.deepEqual([a.action, a.target, a.by], ['person.add', id, OWNER_EMAIL]);
+  assert.ok(!(await people.settleAll({ write: false })).some((r) => r.pid === id), '新加的人不用再結算');
+});
+
+test('addPerson：電話、緊急聯絡人不寫進操作紀錄', async () => {
+  await signIn(OWNER_EMAIL);
+  const id = await people.addPerson({ ...newbie, phone: '0912-000-111', emergency: { name: '周太太', phone: '02-2345-6789', relation: '配偶' }, note: '教練' });
+  assert.equal(remote.get(`peoplePrivate/${id}`).phone, '0912000111');
+  assert.equal(remote.get(`people/${id}`).note, '教練');
+  assert.ok(!/0912000111|周太太/.test(JSON.stringify(audits())));
+});
+
+test('addPerson：姓名和期別相同時先提醒，不寫；確認是不同人才寫。同名不同期不提醒', async () => {
+  await signIn(OWNER_EMAIL);
+  const same = { ...newbie, name: '王小明', cohort: 3 };
+  await assert.rejects(people.addPerson(same), (e) => e.code === 'same' && /已經有/.test(e.message));
+  assert.deepEqual(writes(), []);
+  await people.addPerson(same, { allowSame: true });
+  await people.addPerson({ ...same, cohort: 4 });
+  assert.equal(remote.ids('people').length, 5);
+});
+
+test('addPerson：必填沒填、日期顛倒、電話不對、不是管理員、離線、被拒絕，都不寫', async () => {
+  await signIn(OWNER_EMAIL);
+  for (const [bad, why] of [[{ name: ' ' }, /姓名/], [{ cohort: null }, /期/], [{ cohort: 1.5 }, /期/], [{ start: '' }, /日期/], [{ expiry: '' }, /到期/], [{ expiry: '2026-12-01' }, /到期/], [{ start: '2026-02-30' }, /日期/], [{ phone: '123' }, /手機/], [{ emergency: { name: '周太太' } }, /電話/]])
+    await assert.rejects(people.addPerson({ ...newbie, ...bad }), why, JSON.stringify(bad));
+  navigator.onLine = false;
+  await assert.rejects(people.addPerson(newbie), /離線/);
+  navigator.onLine = true;
+  net.deny = true;
+  await assert.rejects(people.addPerson(newbie), /沒有權限/);
+  assert.deepEqual(writes(), []);
+  await signIn(STAFF);
+  await assert.rejects(people.addPerson(newbie), /只有管理員/);
+  assert.equal(remote.ids('people').length, 3);
+});
+
+test('addPerson：逾時後用同一個編號重送，不會變成兩個人；內容改過就說清楚', async (t) => {
+  await signIn(OWNER_EMAIL);
+  const id = people.newPersonId();
+  await timedOut(t, 'accept', () => people.addPerson({ id, ...newbie }));
+  assert.equal(await people.addPerson({ id, ...newbie }), id);
+  assert.equal(remote.ids('people').length, 4);
+  assert.equal(audits().length, 1);
+  await assert.rejects(people.addPerson({ id, ...newbie, note: '別的' }), /已經新增/);
+});
+
+test('addPerson：逾時的那次後來被拒絕，重送會真的寫入', async (t) => {
+  await signIn(OWNER_EMAIL);
+  const id = people.newPersonId();
+  await timedOut(t, 'reject', () => people.addPerson({ id, ...newbie }));
+  await people.addPerson({ id, ...newbie });
+  assert.equal(remote.get(`people/${id}`).name, '周小山');
+  assert.equal(remote.get(`peoplePrivate/${id}`).expiry, '2029-12-01');
+});
