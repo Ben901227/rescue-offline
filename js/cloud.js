@@ -782,10 +782,11 @@ async function readLatest(ref) {
 }
 const DELETED = '雲端已經沒有這個案件（可能被管理員刪除），這次的修改沒有上傳';
 // 送出失敗是不是因為案件已被刪除（規則先擋下，錯誤和沒有權限一樣，所以再讀一次確認）。
-// 是的話把剛存回手機的那份也拿掉，不要留下只在這支手機看得到的案件
+// 是的話把剛存回手機的那份和航跡也拿掉，不要留下只在這支手機看得到的案件。
+// 核對時已經改成「只在這支手機」的（release）不能刪，裡面有未登入時的修改
 async function gone(e, ref) {
   if (!['permission-denied', 'not-found'].includes(e.code) || (await readLatest(ref)) !== null) return false;
-  await local.delete('cases', ref.id);
+  if ((await local.get('cases', ref.id))?._sync?.source === 'cloud') await Promise.all([local.delete('cases', ref.id), local.deleteByCase('tracks', ref.id)]);
   scheduleRefresh();
   return true;
 }
@@ -823,8 +824,8 @@ export async function saveAndUpload(c, routeChange, { base, norm, ask = conflict
   }
   const errors = validateCase(c);
   if (errors.length) return { uploaded: false, blocked: true, reason: errors.join('；') };
-  // 開頁時還在雲端、現在手機上已經沒有：編輯期間被刪除了，不要整份傳回去
-  if (!prev.id && base?._sync?.source === 'cloud') return { uploaded: false, blocked: true, reason: DELETED };
+  // 開頁時還在雲端、現在手機上已經沒有，或改成只在這支手機：編輯期間被刪除了，不要整份傳回去
+  if (prev._sync?.source !== 'cloud' && base?._sync?.source === 'cloud') return { uploaded: false, blocked: true, reason: DELETED };
   if (HELD) {
     await local.put('cases', { ...onPhone, updatedAt: new Date().toISOString(), updatedBy: email() });
     return { uploaded: false, reason: '雲端已更換，先存在這支手機。連上網路、切換並重新登入後會核對' };

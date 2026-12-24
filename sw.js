@@ -131,7 +131,7 @@ const HASHES = {
   'js/lib/carry.js': '3bc08d2c325173da',
   'js/lib/caseDiff.js': '30c94569a2689c9e',
   'js/gate.js': '66a121c4779f0e20',
-  'js/cloud.js': '790652d5a426b0c4',
+  'js/cloud.js': 'd6eed84539435b32',
   'js/photos.js': '39c39f02753b700e',
   'js/lib/photoStore.js': '1532de1a7e9e778e',
   'js/handshakes.js': '4b52e637709ba324',

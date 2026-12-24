@@ -31,5 +31,5 @@ define('setTimeout', (fn, ms, ...a) => {
   return t;
 });
 
-// 等背景同步跑完（監聽 → 寫回本機）
-export const settle = () => new Promise((res) => realTimeout(res, 20));
+// 等背景同步跑完（監聽 → 寫回本機）。電腦忙的時候 20 毫秒不夠，測試會偶爾失敗
+export const settle = () => new Promise((res) => realTimeout(res, 100));

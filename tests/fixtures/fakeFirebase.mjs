@@ -3,6 +3,8 @@
 const store = new Map(); // 路徑 -> 資料
 const listeners = new Set();
 export const calls = [];
+export const cachedCols = new Set(); // 只讀得到手機快取的集合
+export const confirm = (path) => { cachedCols.delete(path); for (const l of listeners) if (l.path === path) setTimeout(() => fire(l), 0); };
 
 const parentOf = (path) => path.slice(0, path.lastIndexOf('/'));
 const idOf = (path) => path.slice(path.lastIndexOf('/') + 1);
@@ -10,7 +12,7 @@ const snapOf = (path, data) => ({ id: idOf(path), ref: { path }, exists: () => d
 const inCollection = (path) => [...store].filter(([p]) => parentOf(p) === path);
 const colSnap = (path) => {
   const docs = inCollection(path).map(([p, d]) => snapOf(p, d));
-  return { docs, size: docs.length, metadata: { fromCache: false } };
+  return { docs, size: docs.length, metadata: { fromCache: cachedCols.has(path) } };
 };
 
 function fire(l) {
