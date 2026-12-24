@@ -27,6 +27,8 @@ import { planRoutes } from './lib/route.js';
 import { planSave, applyChanges, baseOf, fieldLabels } from './lib/caseDiff.js';
 import { isLiveCase, nextLoaded, mirrorRoutes, copyRoutes, phoneCopySync, freshenRoutes, ALL_LOADED } from './lib/liveCase.js';
 import { sendLog, TEXT_MAX } from './lib/logUpload.js';
+import { checkAccess } from './memberCheck.js';
+import { RETRY_MS } from './lib/memberAccess.js';
 import { APP_VERSION, APP_CHANNEL } from './version.js';
 import * as log from './log.js';
 import { openLog } from './lib/adminLists.js';
@@ -304,6 +306,7 @@ function stopCaseListeners() {
 }
 
 function stopListeners() {
+  clearTimeout(retryTimer);
   stopCaseListeners();
   memberUnsub?.();
   memberUnsub = null;
@@ -769,6 +772,7 @@ function startCaseListener(root) {
       // 不看 status：手動同步（syncNow）會先把它設成 synced。處理期間可能已登出、換帳號：那時不能再記
       if (!snap.metadata.fromCache && !owned && root === listenRoot && email() === me) {
         owned = recordOwner(me, root).catch(() => {});
+        retries = 0;
       }
       if (!snap.metadata.fromCache && state.status !== 'synced') {
         setState({ status: 'synced', error: null, lastSync: new Date().toISOString() });
@@ -782,8 +786,33 @@ function startCaseListener(root) {
   );
 }
 
+// 收到「沒有權限」不一定是真的：同一個瀏覽器開兩個 App 分頁時，另一個還沒登入的分頁會害這個分頁也被拒（js/memberCheck.js）。
+// 先直接向伺服器確認，確定不在名單才往下處理；還在名單或查不到時不清資料、不登出，隔一下重新連線
+let verifying = null;
+let retryTimer = null;
+let retries = 0;
+async function reallyDenied(who) {
+  if (!who || verifying === who) return false; // 已經登出，或正在確認
+  verifying = who;
+  const ok = await checkAccess(state.user, who);
+  if (verifying === who) verifying = null;
+  if (email() !== who) return false; // 確認的期間登出或換帳號了
+  if (ok === false && who !== OWNER_EMAIL) return true;
+  stopListeners();
+  if (retries < RETRY_MS.length) {
+    log.warn('同步', ok === null ? '暫時無法確認帳號權限，稍後重試' : '帳號在名單上卻被拒絕（可能同時開了兩個 App 分頁），稍後重試', who);
+    setState({ status: 'connecting', error: null });
+    retryTimer = setTimeout(startListeners, RETRY_MS[retries++]);
+  } else {
+    log.warn('同步', '重試多次仍連不上，資料保留在手機', who);
+    setState({ status: 'error', error: '暫時無法確認帳號權限，手機上的資料都還在。請關掉其他開著 App 的分頁，再重新打開' });
+  }
+  return false;
+}
+
 async function handleError(err) {
   const who = email();
+  if (err.code === 'permission-denied' && !HELD && !(await reallyDenied(who))) return;
   if (err.code === 'permission-denied' && (HELD || (await switchPending()))) {
     // 換專案還沒核對完：可能只是選錯帳號或名單漏了，手機資料都留著
     const mail = email();
@@ -798,8 +827,6 @@ async function handleError(err) {
     log.warn('同步', '測試站沒有權限，自動登出', email());
     gateMsg = `${email() || '這個帳號'} 不能使用這個網址，已自動登出`;
     signOut({ wipe: false }); // 只擋登入，不清手機資料：可能只是選錯帳號
-  } else if (err.code === 'permission-denied' && !who) {
-    // 已經登出才到的錯誤：不知道是哪個帳號被拒，不能清資料。下次登入會再檢查
   } else if (err.code === 'permission-denied' && (await ownedByOther(who))) {
     if (email() !== who) return; // 已經處理過
     await keepAndSignOut(`${who} 不在成員名單內，已登出，手機上的資料都還在。請改用登記過的 Gmail，或請管理員把這個帳號加入名單`, { why: '選到別的帳號', relogin: 'account' });
@@ -877,6 +904,7 @@ export function start(appState) {
     if (!user && last?.email && last.confirmed !== false && !(await kv.get(OWNER).catch(() => null))) await kv.set(OWNER, last.email.toLowerCase()).catch(() => {});
     knownRoot = (await kv.get('mirrorRoot').catch(() => null)) || null;
     setState({ user, role: null, status: user ? 'connecting' : 'signed-out', error: null, authKnown: true, tester: null, practice: !!(await kv.get('practice').catch(() => false)) });
+    retries = 0;
     if (user) gateMsg = '';
     if (user) kv.del('needRelogin').then(emit).catch(() => {});
     if (user) startListeners();
@@ -884,6 +912,10 @@ export function start(appState) {
   });
   window.addEventListener('online', () => {
     flushCarry();
+    if (state.user && !HELD && retries && !listenRoot) {
+      retries = 0; // 剛才因為訊號差確認不了權限：有網路了就再試
+      startListeners();
+    }
     if (state.user) maybeUploadLogs(true);
   });
   finishRedirect();
@@ -1137,7 +1169,12 @@ export async function syncNow() {
   if (!state.user) throw new Error('請先登入');
   if (!navigator.onLine) throw new Error('需要網路才能同步');
   const snap = await getDocsFromServer(collection(fs, casesRoot()));
-  setState({ status: 'synced', error: null, lastSync: new Date().toISOString() });
+  if (!listenRoot && state.status === 'error' && !HELD) {
+    retries = 0; // 確認權限失敗太多次、監聽已停（reallyDenied）：重新開始，由監聽決定是不是已同步
+    startListeners();
+  } else {
+    setState({ status: 'synced', error: null, lastSync: new Date().toISOString() });
+  }
   await maybeUploadLogs(true);
   return snap.size;
 }
