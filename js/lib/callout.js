@@ -77,7 +77,7 @@ export function needsNewSignature(prev, dates) {
 }
 
 // 報名送出前的檢查：{ 欄位: 錯誤 }，空物件就是可以送出。
-//   valid：效期內；insured：已填保險資料，沒填時畫面帶到 #/insurance；prev：上次的報名，修改報名時傳入，減少日期就不用再簽
+//   valid：效期內；insured：保險的八個欄位都齊全（insurance.js 的 missingFields 是空的），不齊全時畫面帶到 #/insurance；prev：上次的報名，修改報名時傳入，減少日期就不用再簽
 export function signupErrors({ group, dates, signature }, notice, { valid, insured, prev = null } = {}) {
   const errors = {};
   if (notice.status !== 'open') errors.notice = '這次召集目前不能報名';
