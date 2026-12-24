@@ -170,6 +170,12 @@ npm test
 
 涵蓋 TWD97 轉換（與 proj4 對照，誤差 < 1 cm）、視域演算法與握手遮罩編解碼、GPX/KML 解析、案件檔驗證、使用記錄格式、Firestore 資料轉換、版本一致性。
 
+檢查程式裡有沒有未定義的名稱、import 了不存在的東西（ESLint，只抓錯、不管排版）：
+
+```bash
+npm run lint
+```
+
 權限規則用 Firebase 模擬器測試（需要 Java）：
 
 ```bash
@@ -179,6 +185,8 @@ npm run test:rules
 驗證：未登入／非成員／email 未驗證讀不到；隊員不能刪案件、不能改名單；被移出名單後立刻讀不到；照片大小與上傳者限制（新舊兩種存法）；握手範圍成員可新增、只有管理員能刪除；使用記錄（清單資訊與全文）只能寫自己的、隊員看不到別人的，新舊格式都能寫。
 
 同一個指令也會跑[還原演練](rules-tests/restore-drill.test.mjs)：用虛構案件走完 App 的匯出與匯入，核對路線、航跡、握手範圍、照片的筆數與內容，不連雲端。
+
+發 PR 和合併到 `main` 時，GitHub Actions（`.github/workflows/check.yml`）會自動跑以上三項。
 
 ## 部署（例：GitHub Pages）
 

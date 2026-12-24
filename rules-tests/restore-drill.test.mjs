@@ -73,7 +73,7 @@ define('setTimeout', (fn, ms, ...a) => {
   return t;
 });
 define('window', new EventTarget());
-define('addEventListener', window.addEventListener.bind(window));
+define('addEventListener', globalThis.window.addEventListener.bind(globalThis.window));
 define('document', { getElementById: () => ({}), querySelector: () => null, querySelectorAll: () => [] }); // toast 會用到
 define('matchMedia', () => ({ matches: false }));
 
