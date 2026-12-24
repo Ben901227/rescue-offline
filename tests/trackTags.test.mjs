@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseTrackFile, trackStartTime } from '../js/lib/gpx.js';
-import { dateOfTime, parseTeamDate, teamDateToIso, shortDate, cleanDate, cleanTeam, trackInTeam, filterTracks, tagOptions, commonTags, trackColorAt, TRACK_COLORS, NONE } from '../js/lib/trackTags.js';
+import { dateOfTime, parseTeamDate, teamDateToIso, shortDate, cleanDate, cleanTeam, trackInTeam, filterTracks, tagOptions, commonTags, trackColorAt, TRACK_COLORS, NONE, keepHidden } from '../js/lib/trackTags.js';
 
 const gpxWithTime = `<gpx version="1.1"><metadata><time>2026-11-01T00:00:00Z</time></metadata>
   <trk><name>A</name><trkseg>
@@ -136,4 +136,13 @@ test('commonTags：都一樣才沿用', () => {
 test('trackColorAt：自己挑的顏色優先，否則照順序輪', () => {
   assert.equal(trackColorAt({ color: '#ffffff' }, 3), '#ffffff');
   assert.equal(trackColorAt({}, 7), TRACK_COLORS[1]);
+});
+
+test('keepHidden：切換練習模式前記下隱藏的雲端航跡，之後的切換以當時的設定為準', () => {
+  const first = keepHidden(undefined, [{ cloudId: 'a', hidden: true }, { cloudId: 'b', hidden: false }, { id: 5, hidden: true }]);
+  assert.deepEqual(first, ['a']);
+  // 還沒下載回來就又切換：這次沒有的沿用之前記的
+  assert.deepEqual(keepHidden(first, []), ['a']);
+  // 改成顯示就不再記
+  assert.deepEqual(keepHidden(['a', 'c'], [{ cloudId: 'a', hidden: false }, { cloudId: 'b', hidden: true }]), ['c', 'b']);
 });

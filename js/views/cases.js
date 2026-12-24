@@ -1,6 +1,7 @@
 import { esc } from '../ui.js';
 import { icon } from '../icons.js';
 import { cachedTileCount } from '../tiles.js';
+import { ALL_LOADED, isLoaded } from '../lib/liveCase.js';
 import { cloudCardHtml, bindCloudCard } from '../cloud.js';
 
 // 同步頁：登入、雲端同步狀態、新增案件、離線準備。案件列表在「案件目錄」（directory.js）。
@@ -12,9 +13,19 @@ const step = (done, text) =>
 const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
 
+// 讀資料期間又重畫或換到別頁了，這一次就不畫，不要蓋掉新的頁面
+let renderToken = 0;
+export function destroy() {
+  renderToken++;
+}
+
 export async function render(el, app) {
+  const token = ++renderToken;
   const [tiles, est] = await Promise.all([cachedTileCount().catch(() => 0), navigator.storage?.estimate?.().catch(() => null)]);
+  const cur = app.current?._sync?.source === 'cloud' ? app.current : null;
+  const ready = !!cur && Object.keys(ALL_LOADED).every((k) => isLoaded(cur, k));
   const persisted = await navigator.storage?.persisted?.().catch(() => false);
+  if (token !== renderToken) return;
 
   el.innerHTML = `
     <div class="stack">
@@ -28,6 +39,7 @@ export async function render(el, app) {
         <ul class="todo">
           ${step(standalone, standalone ? '已從主畫面開啟' : isIOS ? '在 Safari 按「分享」→「加入主畫面」，之後從主畫面圖示開啟' : '在瀏覽器選單選「安裝應用程式」或「加到主畫面」')}
           ${step(app.cases.length, app.cases.length ? '已有案件資料' : '同步或新增案件資料')}
+          ${cur ? step(ready, ready ? `「${cur.meta.name}」的路線、航跡、握手範圍已下載` : `「${cur.meta.name}」的路線、航跡、握手範圍還沒下載完，請登入並連上網路`) : ''}
           ${step(tiles, tiles ? `已存 ${tiles} 張離線圖磚` : '到「地圖」按下載鈕，存好離線底圖')}
           ${step(persisted, persisted ? '已啟用持久儲存' : '持久儲存未啟用（系統空間不足時可能被清除；加到主畫面通常可避免）')}
         </ul>

@@ -22,6 +22,9 @@ const clean = (groups) =>
     .map((g) => ({ group: g.group.trim(), items: g.items.filter((it) => it.text.trim()).map((it) => ({ id: it.id, text: it.text.trim() })) }))
     .filter((g) => g.group || g.items.length);
 
+// 和開頁時比對有沒有改清單時，兩邊用同樣的格式
+const norm = (x) => ({ ...x, checklist: clean(editable(x.checklist || [])) });
+
 export async function render(el, app) {
   // 從案件列表進來時可以指定案件（#/case?id=…）
   const wantId = new URLSearchParams(location.hash.split('?')[1] || '').get('id');
@@ -59,21 +62,27 @@ export async function render(el, app) {
       <div class="btn-row"><a class="btn" href="#/list">切換案件</a><a class="btn" href="#/settings">${icon('settings')}一般設定</a></div>
     </div>`;
 
+  let ringBase = await db.get('cases', c.id); // 開頁時的版本，儲存時用來判斷隊友有沒有也改
   const ringBtn = el.querySelector('#saveRings');
   ringBtn.onclick = async () => {
     const p = parseRings(el.querySelector('#ringIn').value);
     if (p.error) return toast(p.error, 4000);
     const b = ringBtn;
     b.disabled = true;
-    const cur = await db.get('cases', c.id);
-    if (!cur) {
+    if (!ringBase) {
       b.disabled = false;
       return toast('找不到這個案件，請點頂部案件名稱重新選擇。');
     }
-    const r = await saveAndUpload({ ...cur, ipp: { ...cur.ipp, rings: p.rings } });
+    const ringCard = el.querySelector('#ringCard');
+    ringCard.inert = true; // 存完會換成存好的值，儲存中先不讓人改
+    const r = await saveAndUpload({ ...ringBase, ipp: { ...ringBase.ipp, rings: p.rings } }, undefined, { base: ringBase }).finally(() => {
+      ringCard.inert = false;
+      b.disabled = false;
+    });
+    if (r.blocked) return toast(r.reason, 6000);
+    ringBase = (await db.get('cases', c.id)) || ringBase;
     await app.reload();
-    b.disabled = false;
-    el.querySelector('#ringIn').value = p.rings.join(', ');
+    el.querySelector('#ringIn').value = ringsOf(ringBase).join(', ');
     toast(r.uploaded ? '已儲存並上傳，地圖已更新' : r.reason, r.uploaded ? 2400 : 6000);
   };
 
@@ -83,7 +92,7 @@ export async function render(el, app) {
     return;
   }
 
-  const raw = await db.get('cases', c.id);
+  let raw = await db.get('cases', c.id);
   if (!raw) {
     card.innerHTML = '<h2>裝備清單</h2><p class="muted">找不到這個案件，請點頂部案件名稱重新選擇。</p>';
     return;
@@ -211,10 +220,17 @@ export async function render(el, app) {
     const errors = validateCase(out);
     if (errors.length) return toast(errors.join('；'), 4000);
     b.disabled = true;
-    const r = await saveAndUpload(out);
-    Object.assign(raw, await db.get('cases', c.id));
+    card.inert = true; // 存完會換成存好的版本，儲存中先不讓人改，免得剛打的字不見
+    const r = await saveAndUpload(out, undefined, { base: raw, norm }).finally(() => {
+      card.inert = false;
+      b.disabled = false;
+    });
+    if (r.blocked) return toast(r.reason, 6000);
+    raw = (await db.get('cases', c.id)) || raw;
+    // 畫面換成存好的版本（可能包含隊友的修改），下次才不會把舊的清單當成自己改的
+    groups = editable(raw.checklist);
+    draw();
     await app.reload();
-    b.disabled = false;
     toast(r.uploaded ? '已儲存並上傳，任務頁已更新' : r.reason, r.uploaded ? 2400 : 6000);
   });
 }

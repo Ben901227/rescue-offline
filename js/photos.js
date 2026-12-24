@@ -1,14 +1,16 @@
-// 照片：手機上先壓縮（長邊 1280px、約 300KB 內＋縮圖），存在 Firestore 的 cases/{id}/photos。
+// 照片：手機上先壓縮（長邊 1280px、約 300KB 內＋縮圖），存在 Firestore 的 cases/{id}/photos；
+// 新格式的原圖另外放在 photoFull（兩種格式見 js/lib/photoStore.js）。
 // 看過或同步過的照片留在手機的離線快取，沒網路也能看。
-import { fs, email, state, casesRoot, myName, flushCarry } from './cloud.js';
+import { fs, email, state, casesRoot, myName, flushCarry, onChange } from './cloud.js';
 import { personLabel } from './lib/people.js';
 export { personLabel };
 import { esc, pickFiles, toast, ask, sheet, closeSheet } from './ui.js';
 import { icon } from './icons.js';
 import * as log from './log.js';
-import { remember, withCarried } from './carry.js';
-import { HELD } from './config.js';
-import { collection, doc, getDocs, setDoc, deleteDoc, query, orderBy, Bytes } from '../vendor/firebase/firebase.js';
+import { remember, withCarried, getCarry } from './carry.js';
+import { HELD, SPLIT_PHOTOS } from './config.js';
+import { createPhotoStore, createPhotoFeed, createCoverCache, toParts, isSplit } from './lib/photoStore.js';
+import { collection, doc, getDoc, getDocFromCache, getDocs, setDoc, deleteDoc, writeBatch, onSnapshot, query, where, orderBy, Bytes } from '../vendor/firebase/firebase.js';
 
 export const KIND_LABEL = { subject: '失聯者', scene: '現場', route: '路線圖' };
 const LATER = HELD ? '切換雲端並登入後上傳' : '連線後上傳';
@@ -83,11 +85,14 @@ export async function addPhoto(caseId, file, { kind = 'scene', caption = '', lat
     ...(myName() ? { byName: myName() } : {}),
     created: new Date().toISOString(),
   };
-  await remember([casesRoot(), caseId, 'photos', id], data);
+  const root = casesRoot();
+  const parts = toParts(data, SPLIT_PHOTOS);
+  for (const [sub, body] of Object.entries(parts)) await remember([root, caseId, sub, id], body);
   // 離線時 Firestore 會排隊，連線後送出
-  const p = setDoc(doc(fs, casesRoot(), caseId, 'photos', id), data);
+  const p = photoStore.put(root, caseId, id, parts);
+  changed(caseId);
   if (navigator.onLine && !HELD) {
-    await Promise.race([p, new Promise((r) => setTimeout(r, 20000))]);
+    await Promise.race([p, new Promise((r) => setTimeout(r, 20000))]).finally(() => changed(caseId));
   } else {
     p.catch((e) => log.warn('照片', '照片上傳失敗', e.message));
   }
@@ -95,62 +100,201 @@ export async function addPhoto(caseId, file, { kind = 'scene', caption = '', lat
   return id;
 }
 
+export const photoStore = createPhotoStore({
+  fb: { doc, getDoc, getDocFromCache, setDoc, deleteDoc, writeBatch },
+  fs,
+  remember,
+  getCarry,
+  toBytes: (v) => Bytes.fromUint8Array(v),
+  onError: (e) => log.warn('照片', '讀取原圖失敗', e.message),
+});
+
+// 每張照片屬於哪個案件：看圖器載入原圖時要用
+const origin = new WeakMap();
+const col = (root, caseId) => collection(fs, root, caseId, 'photos');
+const docsOf = (snap) => snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+
 // 換雲端前後還沒送出的照片、敏感標記、刪除，從手機上留的那份疊上去
-async function addCarried(caseId, list) {
-  const all = await withCarried(casesRoot(), caseId, 'photos', list, (v) => Bytes.fromUint8Array(v));
+async function addCarried(root, caseId, list) {
+  const all = await withCarried(root, caseId, 'photos', list, (v) => Bytes.fromUint8Array(v));
+  all.forEach((p) => origin.set(p, { root, caseId }));
   return all.sort((a, b) => String(a.created).localeCompare(String(b.created)));
 }
 
-export async function listPhotos(caseId) {
-  if (!state.user) return [];
-  try {
-    const snap = await getDocs(query(collection(fs, casesRoot(), caseId, 'photos'), orderBy('created')));
-    return await addCarried(caseId, snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-  } catch (e) {
-    log.warn('照片', '讀取照片失敗', e.message);
-    return addCarried(caseId, []).catch(() => []);
+// 離線一定要看得到的原圖：失聯者照片與路線圖（敏感照片除外）在背景先存好。舊格式的原圖已經跟著清單進來，不用另外存
+const saved = new Set();
+async function saveForOffline(root, caseId, list) {
+  for (const p of list) {
+    const key = `${root}/${caseId}/${p.id}`;
+    if (!isSplit(p) || p.sensitive || !['subject', 'route'].includes(p.kind) || saved.has(key) || !navigator.onLine) continue;
+    saved.add(key);
+    if (!(await photoStore.full(root, caseId, p))) saved.delete(key);
   }
 }
 
-// 匯出存檔用：讀不到就丟出錯誤（不像 listPhotos 回傳空陣列），並告訴呼叫端是不是離線快取（可能不完整）
+const feed = createPhotoFeed({
+  // 和以前一次讀完用同一個查詢：手機快取裡已經有的照片不會重新下載
+  open: (root, caseId, onDocs, onError) =>
+    // 手機上可能只有封面那一張（案件目錄查過），要等雲端核對過（fromCache 變 false）才算完整
+    onSnapshot(query(col(root, caseId), orderBy('created')), { includeMetadataChanges: true }, (snap) => onDocs(docsOf(snap), snap.metadata.fromCache), (e) => {
+      log.warn('照片', '讀取照片失敗', e.message);
+      onError(e);
+    }),
+  overlay: addCarried,
+  onError: (e) => log.warn('照片', '讀取照片失敗', e.message),
+  onList: (root, caseId, list) => {
+    covers.drop(caseId);
+    saveForOffline(root, caseId, list);
+  },
+});
+
+// 案件目錄的封面：只查失聯者照片
+const covers = createCoverCache({
+  load: async (root, caseId) => {
+    const snap = await getDocs(query(col(root, caseId), where('kind', '==', 'subject')));
+    const p = (await addCarried(root, caseId, docsOf(snap))).find((x) => x.kind === 'subject');
+    if (!p) return { photo: null, fromCache: snap.metadata.fromCache };
+    const { image, ...photo } = p; // 封面用不到原圖，不要留在記憶體
+    return { photo, fromCache: snap.metadata.fromCache };
+  },
+});
+export const coverPhoto = (caseId) => (state.user ? covers.get(casesRoot(), caseId) : Promise.resolve(null));
+
+// 這個案件的照片剛被這支手機改過
+export function changed(caseId) {
+  covers.drop(caseId);
+  feed.touch(caseId);
+}
+
+// 登出、換帳號、切換練習模式：不沿用另一份的照片
+window.addEventListener('cloud-signout', () => {
+  feed.close();
+  covers.clear();
+});
+let who = '';
+onChange(() => {
+  const now = `${email()}|${casesRoot()}`;
+  if (now !== who) covers.clear();
+  who = now;
+});
+
+// 頁面開著時即時收到這個案件的照片；離開頁面時呼叫回傳的函式停止。登入或切換練習模式後會自己換過去
+export function watchPhotos(caseId, fn) {
+  let root = null;
+  let stop = null;
+  const start = () => {
+    const now = state.user ? casesRoot() : null;
+    if (now === root) return;
+    root = now;
+    stop?.();
+    stop = root ? feed.watch(root, caseId, fn) : null;
+  };
+  const off = onChange(start);
+  start();
+  return () => {
+    off();
+    stop?.();
+  };
+}
+
+// 匯出存檔用：讀不到就丟出錯誤，並告訴呼叫端是不是離線快取（可能不完整）。
+// 每張都帶原圖；讀不到原圖的標 imageMissing，只有縮圖
 export async function listPhotosForExport(caseId) {
-  const snap = await getDocs(query(collection(fs, casesRoot(), caseId, 'photos'), orderBy('created')));
-  return { list: await addCarried(caseId, snap.docs.map((d) => ({ id: d.id, ...d.data() }))), fromCache: snap.metadata.fromCache };
+  const root = casesRoot();
+  const snap = await getDocs(query(col(root, caseId), orderBy('created')));
+  const list = await addCarried(root, caseId, docsOf(snap));
+  return { list: await photoStore.withFull(root, caseId, list), fromCache: snap.metadata.fromCache };
 }
 
 // 標成敏感照片（遺體、傷勢等）：縮圖與大圖都先遮住，要看的人再點一下。只改這個欄位，圖片本身不動。
 export async function setSensitive(caseId, id, on) {
-  if (await remember([casesRoot(), caseId, 'photos', id], { sensitive: !!on }, { merge: true })) return flushCarry();
+  if (await remember([casesRoot(), caseId, 'photos', id], { sensitive: !!on }, { merge: true })) {
+    changed(caseId);
+    return flushCarry();
+  }
   const p = setDoc(doc(fs, casesRoot(), caseId, 'photos', id), { sensitive: !!on }, { merge: true });
-  if (navigator.onLine && !HELD) await Promise.race([p, new Promise((r) => setTimeout(r, 20000))]);
+  changed(caseId);
+  if (navigator.onLine && !HELD) await Promise.race([p, new Promise((r) => setTimeout(r, 20000))]).finally(() => changed(caseId));
   else p.catch((e) => log.warn('照片', '敏感標記更新失敗', e.message));
   log.info('照片', on ? '標為敏感照片' : '取消敏感標記', id);
 }
 
-export async function deletePhoto(caseId, id) {
-  if (await remember([casesRoot(), caseId, 'photos', id], null, { remove: true })) return flushCarry();
-  const p = deleteDoc(doc(fs, casesRoot(), caseId, 'photos', id));
-  if (HELD) p.catch((e) => log.warn('照片', '舊雲端沒有刪除，登入新雲端後補刪', e.message));
-  else await p;
-  log.info('照片', '刪除照片', id);
+export async function deletePhoto(caseId, photo) {
+  const { carried, done } = await photoStore.remove(casesRoot(), caseId, photo);
+  changed(caseId);
+  if (carried) flushCarry();
+  if (!done) return;
+  if (HELD) done.catch((e) => log.warn('照片', '舊雲端沒有刪除，登入新雲端後補刪', e.message));
+  else await done.finally(() => changed(caseId));
+  log.info('照片', '刪除照片', photo.id);
 }
 
 // Bytes → 可顯示的網址（同一張重複使用，換頁時釋放）
 const urls = new Map();
+let holding = false;
+// 同一頁原地重畫時照片還在畫面上，fn（頁面的 destroy）裡的 releaseUrls 先不釋放
+export function holdUrls(fn) {
+  holding = true;
+  try {
+    fn();
+  } finally {
+    holding = false;
+  }
+}
 export function photoUrl(p, which = 'thumb') {
   const key = `${p.id}:${which}`;
   if (!urls.has(key)) urls.set(key, URL.createObjectURL(new Blob([p[which].toUint8Array()], { type: 'image/jpeg' })));
   return urls.get(key);
 }
+// 原圖的網址。新格式要另外載入；讀不到回傳 null
+const readyUrl = (p) => (p.image ? photoUrl(p, 'image') : urls.get(`${p.id}:image`) || null);
+async function fullUrl(p) {
+  const at = origin.get(p);
+  if (readyUrl(p) || !at) return readyUrl(p);
+  const image = await photoStore.full(at.root, at.caseId, p);
+  return image ? readyUrl(p) || photoUrl({ id: p.id, image }, 'image') : null;
+}
 export function releaseUrls() {
+  if (holding) return;
   urls.forEach((u) => URL.revokeObjectURL(u));
   urls.clear();
+}
+// 清單還沒和雲端核對過，又沒有照片可顯示時的說明
+export const PARTIAL_TEXT = '照片還沒讀完整，有網路時會自動補上。';
+const NO_FULL = '原圖還沒存到手機，有網路時再打開';
+
+// 畫面上先放縮圖的 <img>，原圖到了再換；讀不到就留著縮圖並說明
+export async function upgradeImg(img, p) {
+  if (!img || p.sensitive || p.image) return;
+  const url = await fullUrl(p);
+  if (!img.isConnected) return;
+  if (url) img.src = url;
+  else img.closest('.portrait-row')?.insertAdjacentHTML('afterend', `<p class="muted small" data-no-full>目前是縮圖。${NO_FULL}。</p>`);
+}
+
+// 換掉一個區塊的內容，但不打斷正在看的人：內容一樣就不動；在畫面上方的區塊變高變矮時，捲動位置跟著補；
+// 焦點留在同一個按鈕上。回傳有沒有換
+const shown = new WeakMap();
+export function swapHtml(box, html) {
+  if (shown.get(box) === html) return false;
+  const first = !shown.has(box);
+  shown.set(box, html);
+  const focus = box.contains(document.activeElement) ? document.activeElement : null;
+  const attr = focus && [...focus.attributes].find((a) => a.name === 'id' || a.name.startsWith('data-photo'));
+  const rect = box.getBoundingClientRect();
+  box.innerHTML = html;
+  if (attr) box.querySelector(`[${attr.name}="${CSS.escape(attr.value)}"]`)?.focus({ preventScroll: true });
+  const grew = box.getBoundingClientRect().height - rect.height;
+  // 多數瀏覽器會自己補（overflow-anchor），再補一次會跳兩倍；iPhone 的 Safari 不會
+  if (!first && rect.height && rect.bottom <= 0 && grew && !CSS.supports('overflow-anchor', 'auto')) window.scrollBy({ top: grew, behavior: 'instant' });
+  return true;
 }
 
 // 縮圖或大圖的 <img>；敏感照片不放圖，改放遮蓋（點開看圖器後再按一次才顯示）。
 export function photoImg(p, { which = 'thumb', alt = '' } = {}) {
   if (p.sensitive) return `<span class="sens-cover">${icon('eyeOff', { size: 22 })}<span>敏感照片</span></span>`;
-  return `<img src="${photoUrl(p, which)}" alt="${esc(alt)}" loading="lazy">`;
+  // 新格式沒有附原圖：先放縮圖，由 upgradeImg 換上
+  return `<img src="${photoUrl(p, p[which] ? which : 'thumb')}" alt="${esc(alt)}" loading="lazy">`;
 }
 export const sensLabel = (p) => (p.sensitive ? '（敏感照片，已遮住）' : '');
 
@@ -180,12 +324,24 @@ export function openLightbox(p, list) {
       ${multi ? `<button type="button" class="lightbox-nav prev" aria-label="上一張">‹</button>
       <button type="button" class="lightbox-nav next" aria-label="下一張">›</button>` : ''}
     </div>
+    <p class="lightbox-note small" aria-live="polite" hidden></p>
     <div class="lightbox-info"></div>
     <button type="button" class="btn lightbox-close" aria-label="關閉">關閉</button>`;
   const img = box.querySelector('img');
   const cover = box.querySelector('.lightbox-cover');
   // 敏感照片每次打開看圖器都先遮住；這次按過「顯示」的才記在這裡
   const revealed = new Set();
+  const note = box.querySelector('.lightbox-note');
+  // 新格式：先顯示縮圖，原圖載好、而且還停在這一張時才換上
+  const loadFull = async (p) => {
+    const url = await fullUrl(p);
+    if (!box.isConnected || items[i] !== p || img.hidden) return;
+    if (url) {
+      img.src = url;
+      img.classList.remove('is-thumb');
+    } else note.textContent = `目前是縮圖。${NO_FULL}`;
+    note.hidden = !!url;
+  };
   const show = (n) => {
     i = n;
     const cur = items[i];
@@ -193,7 +349,14 @@ export function openLightbox(p, list) {
     cover.hidden = !hide;
     img.hidden = hide;
     if (hide) img.removeAttribute('src');
-    else img.src = photoUrl(cur, 'image');
+    else {
+      const ready = readyUrl(cur);
+      img.src = ready || photoUrl(cur);
+      if (!ready) loadFull(cur);
+    }
+    img.classList.toggle('is-thumb', !hide && !readyUrl(cur));
+    note.hidden = hide || !!readyUrl(cur);
+    note.textContent = '原圖載入中…';
     img.alt = cur.caption || '照片';
     box.querySelector('.lightbox-info').innerHTML = `
       ${cur.caption ? `<p><b>${esc(cur.caption)}</b></p>` : ''}
@@ -203,7 +366,7 @@ export function openLightbox(p, list) {
     box.querySelector('.prev').disabled = i === 0;
     box.querySelector('.next').disabled = i === items.length - 1;
     // 先準備前後一張，滑過去不用等
-    [items[i - 1], items[i + 1]].forEach((x) => x && !x.sensitive && (new Image().src = photoUrl(x, 'image')));
+    [items[i - 1], items[i + 1]].forEach((x) => x && !x.sensitive && fullUrl(x).then((u) => u && (new Image().src = u)));
   };
   const go = (d) => {
     const n = i + d;
@@ -309,17 +472,22 @@ export function openLightbox(p, list) {
     box.addEventListener('touchcancel', end);
   }
 
+  document.body.append(box);
   show(i);
   document.addEventListener('keydown', onKey);
-  document.body.append(box);
   box.querySelector('.lightbox-close').focus();
 }
 
-// 讓一個容器裡的縮圖可以點開
-export function bindThumbs(container, list) {
+// 讓一個容器裡的縮圖可以點開。照片更新時再呼叫一次換清單，點擊只掛一次（不然會同時打開兩個看圖器）
+const thumbLists = new WeakMap();
+export function bindThumbs(container, photos) {
+  const bound = thumbLists.has(container);
+  thumbLists.set(container, photos);
+  if (bound) return;
   container.addEventListener('click', (e) => {
     const b = e.target.closest('[data-photo]');
     if (!b) return;
+    const list = thumbLists.get(container);
     const p = list.find((x) => x.id === b.dataset.photo);
     if (p) openLightbox(p, list);
   });

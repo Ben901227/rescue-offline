@@ -115,3 +115,8 @@ test('網址在 Word 裡變成超連結', async () => {
   assert.ok(rels.includes('https://www.google.com/maps?q=25.1,121.8&amp;g_ep=x%3D'), 'rels 有完整網址');
   assert.ok(xml.includes('> 後面文字<'), '網址後的文字另成一段');
 });
+
+test('只有縮圖的照片在 Word 裡註明', async () => {
+  const xml = (await build([{ id: 'p1', kind: 'scene', caption: 'x', imageMissing: true }], () => new Uint8Array(JPEG)).then(unzip))['word/document.xml'].toString('utf8');
+  assert.ok(xml.includes('（原圖讀取失敗，這是縮圖）'));
+});

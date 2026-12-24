@@ -1,10 +1,11 @@
 import { esc, has, nl2br, linkify } from '../ui.js';
 import { icon } from '../icons.js';
-import { caseStatus, foundDistance, hasDebrief, debriefForEdit, signalPoints } from '../lib/caseSchema.js';
+import { caseStatus, foundDistance, foundDays, hasDebrief, debriefForEdit, signalPoints } from '../lib/caseSchema.js';
 import { wgs84ToTwd97 } from '../lib/twd97.js';
 import { KEY_POINTS } from '../lib/mapLabels.js';
-import { listPhotos, thumbsHtml, bindThumbs, releaseUrls, photoImg, sensLabel, pickAndUpload } from '../photos.js';
+import { watchPhotos, PARTIAL_TEXT, thumbsHtml, bindThumbs, releaseUrls, photoImg, upgradeImg, swapHtml, sensLabel, pickAndUpload } from '../photos.js';
 import { state as cloud } from '../cloud.js';
+import { isLoaded } from '../lib/liveCase.js';
 import { createFoldState } from '../lib/foldState.js';
 
 const telLink = (phone) => `<a class="btn small primary" href="tel:${esc(phone.replace(/[^\d+]/g, ''))}">撥打</a>`;
@@ -55,23 +56,25 @@ function statusCard(c) {
   const s = caseStatus(c);
   const found = s === '已尋獲';
   const day = daysSince(c.meta.reportDate);
+  const took = foundDays(c);
   return fold(
     'status',
     '案件狀態',
     `
       <div class="big-status">
         <span class="state ${found ? 'found' : 'active'}">${esc(s)}</span>
-        ${!found && day ? `<span class="chip">搜索第 ${day} 天</span>` : ''}
+        ${took ? `<span class="chip">${took}</span>` : !found && day ? `<span class="chip">搜索第 ${day} 天</span>` : ''}
       </div>
       <dl class="kv" style="margin-top:8px">
         ${row('案件', c.meta.title || c.meta.name)}
+        ${row('失蹤日期', c.meta.missingDate)}
         ${row('通報日期', c.meta.reportDate)}
         ${row('地點', c.meta.location)}
         ${row('前進指揮所', c.meta.commandPost)}
         ${row('每日會議', c.meta.dailyMeeting)}
         ${row('資料更新', c.meta.updated)}
       </dl>
-      ${has(c.meta.assembly) ? `<h3 style="margin-top:10px">集合與出發</h3><ul style="margin:4px 0 0;padding-left:18px">${c.meta.assembly.map((a) => `<li>${esc(a)}</li>`).join('')}</ul>` : ''}`,
+      ${has(c.meta.assembly) ? `<h3 style="margin-top:10px">集合與出發</h3><ul style="margin:4px 0 0;padding-left:18px">${c.meta.assembly.map((a) => `<li>${linkify(a)}</li>`).join('')}</ul>` : ''}`,
     { cls: found ? '' : 'accent' }
   );
 }
@@ -284,13 +287,14 @@ function debriefCard(c) {
 
 // 當前任務：最後一個日期的分組（任務頁預設展開的那天），點進任務頁看全部
 function taskCard(c) {
-  if (!c.teams.length && !c.routes.length) return '';
+  const noRoutesYet = !c.routes.length && !isLoaded(c, 'routes');
+  if (!c.teams.length && !c.routes.length && !noRoutesYet) return '';
   const last = c.teams.at(-1)?.date || '';
   const teams = c.teams.filter((t) => (t.date || '') === last);
   return `<a class="card task-summary" href="#/tasks">
       <h2>當前任務${last ? `　<span class="muted small">${esc(last)}</span>` : ''}<span style="margin-left:auto">${icon('tasks')}</span></h2>
       ${teams.map((t) => `<div class="team"><b>${esc(t.name)}</b>${t.channel ? ` <span class="chip muted">${esc(t.channel)}</span>` : ''}${t.members ? `<div class="who">${esc(t.members)}</div>` : ''}${t.area ? `<div class="small">負責：${esc(t.area)}</div>` : ''}</div>`).join('')}
-      <p class="muted small" style="margin-top:6px">${c.routes.length ? `搜救路線 ${c.routes.length} 條・` : ''}點此看任務頁</p>
+      <p class="muted small" style="margin-top:6px">${c.routes.length ? `搜救路線 ${c.routes.length} 條・` : noRoutesYet ? '搜救路線還沒下載・' : ''}點此看任務頁</p>
     </a>`;
 }
 
@@ -334,7 +338,13 @@ export function render(el, app) {
   }
   let moved = false;
   if (at) addEventListener('touchstart', () => (moved = true), { once: true, passive: true });
-  loadPhotos(wrap, c).then(() => at && !moved && backTo());
+  let first = true;
+  stopPhotos?.();
+  stopPhotos = watchPhotos(c.id, (list, partial) => {
+    drawPhotos(wrap, c, list, partial);
+    if (first && at && !moved) backTo();
+    first = false;
+  });
   // 全部展開／收合
   wrap.insertAdjacentHTML(
     'afterbegin',
@@ -360,40 +370,43 @@ export function render(el, app) {
 }
 
 // 照片：失聯者照片放在「失聯者」區塊最上面；現場照片另成一區（離線時用手機上的快取）
-async function loadPhotos(wrap, c) {
-  if (!cloud.user) return;
-  const list = await listPhotos(c.id);
+// 頁面開著時，別人新增、刪除或改標記也會呼叫這裡，只換有變的那一塊
+let stopPhotos = null;
+function drawPhotos(wrap, c, list, partial) {
   const subject = list.filter((p) => p.kind === 'subject');
   const scene = list.filter((p) => p.kind !== 'subject' && p.kind !== 'route');
   const sp = wrap.querySelector('#subjectPhotos');
   if (sp) {
     const [main, ...more] = subject;
-    sp.innerHTML = main
+    const html = main
       ? `<div class="portrait-row">
           <button type="button" class="portrait" data-photo="${esc(main.id)}" aria-label="放大失蹤者照片${sensLabel(main)}">${photoImg(main, { which: 'image', alt: main.caption || '失蹤者照片' })}</button>
           ${more.length ? `<div class="portrait-more">${thumbsHtml(more)}</div>` : ''}
         </div>
         <button type="button" class="btn small" id="addSubjectPhoto">${icon('camera', { size: 18 })}再加一張</button>`
-      : `<div class="portrait-empty">${icon('camera', { size: 28 })}<span>還沒有失蹤者照片</span>
+      : `<div class="portrait-empty">${icon('camera', { size: 28 })}<span>${partial ? PARTIAL_TEXT : '還沒有失蹤者照片'}</span>
           <button type="button" class="btn small primary" id="addSubjectPhoto">上傳失蹤者照片</button></div>`;
     bindThumbs(sp, subject);
-    sp.querySelector('#addSubjectPhoto')?.addEventListener('click', async () => {
-      if (await pickAndUpload(c.id, 'subject')) loadPhotos(wrap, c);
-    });
+    if (swapHtml(sp, html)) {
+      if (main) upgradeImg(sp.querySelector('.portrait img'), main);
+      sp.querySelector('#addSubjectPhoto')?.addEventListener('click', () => pickAndUpload(c.id, 'subject'));
+    }
   }
   const sc = wrap.querySelector('#scenePhotos');
   if (sc) {
-    sc.innerHTML = scene.length
+    swapHtml(sc, scene.length
       ? thumbsHtml(scene) +
         `<ul class="photo-notes">${scene
           .filter((p) => p.caption || p.lat != null || p.sensitive)
           .map((p) => `<li>${p.sensitive ? '<span class="chip warn">敏感</span> ' : ''}${esc(p.caption || '（無說明）')}${p.lat != null ? `　<a href="#/map?lat=${p.lat}&lng=${p.lng}">在地圖上看</a>` : ''}</li>`)
           .join('')}</ul>`
-      : '<p class="muted small">還沒有現場照片。在地圖上按住某個位置，可以拍照並標在那裡。</p>';
+      : `<p class="muted small">${partial ? PARTIAL_TEXT : '還沒有現場照片。在地圖上按住某個位置，可以拍照並標在那裡。'}</p>`);
     bindThumbs(sc, scene);
   }
 }
 
 export function destroy() {
+  stopPhotos?.();
+  stopPhotos = null;
   releaseUrls();
 }

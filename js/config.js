@@ -43,6 +43,10 @@ export function useProject(project, held) {
   FIREBASE = PROJECTS[project].firebase;
   HELD = held;
 }
+// 照片用哪一種格式寫入（兩種格式見 js/lib/photoStore.js）。讀取一律兩種都支援。
+// 要等 firestore.rules 部署、全隊都更新到含有 js/lib/photoStore.js 的版本，才能改成 true：舊版讀不到新格式的原圖。
+// 門檻是這個檔案真正上線的那一版，不能只看 v0.0.72：版號較大但先合併的版本可能沒有這個檔案
+export const SPLIT_PHOTOS = false;
 // 舊網址只給測試人員用
 export const TESTERS_ONLY = siteFor(host).testersOnly;
 

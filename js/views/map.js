@@ -3,15 +3,15 @@ import { icon } from '../icons.js';
 import { db } from '../db.js';
 import { wgs84ToTwd97, parseCoordinate } from '../lib/twd97.js';
 import { toGpx, mergeTracks } from '../lib/gpx.js';
-import { routeLength, ROUTE_COLORS } from '../lib/route.js';
+import { routeLength, ROUTE_COLORS, applyRouteChange } from '../lib/route.js';
 import { validateCase, caseStatus } from '../lib/caseSchema.js';
 import { saveAndUpload, shareTrack, deleteTrack, setTrackColor, setTrackTags, email, isAdmin, state as cloud, onChange as onCloudChange } from '../cloud.js';
-import { listPhotos, personLabel, photoImg, sensLabel, openLightbox, releaseUrls, pickAndUpload } from '../photos.js';
+import { watchPhotos, personLabel, photoImg, sensLabel, openLightbox, releaseUrls, pickAndUpload } from '../photos.js';
 import * as log from '../log.js';
 import { subscribe } from '../geo.js';
 import { pinnedLabel, foundLinks, ringsOf, showRings, RING_PALETTE, ringColor, KEY_POINTS, focusMarker } from '../lib/mapLabels.js';
 import { caseMarkers, setMarkerCoords, clearMarkerCoords, addPoint, deletePoint, TYPE_LABEL, fmtDist } from '../markers.js';
-import { BASEMAPS, tileUrls, downloadTiles, cachedTileCount, clearTiles } from '../tiles.js';
+import { BASEMAPS, createBaseLayer, tileUrls, downloadTiles, cachedTileCount, clearTiles } from '../tiles.js';
 import { listenHandshakes, addHandshake, setHandshakeAt, deleteHandshake, readTiff, computeViewshed } from '../handshakes.js';
 import { normalizeAt, fmtAt, handshakeColor, hexToRgb, UNION_COLOR } from '../lib/handshakeOrder.js';
 import { HELD } from '../config.js';
@@ -19,6 +19,8 @@ import { createHandshakeLayer } from '../handshakeLayer.js';
 import { VIEWSHED_DEFAULTS } from '../lib/viewshed.js';
 import { MAX_DISTANCE } from '../lib/terrarium.js';
 import { TRACK_COLORS, trackColorAt, shortDate, cleanTeam, cleanDate, filterTracks, tagOptions, commonTags, NONE } from '../lib/trackTags.js';
+import { notLoadedText } from '../lib/liveCase.js';
+import { trackSig, groupWaypoints, shouldCluster, CLUSTER_MAX_ZOOM } from '../lib/trackDraw.js';
 import { canShareTracks, pickTrackFiles, importTrackFiles, importMessage } from '../tracks.js';
 
 // 可以自己挑的航跡顏色（前 6 個是預設輪流用的）
@@ -29,8 +31,11 @@ let map = null;
 let unsub = null;
 let hsUnsub = null;
 let cloudUnsub = null;
+let stopPhotos = null;
 let abort = null;
 let onTracks = null;
+let onCloudData = null;
+let tracksTimer = null;
 
 const pref = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
@@ -63,7 +68,10 @@ export async function render(el, app) {
   el.innerHTML = `
     <div class="map-wrap">
       <div id="map"></div>
-      <div class="map-hint" id="hint">長按地圖可查座標、加標記</div>
+      <div class="map-hints">
+        <div class="map-hint" id="hint">長按地圖可查座標、加標記</div>
+        <div class="map-hint warn hidden" id="routeNote" role="status"></div>
+      </div>
       <div class="route-bar hidden" id="routeBar" role="toolbar" aria-label="規劃路線">
         <div class="route-info"><b id="routeDist">0 m</b><span class="muted small" id="routeCount">點地圖加入路線點</span></div>
         <button class="btn small" id="routeUndo" aria-label="復原上一點">${icon('undo')}</button>
@@ -79,7 +87,7 @@ export async function render(el, app) {
     </div>`;
 
   const layers = Object.fromEntries(
-    BASEMAPS.map((b) => [b.id, L.tileLayer(b.url, { attribution: b.attribution, maxNativeZoom: b.maxNativeZoom, maxZoom: 19, crossOrigin: true })])
+    BASEMAPS.map((b) => [b.id, createBaseLayer(b)])
   );
   const baseId = layers[pref.get('basemap')] ? pref.get('basemap') : 'rudy';
 
@@ -95,17 +103,44 @@ export async function render(el, app) {
   const photoLayer = L.layerGroup().addTo(map);
   let photos = [];
   // 有座標的照片標在地圖上（相機圖示），點開看縮圖，再點放大
-  async function drawPhotos() {
-    photoLayer.clearLayers();
-    if (!c || !cloud.user) return;
-    photos = (await listPhotos(c.id)).filter((p) => p.lat != null);
+  // 頁面開著時別人新增、刪除、改標記也會更新：只動有變的那幾個，正在看的說明框不會被關掉
+  const photoPins = new Map(); // 照片 id → { pin, sig }
+  function drawPhotos(list) {
+    photos = list.filter((p) => p.lat != null);
+    const keep = new Set(photos.map((p) => p.id));
+    for (const [id, { pin }] of photoPins) {
+      if (keep.has(id)) continue;
+      photoLayer.removeLayer(pin); // 地圖還沒定位好時 pin.remove() 沒有作用
+      photoPins.delete(id);
+    }
     for (const p of photos) {
-      L.marker([p.lat, p.lng], { icon: L.divIcon({ className: '', html: `<div class="pin photo">${icon('camera', { size: 14 })}</div>`, iconSize: [26, 26], iconAnchor: [13, 13], popupAnchor: [0, -12] }) })
+      const sig = JSON.stringify([p.lat, p.lng, p.caption, !!p.sensitive, personLabel(p)]);
+      const old = photoPins.get(p.id);
+      if (old?.sig === sig) continue;
+      const wasOpen = !!old?.pin.isPopupOpen();
+      if (old) photoLayer.removeLayer(old.pin);
+      const pin = L.marker([p.lat, p.lng], { icon: L.divIcon({ className: '', html: `<div class="pin photo">${icon('camera', { size: 14 })}</div>`, iconSize: [26, 26], iconAnchor: [13, 13], popupAnchor: [0, -12] }) })
         .bindPopup(`<button type="button" class="popup-photo" data-photo-open="${esc(p.id)}" aria-label="放大照片${sensLabel(p)}">${photoImg(p)}</button>${p.caption ? `<br><b>${esc(p.caption)}</b>` : ''}<br><span class="muted small">${esc((p.created || '').replace('T', ' ').slice(0, 16))}・${esc(personLabel(p))}</span>`)
         .addTo(photoLayer);
+      photoPins.set(p.id, { pin, sig });
+      if (!wasOpen) continue;
+      // 內容變了（例如剛被標成敏感）：重新打開，地圖不要跟著移動
+      pin.getPopup().options.autoPan = false;
+      pin.openPopup();
+      pin.getPopup().options.autoPan = true;
     }
   }
   const trackLayer = L.featureGroup().addTo(map);
+  // 跟隨我的位置
+  const locBtn = el.querySelector('#locBtn');
+  let follow = false;
+  let zooming = false;
+  let lastPos = null;
+  function stopFollow() {
+    follow = false;
+    locBtn.classList.remove('on');
+    locBtn.setAttribute('aria-pressed', 'false');
+  }
   let markers = [];
   let tracks = [];
   const trackLines = {}; // 航跡 id → 地圖上的第一條線（從任務頁跳過來時開它的說明框）
@@ -155,39 +190,122 @@ export async function render(el, app) {
     }
   }
 
+  // 只重畫有變的航跡：同步、換顏色、開關其中一份時，其他的留在地圖上不動
+  const drawn = new Map(); // 航跡 id → { sig, group }
   async function drawTracks() {
-    trackLayer.clearLayers();
-    if (!c) return;
-    tracks = await db.byCase('tracks', c.id);
-    for (const k of Object.keys(trackLines)) delete trackLines[k];
+    const list = c ? await db.byCase('tracks', c.id) : [];
+    if (map !== thisMap) return; // 讀資料時已經離開地圖頁
+    tracks = list;
+    const keep = new Set();
     tracks.forEach((t, i) => {
       if (t.hidden) return;
+      keep.add(t.id);
       const color = trackColorAt(t, i);
       const tags = tagLine(t);
+      const sig = trackSig(t, color, tags);
+      const old = drawn.get(t.id);
+      if (old?.sig === sig) return;
+      if (old) trackLayer.removeLayer(old.group);
+      delete trackLines[t.id];
+      const group = L.featureGroup();
       for (const tr of t.data.tracks) {
-        const line = L.polyline(tr.points.map((p) => [p[0], p[1]]), { color, weight: 4, opacity: 0.85 }).bindPopup(`<b>${esc(tr.name || t.name)}</b><br>${esc(t.name)}${tags ? `<br><span class="small">${esc(tags)}</span>` : ''}`).addTo(trackLayer);
+        const line = L.polyline(tr.points.map((p) => [p[0], p[1]]), { color, weight: 4, opacity: 0.85 }).bindPopup(`<b>${esc(tr.name || t.name)}</b><br>${esc(t.name)}${tags ? `<br><span class="small">${esc(tags)}</span>` : ''}`).addTo(group);
         trackLines[t.id] ||= line;
       }
-      for (const w of t.data.waypoints) {
-        L.marker([w.lat, w.lng], { icon: pinIcon('wpt') })
-          .bindPopup(`<b>${esc(w.name || '航點')}</b>${w.ele != null ? ` ${Math.round(w.ele)} m` : ''}<br><span class="mono">${coordText(w.lat, w.lng)}</span>`)
-          .addTo(trackLayer);
-      }
+      group.addTo(trackLayer);
+      drawn.set(t.id, { sig, group });
     });
+    for (const [id, { group }] of drawn) {
+      if (keep.has(id)) continue;
+      trackLayer.removeLayer(group);
+      drawn.delete(id);
+      delete trackLines[id];
+    }
+    waypoints = tracks.filter((t) => !t.hidden).flatMap((t) => t.data.waypoints.map((w, i) => ({ id: `${t.id}:${i}:${w.lat},${w.lng}:${w.name || ''}:${w.ele ?? ''}`, w })));
+    drawWaypoints();
   }
 
+  // 航點：只放畫面附近的；數量很多又縮得很小時，靠在一起的併成一個數字，點了放大。
+  // 每個航點都是一個網頁元素，幾百個一起放上去，縮放會頓。
+  const BELOW_PINS = -10000; // 永遠在 IPP、發現點等圖釘下面，不能蓋住
+  let waypoints = [];
+  let wptView = null; // 上次畫的範圍（比畫面大一圈）
+  const wptLayer = L.layerGroup().addTo(map);
+  const wptMarkers = new Map(); // 分組 key → 標記
+  function drawWaypoints() {
+    if (map !== thisMap || map.getZoom() == null) return; // 還沒決定初始視角
+    const zoom = map.getZoom();
+    const view = (wptView = map.getBounds().pad(0.5));
+    const pts = waypoints.map(({ id, w }) => ({ id, w, ...toXY(map.project([w.lat, w.lng], zoom)) }));
+    const want = new Map();
+    const near = pts.reduce((n, { w }) => n + view.contains([w.lat, w.lng]), 0);
+    for (const g of groupWaypoints(pts, { zoom, merge: shouldCluster(pts.length, zoom, near, map.getMaxZoom()) })) {
+      const at = g.items.length === 1 ? [g.items[0].w.lat, g.items[0].w.lng] : centerOf(g.items);
+      if (view.contains(at)) want.set(g.key, { ...g, at });
+    }
+    const all = new Set(pts.map((p) => `w|${p.id}`));
+    for (const [key, mk] of wptMarkers) {
+      // 說明框開著的航點先留著，免得看到一半被關掉（航跡被隱藏或刪除的除外）
+      if (want.has(key) || (mk.isPopupOpen() && all.has(key))) continue;
+      wptLayer.removeLayer(mk);
+      wptMarkers.delete(key);
+    }
+    for (const [key, { items, at }] of want) {
+      if (wptMarkers.has(key)) continue;
+      const mk = items.length === 1 ? waypointMarker(items[0].w) : clusterMarker(items, at);
+      wptMarkers.set(key, mk.addTo(wptLayer));
+    }
+  }
+  const toXY = ({ x, y }) => ({ x, y });
+  const centerOf = (items) => [items.reduce((n, p) => n + p.w.lat, 0) / items.length, items.reduce((n, p) => n + p.w.lng, 0) / items.length];
+  const waypointMarker = (w) =>
+    L.marker([w.lat, w.lng], { icon: pinIcon('wpt'), zIndexOffset: BELOW_PINS })
+      .bindPopup(() => `<b>${esc(w.name || '航點')}</b>${w.ele != null ? ` ${Math.round(w.ele)} m` : ''}<br><span class="mono">${coordText(w.lat, w.lng)}</span>`);
+  const clusterMarker = (items, at) =>
+    L.marker(at, { icon: L.divIcon({ className: '', html: `<div class="pin wpts"><b>${items.length}</b></div>`, iconSize: [30, 30], iconAnchor: [15, 15] }), title: `${items.length} 個航點，點一下放大`, zIndexOffset: BELOW_PINS })
+      .on('click', () => {
+        if (drawing) return; // 規劃路線時不要動到畫面
+        stopFollow(); // 不然下一次定位又被拉回自己的位置
+        const b = L.latLngBounds(items.map((p) => [p.w.lat, p.w.lng]));
+        // 至少放大一層，不然點了像沒反應
+        const zoom = map.getZoom() + 1;
+        map.setView(b.getCenter(), Math.max(zoom, Math.min(CLUSTER_MAX_ZOOM, map.getBoundsZoom(b, false, L.point(40, 40)))));
+      });
+  // 縮放結束時 Leaflet 要重畫航跡，航點晚一點再算，不要擠在同一刻
+  let wptTimer = null;
+  const queueWaypoints = (ms) => {
+    clearTimeout(wptTimer);
+    wptTimer = setTimeout(() => {
+      wptTimer = null;
+      drawWaypoints();
+    }, ms);
+  };
+  map.on('moveend', () => queueWaypoints(80));
+  // 手指一直沒放開的長拖曳：快拖出已經畫好的範圍時先補畫
+  map.on('move', (e) => {
+    if (e.pinch || wptTimer || !waypoints.length || wptView?.contains(map.getBounds())) return;
+    queueWaypoints(0);
+  });
+
   // 把地圖移到指定的幾份航跡（含航點）；用資料算範圍，隱藏中的航跡也算得到
-  function focusTracks(list) {
+  function boundsOfTracks(list) {
     const b = L.latLngBounds([]);
     for (const t of list) {
       for (const tr of t.data.tracks) for (const p of tr.points) b.extend([p[0], p[1]]);
       for (const w of t.data.waypoints) b.extend([w.lat, w.lng]);
     }
-    if (b.isValid()) map.fitBounds(b, { padding: [30, 30], maxZoom: 16 });
+    return b;
+  }
+  function focusTracks(list) {
+    const b = boundsOfTracks(list);
+    if (b.isValid()) {
+      stopFollow();
+      map.fitBounds(b, { padding: [30, 30], maxZoom: 16 });
+    }
     return b.isValid();
   }
 
-  // 搜救路線（存在案件 JSON 的 routes，儲存時上傳 Drive 與全隊共享）
+  // 搜救路線（存在案件 JSON 的 routes，儲存時上傳雲端與全隊共享）
   const routeById = {};
   let drawing = null; // 規劃中的路線 { id, points: [[lat, lng]], base }
   function drawRoutes() {
@@ -262,17 +380,46 @@ export async function render(el, app) {
   }
   startHandshakes();
   cloudUnsub = onCloudChange(() => startHandshakes());
+  if (c && map === thisMap) stopPhotos = watchPhotos(c.id, drawPhotos);
 
   // 別人分享的航跡同步進來時重畫
-  onTracks = async (e) => {
+  // 一次匯入好幾份時會連續通知好幾次，合併成一次畫
+  onTracks = (e) => {
     if (e.detail !== c?.id) return;
-    await drawTracks();
-    refreshTrackList?.();
+    clearTimeout(tracksTimer);
+    tracksTimer = setTimeout(async () => {
+      if (map !== thisMap) return;
+      await drawTracks();
+      refreshTrackList?.();
+    }, 200);
   };
   window.addEventListener('tracks-data', onTracks);
 
+  // 這個案件的路線、航跡、握手範圍還沒從雲端下載：不要寫成「沒有」
+  const notYet = (part, count) => notLoadedText(c, part, { online: navigator.onLine, signedIn: !!cloud.user, count });
+  function drawRouteNote() {
+    const text = c ? notYet('routes', c.routes.length) : '';
+    const box = el.querySelector('#routeNote');
+    if (!box) return; // 等待期間換頁了
+    box.textContent = text;
+    box.classList.toggle('hidden', !text);
+  }
+  // 雲端的路線同步進來時重畫（地圖頁不會整頁重畫）
+  const routeState = (x) => JSON.stringify([x.routes, x._sync?.loaded]);
+  onCloudData = () => {
+    drawRouteNote(); // 上線、離線時文字不同
+    if (app.current?.id !== c?.id || routeState(app.current) === routeState(c)) return;
+    const changed = JSON.stringify(app.current.routes) !== JSON.stringify(c.routes);
+    c = app.current;
+    drawRouteNote();
+    if (changed) drawRoutes();
+    refreshTrackList?.();
+    refreshHandshakeSection();
+  };
+  for (const ev of ['cloud-data', 'online', 'offline']) window.addEventListener(ev, onCloudData);
+
   await Promise.all([drawMarkers(), drawTracks()]);
-  drawPhotos();
+  drawRouteNote();
   drawRoutes();
 
   // 初始視角：網址指定 > 案件範圍 > 標記與航跡 > 台灣
@@ -305,7 +452,7 @@ export async function render(el, app) {
   } else {
     const pts = markers.filter((m) => m.lat != null).map((m) => [m.lat, m.lng]);
     const b = L.latLngBounds(pts);
-    if (trackLayer.getLayers().length) b.extend(trackLayer.getBounds());
+    b.extend(boundsOfTracks(tracks.filter((t) => !t.hidden)));
     if (b.isValid()) map.fitBounds(b, { padding: [30, 30], maxZoom: 15 });
     else map.setView([23.7, 121], 8);
   }
@@ -313,17 +460,24 @@ export async function render(el, app) {
   // 目前位置
   const me = L.marker([0, 0], { icon: L.divIcon({ className: '', html: '<div class="me-dot"></div>', iconSize: [18, 18], iconAnchor: [9, 9] }), interactive: false, zIndexOffset: 1000 });
   const accCircle = L.circle([0, 0], { radius: 1, color: '#2563eb', weight: 1, fillOpacity: 0.1, interactive: false });
-  let follow = false;
-  let lastPos = null;
   unsub = subscribe(({ pos, error }) => {
     if (error && !pos) el.querySelector('#hint').textContent = error;
-    if (!pos) return;
+    // 羅盤每秒會通知幾十次，位置沒變就不用動地圖（不然跟隨時會一直重新平移、打斷雙指縮放）
+    if (!pos || pos === lastPos) return;
     lastPos = pos;
     me.setLatLng([pos.lat, pos.lng]).addTo(map);
     accCircle.setLatLng([pos.lat, pos.lng]).setRadius(pos.acc).addTo(map);
-    if (follow) map.panTo([pos.lat, pos.lng]);
+    // 縮放到一半先不移，等縮放完再跟上
+    if (follow && !zooming) map.panTo([pos.lat, pos.lng]);
   });
-  const locBtn = el.querySelector('#locBtn');
+  map.on('zoomstart', () => (zooming = true));
+  map.on('zoomend', () => {
+    zooming = false;
+    // 等這次縮放的事件都跑完再移
+    setTimeout(() => {
+      if (map === thisMap && follow && !zooming && lastPos) map.panTo([lastPos.lat, lastPos.lng]);
+    });
+  });
   locBtn.onclick = () => {
     follow = !follow;
     locBtn.classList.toggle('on', follow);
@@ -331,11 +485,7 @@ export async function render(el, app) {
     if (follow && lastPos) map.setView([lastPos.lat, lastPos.lng], Math.max(map.getZoom(), 15));
     else if (follow) toast('正在取得定位…');
   };
-  map.on('dragstart', () => {
-    follow = false;
-    locBtn.classList.remove('on');
-    locBtn.setAttribute('aria-pressed', 'false');
-  });
+  map.on('dragstart', stopFollow);
 
   // 規劃路線模式：點地圖加點，完成後填名稱與負責隊伍
   const draft = L.polyline([], { color: '#f97316', weight: 5, opacity: 0.95 });
@@ -413,21 +563,26 @@ export async function render(el, app) {
         points: drawing.points,
         updated: new Date().toISOString(),
       };
-      await saveRoutes((routes) => (routes.some((r) => r.id === route.id) ? routes.map((r) => (r.id === route.id ? route : r)) : [...routes, route]));
+      if (!(await saveRoute({ set: route }))) return; // 沒存成，畫好的路線留著
       closeSheet();
       stopDrawing();
     };
   };
 
-  async function saveRoutes(change) {
+  // change：{ set: 路線 } 或 { remove: id }，只上傳這一條。回傳有沒有存（只存在手機也算）
+  async function saveRoute(change) {
     const raw = await db.get('cases', c.id);
-    const next = { ...raw, routes: change(raw.routes || []) };
+    const next = { ...raw, routes: applyRouteChange(raw.routes || [], change) };
     const errors = validateCase(next);
-    if (errors.length) return toast(errors.join('；'), 5000);
-    const r = await saveAndUpload(next);
+    if (errors.length) {
+      toast(errors.join('；'), 5000);
+      return false;
+    }
+    const r = await saveAndUpload(next, change);
     await app.reload();
     c = app.current;
     toast(r.uploaded ? '路線已儲存並上傳' : r.reason, r.uploaded ? 2400 : 6000);
+    return !r.blocked;
   }
 
   // 彈出視窗內的按鈕
@@ -449,7 +604,7 @@ export async function render(el, app) {
       const id = ev.currentTarget.dataset.routeDel;
       if (!(await confirmBox('刪除這條路線？全隊同步後都會移除。'))) return;
       map.closePopup();
-      await saveRoutes((routes) => routes.filter((r) => r.id !== id));
+      await saveRoute({ remove: id });
       drawRoutes();
     });
     node.querySelector('[data-del-point]')?.addEventListener('click', async (ev) => {
@@ -509,7 +664,7 @@ export async function render(el, app) {
     s.querySelector('#addPhoto')?.addEventListener('click', async () => {
       // 手機會直接開相機（也可以選相簿），照片標在這個位置
       closeSheet();
-      if (await pickAndUpload(c.id, 'scene', { caption: '', lat: +lat.toFixed(6), lng: +lng.toFixed(6), camera: true })) drawPhotos();
+      pickAndUpload(c.id, 'scene', { caption: '', lat: +lat.toFixed(6), lng: +lng.toFixed(6), camera: true });
     });
     s.querySelector('#addMark').onclick = async () => {
       const name = await ask('標記名稱', { value: `標記 ${fmtTime()}`, ok: '儲存' });
@@ -544,6 +699,7 @@ export async function render(el, app) {
     const canDelete = (t) => !t.cloudId || (!HELD && (t.by === email() || isAdmin()));
     const s = sheet(`
       <h2>航跡與標記</h2>
+      <p class="small" id="trackNote" role="note"></p>
       <div id="trackFilter"></div>
       <div id="trackList"></div>
       <div class="btn-row" style="margin-top:10px"><button class="btn primary" id="importTrack">匯入 GPX / KML</button>${tracks.length >= 2 ? '<button class="btn" id="mergeTrack">合併航跡</button>' : ''}</div>
@@ -777,7 +933,8 @@ export async function render(el, app) {
       const list = filterTracks(tracks, trackFilter);
       s.querySelector('#trackList').innerHTML = list.length
         ? list.map((t) => `<label class="check"><input type="checkbox" data-track="${esc(t.id)}" ${t.hidden ? '' : 'checked'}><button type="button" class="track-swatch" data-trackcolor="${esc(t.id)}" style="background:${esc(trackColor(t))}" aria-label="更換「${esc(t.name)}」的顏色" title="更換顏色"></button><span class="track-name">${esc(t.name)}<br><button type="button" class="tag-btn" data-tagtrack="${esc(t.id)}" aria-label="修改「${esc(t.name)}」的隊伍與日期">${tagLine(t) ? esc(tagLine(t)) : '標隊伍／日期'}</button><br><span class="muted small">${trackInfo(t)}</span></span>${canShare && !t.cloudId ? `<button class="btn small" data-sharetrack="${esc(t.id)}">分享給全隊</button>` : ''}<button type="button" class="btn small" data-gotrack="${esc(t.id)}" aria-label="移到「${esc(t.name)}」" title="移到這份航跡">${icon('locate')}</button><button type="button" class="btn small" data-dltrack="${esc(t.id)}" aria-label="下載「${esc(t.name)}」GPX" title="下載 GPX">${icon('download')}</button>${canDelete(t) ? `<button class="btn small danger" data-deltrack="${esc(t.id)}">刪除</button>` : ''}</label>`).join('')
-        : `<p class="muted">${tracks.length ? '沒有符合篩選條件的航跡' : '尚未匯入航跡'}</p>`;
+        : `<p class="muted">${tracks.length ? '沒有符合篩選條件的航跡' : notYet('tracks', 0) ? '' : '尚未匯入航跡'}</p>`;
+      s.querySelector('#trackNote').textContent = notYet('tracks', tracks.length);
       const n = s.querySelector('#trackCount');
       if (n) n.textContent = trackFilter.date || trackFilter.team ? `符合 ${list.length}／${tracks.length} 份` : `共 ${tracks.length} 份`;
       bindRows();
@@ -842,8 +999,8 @@ export async function render(el, app) {
       <label class="check"><input type="checkbox" id="hsShow" ${pref.get('handshake') !== '0' ? 'checked' : ''}><span>顯示握手範圍</span></label>
       <label class="check"><input type="checkbox" id="hsUnion" ${hsUnion() ? 'checked' : ''}><span>全部聯集（合成一個紅色範圍）</span></label>
       ${handshakes.length
-        ? `${handshakes.map(row).join('')}<p class="muted small" style="margin-top:6px">依連線時間由早到晚編號，沒填時間的排在最後。每筆可以各自勾選要不要顯示。</p>`
-        : '<p class="muted">尚無握手資料</p>'}
+        ? `${notYet('handshakes', handshakes.length) ? `<p class="small" role="note">${notYet('handshakes', handshakes.length)}</p>` : ''}${handshakes.map(row).join('')}<p class="muted small" style="margin-top:6px">依連線時間由早到晚編號，沒填時間的排在最後。每筆可以各自勾選要不要顯示。</p>`
+        : `<p class="muted">${notYet('handshakes', 0) || '尚無握手資料'}</p>`}
       <div class="btn-row" style="margin-top:10px"><button class="btn" id="hsImport">匯入 TIFF</button><button class="btn" id="hsCompute">計算</button></div>`;
   }
 
@@ -971,7 +1128,7 @@ export async function render(el, app) {
       <div class="fld"><label for="hsOh">觀測者高度（m）</label><input type="number" id="hsOh" value="${d.observerHeight}" min="0" step="any"></div>
       <div class="fld"><label for="hsTh">目標高度（m）</label><input type="number" id="hsTh" value="${d.targetHeight}" min="0" step="any"></div>
       <div class="fld"><label for="hsMd">最大距離（km）</label><input type="number" id="hsMd" value="${d.maxDistance / 1000}" min="0.1" max="${MAX_DISTANCE / 1000}" step="any"></div>
-      <p class="muted small">地形資料：Mapzen（SRTM 30 m）。比內政部 20 m DEM 粗，山頂和稜線被磨平，山區算出來的範圍通常比 QGIS 大；要精確請用 QGIS 算好再匯入 TIFF。</p>
+      <p class="muted small">地形資料：Mapzen（SRTM 30 m；SRTM 由美國地質調查局 USGS 提供，海域 ETOPO1 由美國海洋暨大氣總署 NOAA 提供）。比內政部 20 m DEM 粗，山頂和稜線被磨平，山區算出來的範圍通常比 QGIS 大；要精確請用 QGIS 算好再匯入 TIFF。</p>
       <p class="small" id="hsMsg"></p>
       <div class="btn-row" style="margin-top:12px"><button class="btn primary" id="hsRun">${icon('cloud')}計算並上傳</button></div>`);
     s.querySelector('#hsRun').onclick = async () => {
@@ -1028,7 +1185,7 @@ export async function render(el, app) {
         <p class="small" id="dlText"></p>
         <button class="btn small" id="dlStop">停止</button>
       </div>
-      <p class="muted small" style="margin-top:12px">請在有網路時下載，進山前確認已完成。下載會放慢速度以減少對魯地圖伺服器的負擔。</p>
+      <p class="muted small" style="margin-top:12px">請在有網路時下載，進山前確認已完成。底圖伺服器是大家共用的，請只下載需要的範圍。</p>
       <div class="btn-row" style="margin-top:8px"><button class="btn small danger" id="dlClear">清除所有離線圖磚</button></div>
     `);
     s.querySelectorAll('[data-dl]').forEach((b) => {
@@ -1065,6 +1222,8 @@ export async function render(el, app) {
 }
 
 export function destroy() {
+  stopPhotos?.();
+  stopPhotos = null;
   releaseUrls();
   hsUnsub?.();
   hsUnsub = null;
@@ -1075,6 +1234,9 @@ export function destroy() {
   unsub = null;
   if (onTracks) window.removeEventListener('tracks-data', onTracks);
   onTracks = null;
+  for (const ev of ['cloud-data', 'online', 'offline']) if (onCloudData) window.removeEventListener(ev, onCloudData);
+  onCloudData = null;
+  clearTimeout(tracksTimer);
   closeSheet();
   map?.remove();
   map = null;

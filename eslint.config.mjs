@@ -4,7 +4,7 @@ import globals from 'globals';
 import importX from 'eslint-plugin-import-x';
 
 // 背景執行的程式和它引用的模組：沒有 window、document
-const worker = ['js/handshakeWorker.js', 'js/lib/viewshed.js', 'js/lib/mask.js', 'js/lib/terrarium.js'];
+const worker = ['js/handshakeWorker.js', 'js/handshakeTileWorker.js', 'js/lib/handshakeTile.js', 'js/lib/viewshed.js', 'js/lib/mask.js', 'js/lib/terrarium.js'];
 
 export default [
   { ignores: ['vendor/', 'node_modules/', 'private/', 'test-data/', '.claude/', 'docs/'] },

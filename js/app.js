@@ -21,6 +21,7 @@ import { cloudReachable, prepareSwitch, startSwitch, switchFailed } from './proj
 import { gated, renderGate } from './gate.js';
 import { startTour, openTourMenu } from './tour.js';
 import { toast, confirmBox } from './ui.js';
+import { holdUrls } from './photos.js';
 
 const views = { summary, map, gps, tasks, cases, settings, edit, admin, case: casesettings, list: directory, report, backup };
 const viewEl = document.getElementById('view');
@@ -33,6 +34,7 @@ const app = {
     const id = await kv.get('currentCase');
     this.current = this.cases.find((c) => c.id === id) || this.cases[0] || null;
     renderHeader();
+    cloud.followCase(this.current?.id); // 選定的案件開始同步路線、航跡、握手範圍
   },
   async select(id) {
     await kv.set('currentCase', id);
@@ -59,25 +61,67 @@ function renderHeader() {
   }
 }
 
+// 原地重畫時照片要重新讀才畫得出來，會消失一下：先沿用舊畫面的照片區塊，讀到新的再換。
+// 只沿用同一個帳號、同一份資料的；摘要與任務頁還要是同一個案件，不能把別人的照片放到這個案件上
+const PHOTO_BOXES = '[data-photo-for], #subjectPhotos, #scenePhotos, #routePhotos';
+const boxKey = (b) => (b.dataset.photoFor ? `for:${b.dataset.photoFor}` : b.id);
+const photoSource = () => ({ from: cloud.email() && `${cloud.email()}|${cloud.casesRoot()}`, id: app.current?.id });
+// 每個照片區塊是用哪一份資料、哪個案件畫的。記在區塊上：任務頁要等讀完資料才換掉舊畫面，這時目前案件可能已經換了
+const drawnFrom = new WeakMap();
+const photoBoxes = () => [...viewEl.querySelectorAll(PHOTO_BOXES)];
+const hasPhoto = (b) => !!b.querySelector('img, .sens-cover');
+function takePhotos(src) {
+  const same = (b) => {
+    const was = drawnFrom.get(b);
+    return !!src.from && was?.from === src.from && (!!b.dataset.photoFor || was.id === src.id);
+  };
+  return new Map(photoBoxes().filter((b) => same(b) && hasPhoto(b)).map((b) => [boxKey(b), b]));
+}
+const sansSrc = (box) => box.innerHTML.replace(/ src="[^"]*"/g, '');
+// before：這次重畫之前就在畫面上的區塊，不是這次畫的
+function putPhotos(photos, before, src) {
+  for (const b of photoBoxes()) {
+    if (before.has(b)) continue;
+    if (!drawnFrom.has(b)) drawnFrom.set(b, src);
+    const old = photos.get(boxKey(b));
+    // 還沒放照片，或放的和舊的一樣（只差圖片網址）：用舊的，已經載入的圖不會閃
+    if (old && old !== b && (!hasPhoto(b) || sansSrc(b) === sansSrc(old))) b.replaceWith(old);
+  }
+}
+
+let routeSeq = 0;
 async function route({ keepScroll = false } = {}) {
   if (gated()) return; // 測試站的擋頁還在，確認是測試人員後才畫
+  const seq = ++routeSeq;
   const y = window.scrollY; // 要在清空畫面前記下，清空後高度變小會被歸零
   const tab = (location.hash.match(/^#\/(\w+)/) || [])[1];
   const name = views[tab] ? tab : 'summary';
-  active?.destroy?.();
-  viewEl.innerHTML = '';
-  viewEl.className = '';
+  // 背景更新重畫同一頁時不先清空：有些頁面要等讀完資料才畫，先清空會閃一下空白（切換練習模式時會連閃好幾次）。
+  // 舊內容留到新內容畫好時一次換掉，所以每一頁的 render 都要整個取代 el 的內容，不能只往後加
+  const inPlace = keepScroll && active === views[name];
+  if (inPlace) holdUrls(() => active.destroy?.());
+  else active?.destroy?.();
+  const src = photoSource();
+  const photos = inPlace ? takePhotos(src) : new Map();
+  if (!inPlace) {
+    viewEl.innerHTML = '';
+    viewEl.className = '';
+  }
   // 同步頁從案件目錄進去，底部仍亮「案件」
   const tabName = name === 'cases' ? 'list' : name;
   document.querySelectorAll('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tabName));
   active = views[name];
-  window.scrollTo(0, 0);
+  if (!inPlace) window.scrollTo(0, 0);
   if (!app.current && !['cases', 'gps', 'settings', 'edit', 'admin', 'list', 'report', 'backup'].includes(name)) {
     viewEl.innerHTML = `<div class="card empty"><p>尚未選擇案件</p><a class="btn primary" href="#/list">選擇案件</a></div>`;
     return;
   }
-  await active.render(viewEl, app);
-  if (keepScroll) window.scrollTo(0, y);
+  const before = new Set(photoBoxes());
+  const done = active.render(viewEl, app);
+  putPhotos(photos, before, src); // 馬上畫好的頁面；要等資料的頁面在下面再放一次
+  await done;
+  if (seq === routeSeq) putPhotos(photos, before, src);
+  if (keepScroll && seq === routeSeq) window.scrollTo(0, y); // 等待期間換頁或又重畫了，就不要動捲動位置
 }
 
 function updateNet() {
@@ -195,6 +239,10 @@ const updateGate = () => renderGate({
 });
 window.addEventListener('online', updateGate);
 window.addEventListener('offline', updateGate);
+// 停在同步頁時斷線或連上，卡片上的說明要馬上跟著改
+const redrawSync = () => currentTab() === 'cases' && route({ keepScroll: true });
+window.addEventListener('online', redrawSync);
+window.addEventListener('offline', redrawSync);
 let lastCloud = '';
 let lastRole = cloud.state.role;
 cloud.onChange((s) => {

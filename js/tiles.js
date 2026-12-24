@@ -8,7 +8,7 @@ export const BASEMAPS = [
     id: 'rudy',
     name: '魯地圖（登山）',
     url: 'https://tile.happyman.idv.tw/map/moi_osm/{z}/{x}/{y}.png',
-    attribution: '<a href="https://rudy.basecamp.tw/" target="_blank" rel="noopener">魯地圖 Rudy Map</a> © OpenStreetMap 貢獻者',
+    attribution: '<a href="https://rudymap.tw/" target="_blank" rel="noopener">魯地圖 Rudy Map</a> © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap 貢獻者</a>，等高線：內政部、JAXA AW3D30',
     maxNativeZoom: 18,
     avgKB: 40,
   },
@@ -29,6 +29,31 @@ export const BASEMAPS = [
     avgKB: 30,
   },
 ];
+
+// 建立底圖圖層（地圖頁與選點視窗共用）。
+// Leaflet 在手機上預設等手指停下才載入圖磚，拖曳時會露出空白：改成邊拖邊載，並多留幾圈看過的圖磚。
+// 雙指縮放途中不載（只在放開後載最後那一層），少抓用不到的圖磚，減輕魯地圖伺服器負擔。
+let BaseLayer = null;
+export function createBaseLayer(b) {
+  BaseLayer ??= L.TileLayer.extend({
+    getEvents() {
+      const events = L.TileLayer.prototype.getEvents.call(this);
+      const move = events.move;
+      // 加入與移除圖層時 Leaflet 各呼叫一次，要給同一個函式才解除得掉
+      if (move) events.move = this._panMove ??= (e) => !e.pinch && !e.flyTo && move.call(this, e);
+      return events;
+    },
+  });
+  return new BaseLayer(b.url, {
+    attribution: b.attribution,
+    maxNativeZoom: b.maxNativeZoom,
+    maxZoom: 19,
+    crossOrigin: true,
+    updateWhenIdle: false,
+    updateWhenZooming: false,
+    keepBuffer: 4,
+  });
+}
 
 const lng2x = (lng, z) => Math.floor(((lng + 180) / 360) * 2 ** z);
 const lat2y = (lat, z) => {

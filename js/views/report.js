@@ -9,9 +9,11 @@ import { icon } from '../icons.js';
 import { db } from '../db.js';
 import { normalizeCase } from '../lib/caseSchema.js';
 import { buildArchive, buildAssistReport } from '../lib/report.js';
-import { toDocx } from '../export/docx.js';
+import { toDocx, THUMB_ONLY } from '../export/docx.js';
 import { renderPdf } from '../export/pdfRender.js';
-import { isAdmin, state as cloud } from '../cloud.js';
+import { HELD } from '../config.js';
+import { isLoaded } from '../lib/liveCase.js';
+import { isAdmin, freshRoutes, state as cloud } from '../cloud.js';
 import { listPhotosForExport, photoUrl, releaseUrls } from '../photos.js';
 import { APP_VERSION } from '../version.js';
 
@@ -39,7 +41,8 @@ const fieldsHtml = (rows) => `<table class="kv-table"><tbody>${rows.map(([k, v])
 
 function imgHtml(photo, alt) {
   try {
-    return photo?.image ? `<img src="${photoUrl(photo, 'image')}" alt="${esc(alt || '照片')}">` : '';
+    const which = photo?.image ? 'image' : photo?.imageMissing && photo.thumb ? 'thumb' : null;
+    return which ? `<img src="${photoUrl(photo, which)}" alt="${esc(alt || '照片')}">${which === 'thumb' ? `<p class="muted small">${THUMB_ONLY}</p>` : ''}` : '';
   } catch {
     return '';
   }
@@ -118,6 +121,10 @@ export async function render(el) {
   const imagePdf = params.get('pdf') === 'image' || (isIOS() && isStandalone());
   // 先清掉畫面：切換種類時舊的「下載 Word」不能還按得到（以免把存檔版當協勤紀錄送出）
   el.innerHTML = `<p class="muted" style="text-align:center">整理${esc(T.label)}中…</p>`;
+  // 存檔版會列出路線：沒有即時同步的案件先向雲端讀最新的，讀不到就在檔案裡註明
+  const before = id && (await db.get('cases', id));
+  const routesPartial = type === 'archive' && !!before && (before._sync?.source === 'cloud' ? (HELD && before._localEdit) || !(await freshRoutes(id)) : !isLoaded(before, 'routes'));
+  if (stale()) return;
   const raw = id && (await db.get('cases', id));
   if (stale()) return;
   if (!raw) {
@@ -140,7 +147,7 @@ export async function render(el) {
   if (stale()) return;
   let model;
   try {
-    model = T.build(c, photos, { exportedAt: new Date(), exportedBy: cloud.user?.email || '', version: APP_VERSION, photosPartial });
+    model = T.build(c, photos, { exportedAt: new Date(), exportedBy: cloud.user?.email || '', version: APP_VERSION, photosPartial, routesPartial });
   } catch (e) {
     log.error('匯出', '整理案件內容失敗', e.message);
     el.innerHTML = `<div class="card empty"><p>整理案件內容失敗：${esc(e.message)}</p><a class="btn" href="#/list">回案件目錄</a></div>`;
@@ -154,6 +161,7 @@ export async function render(el) {
         .map(([k, t]) => `<button type="button" class="btn small" data-type="${k}" aria-pressed="${k === type}">${t.label}</button>`)
         .join('')}</div>
       <p class="small ${type === 'assist' ? '' : 'muted'}">${esc(T.hint)}</p>
+      ${routesPartial ? '<p class="small" style="color:var(--danger)">路線沒能從雲端讀到最新的，這份檔案裡的路線可能不完整。請連上網路後重新打開這一頁。</p>' : ''}
       <div class="btn-row">
         <button type="button" class="btn primary" id="printPdf">${icon('download', { size: 18 })}${imagePdf ? '產生 PDF' : '列印／儲存為 PDF'}</button>
         <button type="button" class="btn primary" id="sharePdf" hidden>${icon('download', { size: 18 })}分享／儲存 PDF</button>
@@ -201,7 +209,7 @@ export async function render(el) {
     toast('Word 產生中…');
     try {
       const lib = await import('../../vendor/docx/docx.mjs');
-      const blob = await toDocx(model, lib, (p) => p.image?.toUint8Array?.() ?? null);
+      const blob = await toDocx(model, lib, (p) => (p.image || (p.imageMissing && p.thumb))?.toUint8Array?.() ?? null);
       downloadFile(`${model.fileBase}.docx`, blob, DOCX_TYPE);
       log.info('匯出', `${T.label} Word`, `${c.meta.name}・${Math.round(blob.size / 1024)} KB`);
       toast('已下載 Word');

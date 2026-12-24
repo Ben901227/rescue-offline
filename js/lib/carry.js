@@ -2,7 +2,7 @@
 // 照片與握手範圍只存在 Firestore 的離線快取，換專案後 SDK 讀不到舊快取，
 // 所以直接讀快取裡「待送寫入」（IndexedDB 的 mutations，內容是 Firestore REST 格式）。
 
-const CARRY_SUBS = ['photos', 'handshakes', 'tracks'];
+const CARRY_SUBS = ['photos', 'photoFull', 'handshakes', 'tracks'];
 
 const fromBase64 = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
 
@@ -105,7 +105,7 @@ export function applyCarried(list, carried) {
 const canon = (v) =>
   Array.isArray(v) ? v.map(canon) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().filter((k) => v[k] !== undefined).map((k) => [k, canon(v[k])])) : v;
 const same = (a, b) => JSON.stringify(canon(a)) === JSON.stringify(canon(b));
-const body = ({ _sync, _pendingUpload, _localEdit, routes, updatedAt, updatedBy, ...rest }) => rest;
+const body = ({ _sync, _pendingUpload, _localEdit, _base, routes, updatedAt, updatedBy, ...rest }) => rest;
 const routeBody = ({ created, by, ...rest }) => rest;
 const newer = (a, b) => String(a || '') > String(b || '');
 
@@ -114,11 +114,12 @@ const newer = (a, b) => String(a || '') > String(b || '');
 export function hasPhoneEdits(phone, server, { unsure = false } = {}) {
   const theirs = new Map((server.routes || []).map((r) => [r.id, r]));
   const mine = phone.routes || [];
-  const edited = !!phone._localEdit || !phone._sync;
+  const edited = !!phone._localEdit || !phone._sync || phone._sync.source === 'phone';
   if (edited || newer(phone.updatedAt, server.updatedAt)) {
     if (!same(body(phone), body(server))) return true;
   }
-  if (edited && mine.length !== theirs.size) return true;
+  // 手機上的路線從沒下載完整過，條數不同不代表自己改過
+  if (edited && phone._sync?.loaded?.routes !== false && mine.length !== theirs.size) return true;
   return mine.some((r) => {
     const s = theirs.get(r.id);
     if (!s) return edited || unsure;

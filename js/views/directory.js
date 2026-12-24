@@ -3,9 +3,10 @@
 import { esc, sheet, closeSheet, toast, ask, confirmBox } from '../ui.js';
 import { icon } from '../icons.js';
 import { db, kv } from '../db.js';
-import { caseStatus } from '../lib/caseSchema.js';
+import { caseStatus, foundDays } from '../lib/caseSchema.js';
+import { isLoaded } from '../lib/liveCase.js';
 import { isAdmin, deleteCase, saveAndUpload, state as cloud } from '../cloud.js';
-import { listPhotos, photoImg, releaseUrls } from '../photos.js';
+import { coverPhoto, photoImg, releaseUrls } from '../photos.js';
 
 const FILTERS = [
   ['all', '全部'],
@@ -33,17 +34,27 @@ const matches = (c) => {
   return hay.includes(keyword.toLowerCase());
 };
 
+const NO_COVER = icon('list', { size: 26 });
+// 封面沒變就不重放，照片才不會閃一下
+const covers = new WeakMap();
+function setCover(box, p) {
+  const html = p ? photoImg(p) : NO_COVER;
+  if ((covers.get(box) || NO_COVER) === html) return;
+  covers.set(box, html);
+  box.innerHTML = html;
+}
+
 function cardHtml(c, current) {
   const s = caseStatus(c);
   const days = s === '搜索中' && c.meta.reportDate ? daysSince(c.meta.reportDate) : null;
   return `<article class="card dir-card ${current ? 'current' : ''}">
     <button type="button" class="dir-main" data-open="${esc(c.id)}" aria-label="打開「${esc(c.meta.name)}」">
-      <span class="dir-photo" data-photo-for="${esc(c.id)}">${icon('list', { size: 26 })}</span>
+      <span class="dir-photo" data-photo-for="${esc(c.id)}">${NO_COVER}</span>
       <span class="dir-text">
         <span class="dir-title"><b>${esc(c.meta.name)}</b> <span class="chip ${s === '已尋獲' ? 'ok' : s === '搜索中' ? '' : 'muted'}">${esc(s)}</span>${current ? ' <span class="chip muted">目前</span>' : ''}</span>
         ${c.meta.title && c.meta.title !== c.meta.name ? `<span class="small">${esc(c.meta.title)}</span>` : ''}
-        <span class="muted small">${esc([c.meta.reportDate, c.meta.location, days ? `搜索第 ${days} 天` : ''].filter(Boolean).join('・'))}</span>
-        <span class="muted small">${c._sync?.source === 'cloud' ? '雲端・全隊共用' : '只在這支手機'}</span>
+        <span class="muted small">${esc([c.meta.reportDate, c.meta.location, days ? `搜索第 ${days} 天` : foundDays(c)].filter(Boolean).join('・'))}</span>
+        <span class="muted small">${c._sync?.source === 'cloud' ? `雲端・全隊共用${isLoaded(c, 'routes') ? '' : c.routes.length ? '・路線可能不是全部，打開後自動更新' : '・路線還沒下載，打開後自動下載'}` : '只在這支手機'}</span>
       </span>
     </button>
     <button type="button" class="btn small dir-more" data-more="${esc(c.id)}" aria-label="「${esc(c.meta.name)}」更多操作">${icon('more')}</button>
@@ -53,7 +64,7 @@ function cardHtml(c, current) {
 export async function render(el, app) {
   const root = document.createElement('div');
   root.className = 'stack';
-  el.append(root);
+  el.replaceChildren(root);
 
   root.innerHTML = `
     <h1 style="font-size:1.3rem">案件目錄</h1>
@@ -80,13 +91,16 @@ export async function render(el, app) {
   };
 
   // 有失蹤者照片的案件用照片當封面（只讀手機上的快取或雲端，讀不到就用圖示）
+  let drawn = 0;
   async function loadPhotos(shown) {
+    const mine = ++drawn;
     if (!cloud.user) return;
     for (const c of shown) {
       if (c._sync?.source !== 'cloud') continue;
-      const p = (await listPhotos(c.id)).find((x) => x.kind === 'subject');
+      const p = await coverPhoto(c.id);
+      if (mine !== drawn || !root.isConnected) return; // 又重畫過或離開了，剩下的不用查
       const box = list.querySelector(`[data-photo-for="${CSS.escape(c.id)}"]`);
-      if (p && box) box.innerHTML = photoImg(p);
+      if (box) setCover(box, p);
     }
   }
 
@@ -128,6 +142,7 @@ export async function render(el, app) {
         ${c._sync?.source === 'cloud' ? (isAdmin() ? '<button class="btn danger" style="width:100%" id="delCloud">從雲端刪除（全隊都會移除）</button>' : '') : '<button class="btn danger" style="width:100%" id="del">從這支手機刪除</button>'}
       </div>`);
     s.querySelector('#up')?.addEventListener('click', async () => {
+      if (!isLoaded(c, 'routes') && !(await confirmBox(`「${c.meta.name}」的路線可能不完整：當時還沒從雲端下載完。上傳後全隊會以為這就是全部，確定要上傳？`))) return;
       const r = await saveAndUpload({ ...(await db.get('cases', c.id)), _sync: undefined });
       closeSheet();
       toast(r.uploaded ? '已上傳到雲端' : r.reason, 5000);

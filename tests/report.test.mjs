@@ -389,3 +389,18 @@ test('debrief written as a bare list is kept as lessons', () => {
   assert.deepEqual(sec.blocks.at(-1).items, ['結伴同行', '帶頭燈']);
   assert.deepEqual(debriefForSave(debriefForEdit(c.debrief)).lessons, ['結伴同行', '帶頭燈']);
 });
+
+test('存檔版：路線沒讀到最新的要註明，沒有路線時也看得到', () => {
+  const c = normalizeCase({ id: 'x', meta: { name: '示範' } });
+  const notes = (m) => m.sections.flatMap((s) => s.blocks).filter((b) => b.type === 'note').map((b) => b.text).join();
+  assert.match(notes(buildArchive(c, [], { ...opts, routesPartial: true })), /最新的路線/);
+  assert.doesNotMatch(notes(buildArchive(c, [], opts)), /最新的路線/);
+});
+
+test('讀不到原圖、只有縮圖的照片：存檔版與協勤紀錄都註明不完整', () => {
+  const list = [{ id: 'a', kind: 'scene', caption: 'x', imageMissing: true }, { id: 'b', kind: 'scene', caption: 'y' }, { id: 's', kind: 'subject', imageMissing: true }];
+  const note = (m, title) => section(m, title).blocks.find((b) => b.type === 'note' && b.text.includes('讀不到原圖'))?.text;
+  assert.match(note(buildArchive(fullCase(), list, opts), '照片'), /^有 2 張/);
+  assert.match(note(buildAssistReport(fullCase(), list, opts), '現場照片'), /^有 1 張/);
+  assert.equal(note(buildArchive(fullCase(), [list[1]], opts), '照片'), undefined);
+});

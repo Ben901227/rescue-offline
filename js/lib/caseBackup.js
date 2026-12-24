@@ -28,7 +28,7 @@ export const NEVER_INCLUDED = [
   '離線地圖圖磚、計算握手範圍用的 DEM／TIFF 原始檔',
 ];
 
-const LOCAL_KEYS = ['_sync', '_pendingUpload', '_localEdit', '_backup'];
+const LOCAL_KEYS = ['_sync', '_pendingUpload', '_localEdit', '_base', '_backup'];
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
 const clean = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
 
@@ -61,7 +61,8 @@ const b64 = (v) => (typeof v === 'string' ? v : v?.toBase64 ? v.toBase64() : nul
 export function handshakeToJson(h) {
   return clean({ ...h, mask: b64(h.mask) });
 }
-export function photoToJson(p) {
+// 照片在備份檔裡一律是一筆（含原圖），不管雲端是哪一種格式（js/lib/photoStore.js）
+export function photoToJson({ split, imageMissing, ...p }) {
   return clean({ ...p, image: b64(p.image), thumb: b64(p.thumb) });
 }
 
@@ -187,7 +188,7 @@ export function handshakeDoc({ id, mask, ...rest }, me, toBytes) {
   return { ...rest, mask: toBytes(mask), ...owner(rest, me) };
 }
 // 上傳者換成自己時，照片上原本的名字（byName）也拿掉，免得名字和上傳者對不起來
-export function photoDoc({ id, image, thumb, byName, ...rest }, me, toBytes) {
+export function photoDoc({ id, image, thumb, byName, split, imageMissing, ...rest }, me, toBytes) {
   const keep = byName && (!rest.by || rest.by === me) ? { byName } : {};
   return { ...rest, ...keep, image: toBytes(image), thumb: toBytes(thumb), ...owner(rest, me) };
 }
@@ -209,7 +210,7 @@ export function contentsLines(backup) {
     const c = b.contents?.[k] || (Array.isArray(b[k]) ? { status: 'included', count: b[k].length } : { status: 'omitted' });
     const n = Array.isArray(b[k]) ? b[k].length : c.count;
     if (c.status === 'included') lines.push(`${PART_LABEL[k]} ${n} 筆`);
-    else if (c.status === 'partial') lines.push(`${PART_LABEL[k]} ${n} 筆，${STATUS_TEXT.partial}`);
+    else if (c.status === 'partial') lines.push(`${PART_LABEL[k]} ${n} 筆，${STATUS_TEXT.partial}${c.dropped ? `；有 ${c.dropped} 筆${k === 'photos' ? '讀不到原圖或' : ''}資料壞掉，沒有放進去` : ''}`);
     else lines.push(`${PART_LABEL[k]}：${STATUS_TEXT[c.status] || STATUS_TEXT.omitted}`);
   }
   return lines;

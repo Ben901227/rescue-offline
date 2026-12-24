@@ -1,76 +1,123 @@
 // 握手範圍圖層：每個遮罩用自己的顏色（rgb）畫成半透明；兩筆以上重疊的地方畫斜紋，
 // 各筆顏色輪流出現，看得出是哪幾筆重疊。全部給同一個顏色就是聯集（與 QGIS 匯出的紅色相同）。
-// 遮罩在 TWD97 格網上，地圖是 Web Mercator：每張圖磚切成 16×16 小格，
-// 小格角點換算 TWD97 後內插到像素，再查遮罩，任何縮放層級位置都準。
-import { wgs84ToTwd97 } from './lib/twd97.js';
-import { maskAt } from './lib/mask.js';
+// 像素在背景執行緒算（lib/handshakeTile.js），一次只送一張：已經滑出畫面的圖磚不用白算。
+import { renderTile, withBox } from './lib/handshakeTile.js';
+import * as log from './log.js';
 
 const ALPHA = 156; // 聯集：與 QGIS 匯出相同
-const STEP = 16;
-const STRIPE = 6; // 斜紋每條的寬度（像素）
-
-const boundsOf = ({ grid }) => ({ minX: grid.x0, maxX: grid.x0 + grid.w * grid.cell, minY: grid.y0 - grid.h * grid.cell, maxY: grid.y0 });
 
 export function createHandshakeLayer(pane = 'overlayPane') {
   const layer = L.gridLayer({ pane, updateWhenIdle: true });
   let masks = [];
+  let worker = null;
+  let broken = false; // 背景執行緒開不起來，改在主畫面算
+  let sent = false; // 目前的遮罩已經交給背景執行緒
+  let seq = 0;
+  let busy = null; // 正在算的那張
+  const queue = new Map(); // 圖磚 canvas → 還沒算的工作
+
+  function finish(job, data) {
+    // 一張出錯不能讓後面的圖磚都停住：空白會被看成「這裡收不到訊號」
+    try {
+      if (data) job.canvas.getContext('2d').putImageData(new ImageData(data, job.size, job.size), 0, 0);
+    } catch (e) {
+      return failed(job, e);
+    }
+    job.done(null, job.canvas);
+  }
+
+  let failedOnce = false;
+  function failed(job, e) {
+    if (!failedOnce) log.warn('握手範圍', '有圖磚畫不出來', e.message);
+    failedOnce = true;
+    job.done(e, job.canvas);
+  }
+
+  function stopWorker() {
+    worker?.terminate();
+    worker = null;
+    sent = false;
+    busy = null;
+  }
+
+  function fallback(message) {
+    if (!broken) log.warn('握手範圍', '背景繪圖不能用，改在主畫面繪製', message);
+    broken = true;
+    const job = busy;
+    stopWorker();
+    if (job && !job.gone) queue.set(job.canvas, job);
+    next();
+  }
+
+  function startWorker() {
+    try {
+      worker = new Worker(new URL('./handshakeTileWorker.js', import.meta.url), { type: 'module' });
+    } catch (e) {
+      return fallback(e.message);
+    }
+    worker.onmessage = ({ data: { id, data } }) => {
+      if (busy?.id !== id) return;
+      const job = busy;
+      busy = null;
+      if (!job.gone) finish(job, data);
+      next();
+    };
+    worker.onerror = (e) => fallback(e.message);
+  }
+
+  function next() {
+    if (busy || !queue.size) return;
+    if (!worker && !broken) startWorker();
+    if (busy || !queue.size) return; // 開不起來時 fallback 已經接手
+    const [canvas, job] = queue.entries().next().value;
+    queue.delete(canvas);
+    busy = job;
+    const { id, x, y, z, size } = job;
+    if (broken) {
+      // 一張一張讓出主執行緒，不要一次卡住
+      setTimeout(() => {
+        if (busy !== job) return;
+        busy = null;
+        try {
+          if (!job.gone) finish(job, renderTile(masks, job));
+        } catch (e) {
+          failed(job, e);
+        }
+        next();
+      });
+      return;
+    }
+    if (!sent) worker.postMessage({ type: 'masks', masks });
+    sent = true;
+    worker.postMessage({ type: 'tile', id, x, y, z, size });
+  }
 
   layer.setMasks = (list) => {
-    masks = list.map((m) => ({ rgb: [255, 0, 0], alpha: ALPHA, ...m, box: boundsOf(m) }));
+    masks = list.map((m) => withBox({ rgb: [255, 0, 0], alpha: ALPHA, ...m }));
+    sent = false;
     if (layer._map) layer.redraw();
   };
 
-  layer.createTile = (coords) => {
-    const size = layer.getTileSize();
+  layer.createTile = (coords, done) => {
+    const size = layer.getTileSize().x;
     const canvas = document.createElement('canvas');
-    canvas.width = size.x;
-    canvas.height = size.y;
-    const map = layer._map;
-    const nw = coords.scaleBy(size);
-    const n = size.x / STEP + 1;
-    const pts = [];
-    for (let j = 0; j < n; j++) {
-      for (let i = 0; i < n; i++) {
-        const ll = map.unproject(nw.add([i * STEP, j * STEP]), coords.z);
-        pts.push(wgs84ToTwd97(ll.lat, ll.lng));
-      }
-    }
-    const xs = pts.map((p) => p.x);
-    const ys = pts.map((p) => p.y);
-    const tile = { minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) };
-    const hits = masks.filter(({ box }) => box.minX < tile.maxX && box.maxX > tile.minX && box.minY < tile.maxY && box.maxY > tile.minY);
-    if (!hits.length) return canvas;
-
-    const ctx = canvas.getContext('2d');
-    const img = ctx.createImageData(size.x, size.y);
-    const on = [];
-    for (let py = 0; py < size.y; py++) {
-      const j = Math.floor(py / STEP);
-      const fy = (py + 0.5 - j * STEP) / STEP;
-      for (let px = 0; px < size.x; px++) {
-        const i = Math.floor(px / STEP);
-        const fx = (px + 0.5 - i * STEP) / STEP;
-        const a = pts[j * n + i];
-        const b = pts[j * n + i + 1];
-        const c = pts[(j + 1) * n + i];
-        const d = pts[(j + 1) * n + i + 1];
-        const x = (a.x * (1 - fx) + b.x * fx) * (1 - fy) + (c.x * (1 - fx) + d.x * fx) * fy;
-        const y = (a.y * (1 - fx) + b.y * fx) * (1 - fy) + (c.y * (1 - fx) + d.y * fx) * fy;
-        let k = 0;
-        for (const m of hits) if (maskAt(m, x, y)) on[k++] = m;
-        if (!k) continue;
-        // 斜紋用整張地圖的像素座標算，跨圖磚才接得起來
-        const { rgb, alpha } = k === 1 ? on[0] : on[Math.floor((nw.x + px + nw.y + py) / STRIPE) % k];
-        const o = (py * size.x + px) * 4;
-        img.data[o] = rgb[0];
-        img.data[o + 1] = rgb[1];
-        img.data[o + 2] = rgb[2];
-        img.data[o + 3] = alpha;
-      }
-    }
-    ctx.putImageData(img, 0, 0);
+    canvas.width = size;
+    canvas.height = size;
+    queue.set(canvas, { id: ++seq, canvas, done, x: coords.x * size, y: coords.y * size, z: coords.z, size, gone: false });
+    // Leaflet 要等 createTile 回傳後才認得這張圖磚
+    queueMicrotask(next);
     return canvas;
   };
+
+  // 圖磚被移除（滑出畫面、換層級、重畫）：還沒算的不用算，正在算的結果丟掉
+  layer.on('tileunload', ({ tile }) => {
+    queue.delete(tile);
+    if (busy?.canvas === tile) busy.gone = true;
+  });
+  layer.on('remove', () => {
+    queue.clear();
+    stopWorker();
+  });
 
   return layer;
 }

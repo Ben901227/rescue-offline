@@ -1,7 +1,7 @@
 // 案件匯出（存檔版）的內容模型：把案件與照片整理成與格式無關的章節，
 // PDF（列印頁）與 Word（docx）都從同一份模型輸出，內容才會一致。
 // 純函式，不碰 DOM／Firebase，可在 node 下測試。
-import { caseStatus, foundDistance, debriefForEdit } from './caseSchema.js';
+import { caseStatus, foundDistance, foundDays, debriefForEdit } from './caseSchema.js';
 import { wgs84ToTwd97 } from './twd97.js';
 import { routeLength } from './route.js';
 import { personLabel } from './people.js';
@@ -10,6 +10,11 @@ export const NOTICE = '含個資，僅限隊內存檔';
 const NO_PHOTOS = '沒有照片';
 const PHOTOS_UNAVAILABLE = '照片未讀取（未登入、離線，或案件只在這支手機）';
 const PHOTOS_PARTIAL = '離線匯出：只含這支手機看過的照片，可能不完整';
+// 新格式的照片讀不到原圖時只有縮圖，文件裡要寫清楚
+const missingNote = (photos) => {
+  const n = photos.filter((p) => p.imageMissing).length;
+  return n ? { type: 'note', text: `有 ${n} 張照片讀不到原圖，先放縮圖，這份文件不完整。請在有網路時重新匯出` } : null;
+};
 const PHOTO_KINDS = [
   ['subject', '失聯者'],
   ['scene', '現場'],
@@ -18,9 +23,9 @@ const PHOTO_KINDS = [
 const MARKER_LABEL = { ipp: 'IPP 初始搜索計畫點', pls: 'PLS 最後目擊位置', lkp: 'LKP 最後已知位置', found: '發現點', camp: '營地', cp: '指揮所', poi: '地點' };
 
 // 模型有用到的欄位；其餘的一律放進附錄，避免漏資料
-const KNOWN_TOP = ['id', 'schemaVersion', '_sync', 'updatedAt', 'updatedBy', 'meta', 'report', 'subject', 'reporter', 'clothing', 'gear', 'ipp', 'itinerary', 'retreatPlan', 'area', 'teams', 'routes', 'radio', 'checklist', 'log', 'found', 'debrief'];
+const KNOWN_TOP = ['id', 'schemaVersion', '_sync', '_localEdit', '_base', 'updatedAt', 'updatedBy', 'meta', 'report', 'subject', 'reporter', 'clothing', 'gear', 'ipp', 'itinerary', 'retreatPlan', 'area', 'teams', 'routes', 'radio', 'checklist', 'log', 'found', 'debrief'];
 const KNOWN_SUB = {
-  meta: ['name', 'title', 'status', 'team', 'reportDate', 'location', 'commandPost', 'dailyMeeting', 'assembly', 'updated', 'source', 'notice'],
+  meta: ['name', 'title', 'status', 'team', 'missingDate', 'reportDate', 'location', 'commandPost', 'dailyMeeting', 'assembly', 'updated', 'source', 'notice'],
   subject: ['name', 'nickname', 'gender', 'age', 'height', 'weight', 'hair', 'medical', 'phone', 'phoneOS', 'social', 'mapReading', 'styles', 'experience', 'notes'],
   reporter: ['name', 'relation', 'phone', 'line'],
   ipp: ['lastSeen', 'likelyArea', 'lastContact', 'contacts', 'lat', 'lng', 'rings', 'pls', 'lkp'],
@@ -100,7 +105,7 @@ function photoSection(photos, partial) {
         return { photo: p, caption: str(p.caption), info: [when, where, personLabel(p)].filter(Boolean).join('・'), sensitive: !!p.sensitive };
       }),
     }));
-  return section('照片', [head, { type: 'photos', groups }]);
+  return section('照片', [head, missingNote(photos), { type: 'photos', groups }]);
 }
 
 function appendix(c, extra) {
@@ -123,7 +128,7 @@ const distText = (c) => {
   return d ? (d.auto ? `${d.text}（依座標自動計算）` : d.text) : '';
 };
 
-export function buildArchive(c, photos, { exportedAt, exportedBy, version, photosPartial = false }) {
+export function buildArchive(c, photos, { exportedAt, exportedBy, version, photosPartial = false, routesPartial = false }) {
   const m = isObj(c.meta) ? c.meta : {};
   const s = isObj(c.subject) ? c.subject : {};
   const r = isObj(c.reporter) ? c.reporter : {};
@@ -146,7 +151,9 @@ export function buildArchive(c, photos, { exportedAt, exportedBy, version, photo
     section('案件基本資料', [
       fields([
         ['搜救單位', m.team],
+        ['失蹤日期', m.missingDate],
         ['通報日期', m.reportDate],
+        ['尋獲天數', foundDays(c)],
         ['案件所在地', m.location],
         ['前進指揮所', m.commandPost],
         ['每日會議', m.dailyMeeting],
@@ -233,8 +240,9 @@ export function buildArchive(c, photos, { exportedAt, exportedBy, version, photo
         ['公頻', c.radio?.public],
         ['小隊頻', c.radio?.team],
       ]),
+      routesPartial ? [heading('搜救路線'), { type: 'note', text: '匯出時沒能從雲端讀到最新的路線，下面可能不完整。' }] : null,
       titled(
-        '搜救路線',
+        routesPartial ? '手機上已有的路線' : '搜救路線',
         table(
           ['名稱', '負責隊伍', '顏色', '長度', '點數', '備註'],
           rowsOf('routes', c.routes).map((x) => [x.name, x.team, x.color, Array.isArray(x.points) ? `${(routeLength(x.points) / 1000).toFixed(1)} km` : '', Array.isArray(x.points) ? x.points.length : '', x.note])
@@ -391,7 +399,7 @@ export function buildAssistReport(c, photos, { exportedAt, photosPartial = false
   let pics;
   if (photos == null) pics = section('現場照片', [{ type: 'note', text: PHOTOS_UNAVAILABLE }]);
   // 離線時就算一張都沒讀到也要留提醒，不能讓圖片章節整段消失、看起來像本來就沒照片
-  else pics = section('現場照片', [photosPartial ? { type: 'note', text: PHOTOS_PARTIAL } : null, figureRows(pairs)]);
+  else pics = section('現場照片', [photosPartial ? { type: 'note', text: PHOTOS_PARTIAL } : null, missingNote(usable), figureRows(pairs)]);
 
   // 最後一行：協勤人員名單（沒有標題）
   const crew = section('', [names.length ? text(`協勤人員：${names.join('、')}`) : null]);

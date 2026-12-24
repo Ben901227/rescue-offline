@@ -4,8 +4,9 @@ import { icon } from '../icons.js';
 import { routeLength } from '../lib/route.js';
 import { fmtDist } from '../markers.js';
 import { state as cloud } from '../cloud.js';
-import { listPhotos, personLabel, deletePhoto, photoImg, openLightbox, releaseUrls, pickAndUpload } from '../photos.js';
+import { watchPhotos, PARTIAL_TEXT, personLabel, deletePhoto, photoImg, swapHtml, openLightbox, releaseUrls, pickAndUpload } from '../photos.js';
 import { trackInTeam, trackColorAt, teamDateToIso, shortDate, cleanDate } from '../lib/trackTags.js';
+import { notLoadedText } from '../lib/liveCase.js';
 import { pickTrackFiles, importTrackFiles, importMessage } from '../tracks.js';
 
 // 分組的航跡：地圖頁匯入的航跡標了這個隊伍（日期也對得上）就列在分組底下，點了到地圖並移到那一條。
@@ -32,12 +33,14 @@ async function loadTeamTracks(el, c) {
 }
 
 // 路線圖：別的 App 截的航跡／規劃圖，存成 kind=route 的照片。每張列出說明，上傳者或管理員可刪。
+// 頁面開著時，別人上傳或刪除也會即時更新
 let routePhotos = [];
-async function loadRoutePhotos(el, c) {
+let stopPhotos = null;
+function drawRoutePhotos(el, list, partial) {
   const box = el.querySelector('#routePhotos');
   if (!box) return;
-  routePhotos = (await listPhotos(c.id)).filter((p) => p.kind === 'route');
-  box.innerHTML = routePhotos.length
+  routePhotos = list.filter((p) => p.kind === 'route');
+  swapHtml(box, routePhotos.length
     ? `<ul class="photo-admin">${routePhotos
         .map(
           (p) => `<li><button type="button" class="thumb" data-photo-view="${esc(p.id)}" aria-label="放大路線圖${p.caption ? `：${esc(p.caption)}` : ''}">${photoImg(p)}</button>
@@ -46,31 +49,54 @@ async function loadRoutePhotos(el, c) {
             <button type="button" class="btn small danger" data-photo-del="${esc(p.id)}" aria-label="刪除路線圖">${icon('x')}</button></li>`
         )
         .join('')}</ul>`
-    : '<p class="muted small">還沒有路線圖。可上傳其他 App 的航跡或規劃截圖。</p>';
+    : `<p class="muted small">${partial ? PARTIAL_TEXT : '還沒有路線圖。可上傳其他 App 的航跡或規劃截圖。'}</p>`);
 }
 
+// 讀資料期間又重畫或換到別頁了，這一次就不畫，不要蓋掉新的頁面
+let renderToken = 0;
 export function destroy() {
+  renderToken++;
+  stopPhotos?.();
+  stopPhotos = null;
   releaseUrls();
   if (onTracks) window.removeEventListener('tracks-data', onTracks);
   onTracks = null;
 }
 
 const key = (c) => `checklist:${c.id}`;
+// 正在存的勾選。重畫讀資料時舊畫面還能按，那時讀到的是按之前的內容，要改用這一份，剛按的勾選才不會不見
+let saving = null; // { key, checked }
+async function saveChecked(c, checked) {
+  const mine = (saving = { key: key(c), checked });
+  try {
+    await kv.set(mine.key, checked);
+  } finally {
+    if (saving === mine) saving = null;
+  }
+}
 
 export async function render(el, app) {
   const c = app.current;
   if (!c) return;
+  const token = ++renderToken;
   // 別人分享、改標的航跡同步進來時重列（在第一個 await 之前掛上，destroy 才一定卸得掉）
   if (onTracks) window.removeEventListener('tracks-data', onTracks);
   onTracks = (e) => e.detail === c.id && loadTeamTracks(el, c);
   window.addEventListener('tracks-data', onTracks);
+  const trackCount = (await db.byCase('tracks', c.id)).length;
+  // 勾選要最後讀，讀完到畫出來之間不能再等別的，否則等待期間按的勾選會不見
   let checked = (await kv.get(key(c))) || {};
+  if (token !== renderToken) return;
+  if (saving?.key === key(c)) checked = saving.checked;
 
   const byDate = c.teams.reduce((acc, t) => {
     (acc[t.date || '未指定日期'] ||= []).push(t);
     return acc;
   }, {});
   const dates = Object.keys(byDate);
+  // 路線還沒從雲端下載：不要寫成「沒有路線」
+  const tracksNote = c.teams.length ? notLoadedText(c, 'tracks', { online: navigator.onLine, signedIn: !!cloud.user, count: trackCount }) : '';
+  const routesNote = notLoadedText(c, 'routes', { online: navigator.onLine, signedIn: !!cloud.user, count: c.routes.length });
 
   el.innerHTML = `
     <div class="stack">
@@ -83,6 +109,7 @@ export async function render(el, app) {
       </section>
       <section class="card" data-tour="teams">
         <h2>任務分組</h2>
+        ${tracksNote ? `<p class="small" role="note">${esc(tracksNote)}</p>` : ''}
         ${
           dates.length
             ? dates
@@ -107,6 +134,7 @@ export async function render(el, app) {
       </section>
       <section class="card" data-tour="routes">
         <h2>搜救路線</h2>
+        ${routesNote ? `<p class="small" role="note">${esc(routesNote)}</p>` : ''}
         ${
           c.routes.length
             ? c.routes
@@ -118,7 +146,7 @@ export async function render(el, app) {
                     ${icon('map')}</a>`
                 )
                 .join('')
-            : '<p class="muted">尚未規劃路線。到「地圖」按路線按鈕，點地圖即可畫出搜救路線（離線也可以）。</p>'
+            : routesNote ? '' : '<p class="muted">尚未規劃路線。到「地圖」按路線按鈕，點地圖即可畫出搜救路線（離線也可以）。</p>'
         }
         ${cloud.user ? `<h3 style="margin-top:12px">路線圖</h3><div id="routePhotos"><p class="muted small">讀取中…</p></div>
           <div class="btn-row" style="margin-top:8px"><button type="button" class="btn small" id="addRoutePhoto">${icon('camera', { size: 18 })}上傳路線圖</button></div>` : ''}
@@ -145,21 +173,20 @@ export async function render(el, app) {
     };
   });
 
-  loadRoutePhotos(el, c);
-  el.querySelector('#addRoutePhoto')?.addEventListener('click', async () => {
-    if (await pickAndUpload(c.id, 'route', { caption: '', placeholder: '例如：第一組 上午' })) loadRoutePhotos(el, c);
-  });
+  stopPhotos?.();
+  stopPhotos = watchPhotos(c.id, (list, partial) => drawRoutePhotos(el, list, partial));
+  el.querySelector('#addRoutePhoto')?.addEventListener('click', () => pickAndUpload(c.id, 'route', { caption: '', placeholder: '例如：第一組 上午' }));
   el.querySelector('#routePhotos')?.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-photo-view],[data-photo-del]');
     if (!b) return;
     if (b.dataset.photoView) return openLightbox(routePhotos.find((p) => p.id === b.dataset.photoView), routePhotos);
-    if (!(await confirmBox('刪除這張路線圖？全隊都會移除。'))) return;
+    const photo = routePhotos.find((p) => p.id === b.dataset.photoDel);
+    if (!photo || !(await confirmBox('刪除這張路線圖？全隊都會移除。'))) return;
     try {
-      await deletePhoto(c.id, b.dataset.photoDel);
+      await deletePhoto(c.id, photo);
     } catch (err) {
       return toast(err.code === 'permission-denied' ? '只能刪除自己上傳的路線圖（管理員可刪全部）' : `刪除失敗：${err.message}`, 5000);
     }
-    loadRoutePhotos(el, c);
   });
 
   const lists = el.querySelector('#checklists');
@@ -181,13 +208,13 @@ export async function render(el, app) {
     const id = e.target.dataset.id;
     if (!id) return;
     checked = { ...checked, [id]: e.target.checked };
-    await kv.set(key(c), checked);
+    await saveChecked(c, checked);
     draw();
   });
   el.querySelector('#resetBtn')?.addEventListener('click', async () => {
     if (!(await confirmBox('清除所有勾選？'))) return;
     checked = {};
-    await kv.set(key(c), checked);
+    await saveChecked(c, checked);
     draw();
   });
 }

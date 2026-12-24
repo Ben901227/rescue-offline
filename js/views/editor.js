@@ -1,17 +1,18 @@
-// 案件編輯器：用表單填寫案件，存到本機或下載 JSON 上傳到 Drive。
+// 案件編輯器：用表單填寫案件，存到本機並上傳到雲端。
 // 表單由下方 SECTIONS 描述產生，要加欄位只需改這份描述。
 
-import { esc, toast, confirmBox } from '../ui.js';
+import { esc, toast, confirmBox, draftConflictBox } from '../ui.js';
 import { icon } from '../icons.js';
 import { db, kv } from '../db.js';
 import { validateCase, caseStatus, debriefForEdit, debriefForSave, tidySignalPoints } from '../lib/caseSchema.js';
+import { restoreDraft, fieldLabels } from '../lib/caseDiff.js';
 import { getPath, setPath, tidy } from '../lib/path.js';
 import { parseCoordinate, wgs84ToTwd97 } from '../lib/twd97.js';
 import { pickPoint, pickBounds } from '../mapPicker.js';
 import { TYPE_LABEL } from '../markers.js';
 import { KEY_POINTS } from '../lib/mapLabels.js';
 import { saveAndUpload, state as cloud } from '../cloud.js';
-import { listPhotos, personLabel, deletePhoto, setSensitive, photoImg, sensLabel, openLightbox, releaseUrls, pickAndUpload } from '../photos.js';
+import { watchPhotos, PARTIAL_TEXT, personLabel, deletePhoto, setSensitive, photoImg, swapHtml, sensLabel, openLightbox, releaseUrls, pickAndUpload } from '../photos.js';
 
 const MARKER_TYPES = ['ipp', 'camp', 'cp', 'poi'];
 const DRAFT_KEY = 'editorDraft';
@@ -25,6 +26,7 @@ const SECTIONS = [
       { path: 'meta.name', label: '案件短名', hint: '顯示在頂部，例如：示範山', required: true },
       { path: 'meta.title', label: '完整名稱', hint: '例如：2026.10 示範山失蹤案' },
       { path: 'meta.status', label: '狀態', type: 'select', hint: '填了發現座標會自動變成「已尋獲」', options: [['搜索中', '搜索中'], ['已尋獲', '已尋獲'], ['暫停', '暫停'], ['結案', '結案']] },
+      { path: 'meta.missingDate', label: '失蹤日期', type: 'date', hint: '不確定可以不填。找到人後用來算「失蹤後第幾天尋獲」' },
       { path: 'meta.reportDate', label: '通報日期', type: 'date' },
       { path: 'meta.location', label: '案件所在地' },
       { path: 'meta.commandPost', label: '前進指揮所' },
@@ -130,7 +132,7 @@ const SECTIONS = [
     title: '發現失聯者',
     found: true,
     fields: [
-      { path: 'found.time', label: '發現時間', hint: '2026-10-12 11:36' },
+      { path: 'found.time', label: '發現時間', hint: '例如：2026-10-12 11:36。要寫年月日，才能算出第幾天尋獲' },
       { path: 'found', label: '發現座標', type: 'coord' },
       { path: 'found.distanceFromIpp', label: '距 IPP 直線距離', hint: '留空會依 IPP 與發現座標自動計算' },
       { path: 'found.condition', label: '狀況（意識、傷勢）', type: 'textarea' },
@@ -228,7 +230,32 @@ function blankRow(path) {
   return row;
 }
 
+// 開啟表單時的整理：null 或舊的純文字行後檢討先轉成物件，表單才填得進去；手改的 JSON 可能不是陣列，新增與選點會出錯
+function toForm(rec) {
+  const { _sync, _localEdit, _base, ...data } = structuredClone(rec);
+  data.debrief = debriefForEdit(data.debrief);
+  if (data.area && data.area.signalPoints != null && !Array.isArray(data.area.signalPoints)) data.area.signalPoints = [];
+  return data;
+}
+// 儲存前的整理
+function toSave(form) {
+  const out = tidy(structuredClone(form));
+  out.schemaVersion = 1;
+  out.debrief = debriefForSave(out.debrief);
+  if (out.area?.signalPoints) out.area.signalPoints = tidySignalPoints(out.area.signalPoints);
+  return out;
+}
+// 沒改過的案件經過表單後的樣子，用來判斷使用者真的改了哪些欄位（狀態會依發現座標自動算，見 draw）
+const norm = (rec) => {
+  const form = toForm(rec);
+  form.meta = { ...form.meta, status: caseStatus(form) };
+  return toSave(form);
+};
+let stopPhotos = null;
+let renderToken = 0;
+
 export async function render(el, app) {
+  const token = ++renderToken;
   const params = new URLSearchParams(location.hash.split('?')[1] || '');
   const editId = params.get('id');
   const backTo = params.get('from'); // 從摘要頁哪一區的「編輯」進來，存檔後回到那裡
@@ -240,12 +267,8 @@ export async function render(el, app) {
   }
   const draftKey = editId || '__new';
   const savedDraft = await kv.get(DRAFT_KEY);
-  let draft = structuredClone(original || blankCase(template));
-  delete draft._sync;
-  // 行後檢討：null 或舊的純文字都先轉成物件，表單才填得進去
-  draft.debrief = debriefForEdit(draft.debrief);
-  // 手改的 JSON 可能不是陣列，新增與選點會出錯
-  if (draft.area && draft.area.signalPoints != null && !Array.isArray(draft.area.signalPoints)) draft.area.signalPoints = [];
+  let draft = toForm(original || blankCase(template));
+  let base = original; // 這份表單是從哪一版開始改的，儲存時只送和它不同的欄位；跟著草稿一起存
   // 從摘要頁的「編輯」按鈕進來時，打開對應的區塊（?sec=subject,clothing），照片則捲到照片區
   const wanted = (params.get('sec') || '').split(',').filter(Boolean);
   const openSections = new Set(wanted.length ? SECTIONS.map((sec, i) => (wanted.includes(sec.key) ? i : -1)).filter((i) => i >= 0) : [0]);
@@ -260,7 +283,7 @@ export async function render(el, app) {
     return p ? [p.lat, p.lng] : null;
   };
 
-  const saveDraft = () => kv.set(DRAFT_KEY, { key: draftKey, data: draft, at: Date.now() });
+  const saveDraft = () => kv.set(DRAFT_KEY, { key: draftKey, data: draft, base, at: Date.now() });
 
   // 監聽器掛在自己的容器上，換頁時隨容器一起丟掉
   const root = document.createElement('div');
@@ -310,32 +333,37 @@ export async function render(el, app) {
     drawPhotos();
   };
 
-  let photos = [];
+  let partial = false;
+  let photos = null; // 還沒讀到是 null，畫面留著「讀取中」
   const photoItem = (p) => `<li><button type="button" class="thumb" data-photo-view="${esc(p.id)}" aria-label="放大${sensLabel(p)}">${photoImg(p)}</button>
               <span style="flex:1;min-width:0">${p.sensitive ? '<span class="chip warn">敏感</span> ' : ''}${esc(p.caption || '')}
               <br><span class="muted small">${esc((p.created || '').slice(0, 10))}・${esc(personLabel(p))}</span></span>
               <button type="button" class="btn small" data-photo-sens="${esc(p.id)}" aria-pressed="${p.sensitive ? 'true' : 'false'}" aria-label="${p.sensitive ? '取消敏感標記' : '標為敏感照片'}" title="${p.sensitive ? '取消敏感標記' : '標為敏感照片'}">${icon('eyeOff')}</button>
               <button type="button" class="btn small danger" data-photo-del="${esc(p.id)}" aria-label="刪除照片">${icon('x')}</button></li>`;
 
-  async function drawPhotos() {
-    if (!original || !cloud.user) return;
-    photos = await listPhotos(original.id);
+  // 只換照片清單，不動表單：頁面開著時別人上傳或刪除也會呼叫這裡，正在輸入的內容不受影響
+  function drawPhotos() {
+    if (!photos) return;
     const subj = root.querySelector('#subjectPhotoList');
     if (subj) {
       const list = photos.filter((p) => p.kind === 'subject');
-      subj.innerHTML = list.length ? list.map(photoItem).join('') : '<li class="muted small">還沒有失蹤者照片</li>';
+      swapHtml(subj, list.length ? list.map(photoItem).join('') : `<li class="muted small">${partial ? PARTIAL_TEXT : '還沒有失蹤者照片'}</li>`);
     }
     const ul = root.querySelector('#photoList');
     if (!ul) return;
     const scene = photos.filter((p) => p.kind !== 'subject' && p.kind !== 'route');
-    ul.innerHTML = scene.length
-      ? scene
-          .map(photoItem)
-          .join('')
-      : '<li class="muted small">還沒有現場照片</li>';
+    swapHtml(ul, scene.length ? scene.map(photoItem).join('') : `<li class="muted small">${partial ? PARTIAL_TEXT : '還沒有現場照片'}</li>`);
   }
 
   draw();
+  if (original && token === renderToken) {
+    stopPhotos?.();
+    stopPhotos = watchPhotos(original.id, (list, notYet) => {
+      photos = list;
+      partial = notYet;
+      drawPhotos();
+    });
+  }
   if (wanted.length) {
     requestAnimationFrame(() => {
       const target = wanted[0] === 'photos' ? root.querySelector('#photoCard') : root.querySelector(`details[data-sec="${[...openSections][0]}"]`);
@@ -345,13 +373,14 @@ export async function render(el, app) {
   root.addEventListener('click', async (e) => {
     const pb = e.target.closest('[data-photo-add],[data-photo-view],[data-photo-del],[data-photo-sens]');
     if (!pb) return;
+    const find = (id) => (photos || []).find((x) => x.id === id);
     if (pb.dataset.photoView) {
-      const p = photos.find((x) => x.id === pb.dataset.photoView);
+      const p = find(pb.dataset.photoView);
       const group = (x) => (x.kind === 'subject' ? 'subject' : x.kind === 'route' ? 'route' : 'scene');
       return p && openLightbox(p, photos.filter((x) => group(x) === group(p)));
     }
     if (pb.dataset.photoSens) {
-      const p = photos.find((x) => x.id === pb.dataset.photoSens);
+      const p = find(pb.dataset.photoSens);
       if (!p) return;
       try {
         await setSensitive(original.id, p.id, !p.sensitive);
@@ -359,21 +388,21 @@ export async function render(el, app) {
       } catch (err) {
         return toast(`更新失敗：${err.message}`, 5000);
       }
-      return drawPhotos();
+      return;
     }
     if (pb.dataset.photoDel) {
-      if (!(await confirmBox('刪除這張照片？全隊都會移除。'))) return;
+      const p = find(pb.dataset.photoDel);
+      if (!p || !(await confirmBox('刪除這張照片？全隊都會移除。'))) return;
       try {
-        await deletePhoto(original.id, pb.dataset.photoDel);
+        await deletePhoto(original.id, p);
       } catch (err) {
         return toast(err.code === 'permission-denied' ? '只能刪除自己上傳的照片（管理員可刪全部）' : `刪除失敗：${err.message}`, 5000);
       }
-      return drawPhotos();
+      return;
     }
     pb.disabled = true;
     await pickAndUpload(original.id, pb.dataset.photoAdd);
     pb.disabled = false;
-    drawPhotos();
   });
 
   root.addEventListener('toggle', (e) => {
@@ -463,7 +492,15 @@ export async function render(el, app) {
     }
 
     if (b.id === 'restore') {
-      draft = savedDraft.data;
+      const from = { draft: savedDraft.data, base: savedDraft.base, current: original, norm };
+      let restored = restoreDraft(from);
+      if (restored.conflicts.length) {
+        const keep = await draftConflictBox(fieldLabels(restored.conflicts));
+        if (!keep) return;
+        restored = restoreDraft({ ...from, keepPhone: keep === 'theirs' });
+      }
+      draft = restored.draft === savedDraft.data ? savedDraft.data : toForm(restored.draft);
+      base = restored.base;
       draft.debrief = debriefForEdit(draft.debrief);
       restoreOffer = false;
       return draw();
@@ -476,10 +513,7 @@ export async function render(el, app) {
 
     if (b.id === 'saveCase') {
       // 先同步檢查表單，有錯就不跳出 Google 登入
-      const out = tidy(structuredClone(draft));
-      out.schemaVersion = 1;
-      out.debrief = debriefForSave(out.debrief);
-      if (out.area?.signalPoints) out.area.signalPoints = tidySignalPoints(out.area.signalPoints);
+      const out = toSave(draft);
       out.meta.updated = new Date().toISOString().slice(0, 10);
       const errors = validateCase({ ...out, id: original ? out.id : 'pending' });
       if (errors.length) {
@@ -500,7 +534,12 @@ export async function render(el, app) {
       if (!original) out.id = await generateId(out.meta.reportDate);
       b.disabled = true;
       b.textContent = '儲存中…';
-      const r = await saveAndUpload({ ...out, routes: original?.routes || [] });
+      root.inert = true; // 存完會離開並清掉草稿，儲存中先不讓人改，免得剛打的字不見
+      const r = await saveAndUpload({ ...out, routes: original?.routes || [], _sync: original?._sync }, undefined, original ? { base, norm } : {}).finally(() => (root.inert = false));
+      if (r.blocked) {
+        draw(); // 留在這一頁，草稿也還在
+        return toast(r.reason, 8000);
+      }
       await kv.del(DRAFT_KEY);
       await app.select(out.id);
       toast(r.uploaded ? '已儲存並上傳' : r.reason, r.uploaded ? 2400 : 6000);
@@ -512,5 +551,8 @@ export async function render(el, app) {
 }
 
 export function destroy() {
+  renderToken++;
+  stopPhotos?.();
+  stopPhotos = null;
   releaseUrls();
 }

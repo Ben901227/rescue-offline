@@ -60,8 +60,8 @@ service cloud.firestore {
 
     // 案件：成員可讀寫，只有管理員能刪除。
     // {root} 是 cases（正式）或 trainingCases（練習），兩邊規則相同，誰能用由 canUse(root) 決定；
-    // 其他最上層集合（members、logs）的 canUse 一定是 false，不會因為這段多開權限。
-    // 所以這段裡每一條 allow 都必須先檢查 canUse(root)（包括管理員刪除），否則會連到 members、logs
+    // 其他最上層集合（members、logs、logTexts）的 canUse 一定是 false，不會因為這段多開權限。
+    // 所以這段裡每一條 allow 都必須先檢查 canUse(root)（包括管理員刪除），否則會連到 members、logs、logTexts
     match /{root}/{caseId} {
       allow read: if canUse(root);
       allow create, update: if canUse(root)
@@ -86,22 +86,42 @@ service cloud.firestore {
         return !('byName' in request.resource.data)
           || (request.resource.data.byName is string && request.resource.data.byName.size() <= 60);
       }
+      // 兩種格式都收（js/lib/photoStore.js）：
+      //   舊格式：image（原圖）與 thumb（縮圖）在同一份
+      //   新格式：只有 thumb 與 split == true，原圖在 photoFull 的同一個 ID
+      function okImage(d) {
+        return d.image is bytes && d.image.size() <= 700 * 1024;
+      }
       match /photos/{photoId} {
         allow read: if canUse(root);
         allow create: if canUse(root)
-          && request.resource.data.image is bytes
-          && request.resource.data.image.size() <= 700 * 1024
+          && ((!('split' in request.resource.data) && okImage(request.resource.data))
+            || (request.resource.data.get('split', false) == true && !('image' in request.resource.data)))
           && request.resource.data.thumb is bytes
           && request.resource.data.thumb.size() <= 80 * 1024
           && request.resource.data.by == myEmail()
           && okPhotoName();
         // 上傳者（by）與上傳者名字（byName）只有管理員能改（補舊照片的名字），其他人只能改說明、敏感標記等
         allow update: if canUse(root)
-          && request.resource.data.image == resource.data.image
-          && request.resource.data.thumb == resource.data.thumb
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['image', 'thumb', 'split'])
           && okPhotoName()
           && (isAdmin() || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['by', 'byName']));
         allow delete: if canUse(root) && (isAdmin() || resource.data.by == myEmail());
+      }
+      // 新格式照片的原圖：建立後不能改。管理員還原備份補原圖時，上傳者可以是原本那位（之後本人才刪得掉）。
+      // 別人的照片缺原圖時，隊員不能自己放一張進去（同 ID 的 photos 是別人的就拒絕；補傳時會先送原圖，所以允許 photos 還不在）。
+      // 刪照片時兩份一起刪，原圖本來就不在也要能刪（resource == null），不然整批會被拒絕
+      match /photoFull/{photoId} {
+        function minePhoto() {
+          let p = /databases/$(database)/documents/$(root)/$(caseId)/photos/$(photoId);
+          return !existsAfter(p) || getAfter(p).data.by == myEmail();
+        }
+        allow read: if canUse(root);
+        allow create: if canUse(root)
+          && request.resource.data.keys().hasOnly(['image', 'by'])
+          && okImage(request.resource.data)
+          && ((request.resource.data.by == myEmail() && minePhoto()) || (isAdmin() && request.resource.data.by is string));
+        allow delete: if canUse(root) && (isAdmin() || resource == null || resource.data.by == myEmail());
       }
 
       // 握手範圍（基地台視域）：遮罩壓縮後存在文件裡；成員可新增，只有管理員能刪除。
@@ -147,10 +167,35 @@ service cloud.firestore {
       }
     }
 
-    // 使用記錄：每支手機一份；只能寫自己的，管理員能看全部
+    // 使用記錄：每支手機一份；只能寫自己的，管理員能看全部。
+    // 新格式（split == true）：logs 只放清單要用的欄位，全文放 logTexts，兩份由 App 一起寫入；
+    // 舊格式（v0.0.72 以前的手機）：logs 裡直接有 text，仍要能寫入
+    function ownKey(key) { return key[0:myEmail().size() + 1] == myEmail() + '_'; }
+    function okSplitLog(key, d) {
+      return ownKey(key)
+        && d.keys().hasOnly(['account', 'device', 'version', 'updatedAt', 'errorCount', 'split'])
+        && d.split == true
+        && d.errorCount is int && d.errorCount >= 0
+        && d.device is string && d.device.size() <= 200
+        && d.version is string && d.version.size() <= 60
+        && d.updatedAt is string && d.updatedAt.size() <= 40;
+    }
+    function okTextLog(d) {
+      return !('split' in d) && d.text is string && d.text.size() <= 300 * 1024;
+    }
     match /logs/{deviceKey} {
       allow read: if isAdmin() || ((isMember() || isTrainee()) && resource.data.account == myEmail());
       allow create, update: if (isMember() || isTrainee())
+        && request.resource.data.account == myEmail()
+        && (okTextLog(request.resource.data) || okSplitLog(deviceKey, request.resource.data))
+        && (resource == null || resource.data.account == myEmail());
+      allow delete: if isAdmin();
+    }
+    match /logTexts/{deviceKey} {
+      allow read: if isAdmin() || ((isMember() || isTrainee()) && resource.data.account == myEmail());
+      allow create, update: if (isMember() || isTrainee())
+        && ownKey(deviceKey)
+        && request.resource.data.keys().hasOnly(['account', 'text'])
         && request.resource.data.account == myEmail()
         && request.resource.data.text is string
         && request.resource.data.text.size() <= 300 * 1024
