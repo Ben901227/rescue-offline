@@ -3,7 +3,7 @@
 //   權限：Firestore 規則 + members 名單（見 firestore.rules）。
 //   資料：cases/{id}（案件）、cases/{id}/routes/{id}（路線）、cases/{id}/photos/{id}（照片）、
 //         cases/{id}/tracks/{id}（匯入的 GPX/KML 航跡）、
-//         logs/{帳號_手機代號}（使用記錄）、members/{email}（成員名單）。
+//         logs/{帳號_手機代號}（使用記錄的清單資訊）、logTexts/{帳號_手機代號}（使用記錄全文）、members/{email}（成員名單）。
 //   練習資料：trainingCases/{id}，底下結構和 cases 一樣。學員（role 'trainee'）只能用這份；
 //         隊員和管理員打開「練習模式」時也改用這份。用哪一份看 casesRoot()。
 //   畫面仍讀本機 IndexedDB 的 cases：雲端有變動時，這裡把案件（含路線）同步寫回本機。
@@ -21,6 +21,7 @@ import { dropOldCache } from './projectSwitch.js';
 import { slimTracks, pointCount } from './lib/gpx.js';
 import { planImport, writeEach, MAX_BATCH } from './lib/memberImport.js';
 import { pickName } from './lib/people.js';
+import { sendLog, TEXT_MAX } from './lib/logUpload.js';
 import { APP_VERSION, APP_CHANNEL } from './version.js';
 import * as log from './log.js';
 import {
@@ -28,6 +29,7 @@ import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager, CACHE_SIZE_UNLIMITED,
   doc, collection, getDoc, getDocs, getDocsFromServer, setDoc, deleteDoc, onSnapshot, serverTimestamp, query, orderBy,
   terminate, clearIndexedDbPersistence, Bytes,
+  writeBatch, limit, startAfter,
 } from '../vendor/firebase/firebase.js';
 
 const fbApp = initializeApp(FIREBASE);
@@ -882,22 +884,47 @@ export async function maybeUploadLogs(force = false) {
   lastLogUpload = Date.now();
   try {
     const me = email();
-    const text = (await log.reportText(me)).slice(-300 * 1024);
-    await setDoc(doc(fs, 'logs', `${me}_${await deviceId()}`), {
+    const key = `${me}_${await deviceId()}`;
+    const entry = {
       account: me,
       device: log.deviceName(),
       version: APP_CHANNEL ? `${APP_VERSION}（${APP_CHANNEL}）` : APP_VERSION,
-      text,
+      text: (await log.reportText(me)).slice(-TEXT_MAX),
       updatedAt: new Date().toISOString(),
+    };
+    await sendLog(entry, {
+      // 兩份一起成功或一起失敗。logs 整份覆寫（不用 merge），舊格式留下的 text 才會真的移除
+      sendSplit: (d) => writeBatch(fs).set(doc(fs, 'logs', key), d.entry).set(doc(fs, 'logTexts', key), d.body).commit(),
+      sendLegacy: (d) => setDoc(doc(fs, 'logs', key), d),
+      getRefused: () => kv.get('logSplitRefused'),
+      setRefused: (t) => kv.set('logSplitRefused', t),
     });
   } catch (e) {
     log.warn('使用記錄', '上傳使用記錄失敗', e.message);
   }
 }
 
-export async function listLogs() {
-  const snap = await getDocs(query(collection(fs, 'logs'), orderBy('updatedAt', 'desc')));
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+// 記錄清單，由最近更新的開始，一次 LOG_BATCH 筆。after 帶上一次的 cursor 就讀接下來的。
+// cached：沒有網路，只是這支手機之前讀過的，不一定完整
+export const LOG_BATCH = 500;
+export async function listLogs(after = null) {
+  const q = query(collection(fs, 'logs'), orderBy('updatedAt', 'desc'), ...(after ? [startAfter(after)] : []), limit(LOG_BATCH));
+  const snap = await (after ? getDocsFromServer : getDocs)(q);
+  const cached = snap.metadata.fromCache;
+  return {
+    logs: snap.docs.map((d) => ({ ...d.data(), id: d.id })),
+    cursor: snap.docs.at(-1) || null,
+    more: !cached && snap.size === LOG_BATCH,
+    cached,
+  };
+}
+
+// 一筆記錄的完整文字。舊格式的文字就在清單資料裡，不用再讀
+export async function logText(l) {
+  if (!l.split) return l.text || '';
+  const snap = await getDoc(doc(fs, 'logTexts', l.id));
+  if (!snap.exists()) throw new Error('雲端沒有這份記錄的內容');
+  return snap.data().text || '';
 }
 
 // ---------- 成員名單（管理員） ----------

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { memberMatches, countByRole, logErrorCount, logMatches, countLogs, paginate } from '../js/lib/adminLists.js';
+import { memberMatches, countByRole, logErrorCount, logErrors, logScope, logMatches, countLogs, paginate } from '../js/lib/adminLists.js';
 
 const members = [
   { email: 'a@x.com', role: 'admin', name: '王小明' },
@@ -39,6 +39,25 @@ test('logMatches / countLogs：有錯誤、7 天內、關鍵字', () => {
   assert.equal(logs.filter((l) => logMatches(l, { filter: 'week', now })).length, 1);
   assert.equal(logs.filter((l) => logMatches(l, { q: 'android', now })).length, 1);
   assert.deepEqual(countLogs(logs, now), { all: 3, errors: 1, week: 1 });
+});
+
+test('新舊格式的記錄混在一起：錯誤數與篩選都正確', () => {
+  const logs = [
+    { account: 'a@x.com', split: true, errorCount: 3 },
+    { account: 'b@x.com', split: true, errorCount: 0 },
+    { account: 'c@x.com', split: true, errorCount: '<b>' },
+    { account: 'd@x.com', text: '[錯誤] x' },
+  ];
+  assert.deepEqual(logs.map(logErrors), [3, 0, 0, 1]);
+  assert.equal(logErrors(undefined), 0);
+  assert.equal(countLogs(logs).errors, 2);
+});
+
+test('logScope：說明搜尋範圍', () => {
+  assert.match(logScope({ total: 500, more: true }), /最近更新的 500 筆.*載入更多/);
+  assert.match(logScope({ total: 12, more: false }), /全部 12 筆/);
+  assert.match(logScope({ total: 3, more: false, cached: true }), /不完整/);
+  assert.equal(logScope({ total: 0, more: false }), '');
 });
 
 test('paginate：切頁、頁數、超出範圍退回最近一頁', () => {

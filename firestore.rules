@@ -60,8 +60,8 @@ service cloud.firestore {
 
     // 案件：成員可讀寫，只有管理員能刪除。
     // {root} 是 cases（正式）或 trainingCases（練習），兩邊規則相同，誰能用由 canUse(root) 決定；
-    // 其他最上層集合（members、logs）的 canUse 一定是 false，不會因為這段多開權限。
-    // 所以這段裡每一條 allow 都必須先檢查 canUse(root)（包括管理員刪除），否則會連到 members、logs
+    // 其他最上層集合（members、logs、logTexts）的 canUse 一定是 false，不會因為這段多開權限。
+    // 所以這段裡每一條 allow 都必須先檢查 canUse(root)（包括管理員刪除），否則會連到 members、logs、logTexts
     match /{root}/{caseId} {
       allow read: if canUse(root);
       allow create, update: if canUse(root)
@@ -147,10 +147,35 @@ service cloud.firestore {
       }
     }
 
-    // 使用記錄：每支手機一份；只能寫自己的，管理員能看全部
+    // 使用記錄：每支手機一份；只能寫自己的，管理員能看全部。
+    // 新格式（split == true）：logs 只放清單要用的欄位，全文放 logTexts，兩份由 App 一起寫入；
+    // 舊格式（v0.0.72 以前的手機）：logs 裡直接有 text，仍要能寫入
+    function ownKey(key) { return key[0:myEmail().size() + 1] == myEmail() + '_'; }
+    function okSplitLog(key, d) {
+      return ownKey(key)
+        && d.keys().hasOnly(['account', 'device', 'version', 'updatedAt', 'errorCount', 'split'])
+        && d.split == true
+        && d.errorCount is int && d.errorCount >= 0
+        && d.device is string && d.device.size() <= 200
+        && d.version is string && d.version.size() <= 60
+        && d.updatedAt is string && d.updatedAt.size() <= 40;
+    }
+    function okTextLog(d) {
+      return !('split' in d) && d.text is string && d.text.size() <= 300 * 1024;
+    }
     match /logs/{deviceKey} {
       allow read: if isAdmin() || ((isMember() || isTrainee()) && resource.data.account == myEmail());
       allow create, update: if (isMember() || isTrainee())
+        && request.resource.data.account == myEmail()
+        && (okTextLog(request.resource.data) || okSplitLog(deviceKey, request.resource.data))
+        && (resource == null || resource.data.account == myEmail());
+      allow delete: if isAdmin();
+    }
+    match /logTexts/{deviceKey} {
+      allow read: if isAdmin() || ((isMember() || isTrainee()) && resource.data.account == myEmail());
+      allow create, update: if (isMember() || isTrainee())
+        && ownKey(deviceKey)
+        && request.resource.data.keys().hasOnly(['account', 'text'])
         && request.resource.data.account == myEmail()
         && request.resource.data.text is string
         && request.resource.data.text.size() <= 300 * 1024

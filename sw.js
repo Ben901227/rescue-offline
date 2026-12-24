@@ -1,5 +1,5 @@
 // 改了任何 App 檔案就把版本號 +1，再執行 npm run hashes。手機下次連線時會更新快取。
-const VERSION = 'v0.0.70';
+const VERSION = 'v0.0.73';
 const SHELL_CACHE = `shell-${VERSION}`;
 const TILE_CACHE = 'tiles-v1';
 const TILE_HOSTS = ['tile.happyman.idv.tw', 'wmts.nlsc.gov.tw'];
@@ -22,6 +22,7 @@ const SHELL = [
   'js/log.js',
   'js/lib/logFormat.js',
   'js/lib/adminLists.js',
+  'js/lib/logUpload.js',
   'js/lib/foldState.js',
   'js/lib/people.js',
   'js/icons.js',
@@ -97,9 +98,9 @@ const SHELL = [
 const HASHES = {
   './': '3e656ae4dfd61792',
   'index.html': '3e656ae4dfd61792',
-  'guide.html': '60521b81b461d3f9',
+  'guide.html': 'a21e235fa0814548',
   'manifest.webmanifest': '226050f8eb992580',
-  'css/app.css': '90ce17de85652878',
+  'css/app.css': 'bbd54d2734a512b5',
   'js/boot.js': '214e5945dff582ca',
   'js/app.js': 'd15525c210bafce6',
   'js/db.js': '98b7ddb520f53e43',
@@ -107,11 +108,12 @@ const HASHES = {
   'js/geo.js': '8747a487943fd124',
   'js/markers.js': '47697f15a7bc6778',
   'js/tiles.js': '0206c2d296d3938b',
-  'js/version.js': '6a695baf98f6aaeb',
+  'js/version.js': '2401bc00007ef9ce',
   'js/update.js': '4ebf442563aec65b',
   'js/log.js': '06b5659b818f4d7a',
   'js/lib/logFormat.js': '24f5e9cfd21e178a',
-  'js/lib/adminLists.js': '8782e8864704e657',
+  'js/lib/adminLists.js': 'b0f58d90877fc95a',
+  'js/lib/logUpload.js': 'b424ddd20a4448cf',
   'js/lib/foldState.js': '225255c659afa3f7',
   'js/lib/people.js': '4e571d2d01d35c14',
   'js/icons.js': '3bb268592ef33970',
@@ -124,7 +126,7 @@ const HASHES = {
   'js/carry.js': '7165e9edc35b7636',
   'js/lib/carry.js': '34810db43be73343',
   'js/gate.js': '66a121c4779f0e20',
-  'js/cloud.js': '9bced37c97524d09',
+  'js/cloud.js': '62ca59974d4f18bf',
   'js/photos.js': '354483ba4941d047',
   'js/handshakes.js': '4b52e637709ba324',
   'js/handshakeWorker.js': '033a033ee557bd13',
@@ -137,9 +139,9 @@ const HASHES = {
   'js/lib/mask.js': '1cfb75f8757426ad',
   'vendor/geotiff/geotiff.js': 'cb5c9731bfee1f8b',
   'js/lib/fsCodec.js': '512802d814e19eb4',
-  'js/views/admin.js': '2c6864a825c91283',
+  'js/views/admin.js': 'ff9ac547287f5746',
   'js/lib/memberImport.js': '0e6164af737ad857',
-  'vendor/firebase/firebase.js': '18a180207ab6cc64',
+  'vendor/firebase/firebase.js': '8bbe28455fd66b4b',
   'js/lib/twd97.js': '4b6ab963ae578469',
   'js/lib/mapLabels.js': '61cc01e684a6720b',
   'js/lib/gpx.js': '36646bbe8603e09f',

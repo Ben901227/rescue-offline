@@ -33,6 +33,19 @@ export function logErrorCount(text) {
   return typeof text === 'string' ? (text.match(/\[錯誤\]/g) || []).length : 0;
 }
 
+// 一筆記錄的錯誤數：新格式由手機上傳時算好，舊格式從內文算
+export function logErrors(l) {
+  if (!l?.split) return logErrorCount(l?.text);
+  return Number.isInteger(l.errorCount) && l.errorCount > 0 ? l.errorCount : 0;
+}
+
+// 清單上方的說明：搜尋、篩選和數字涵蓋哪些記錄
+export function logScope({ total, more, cached }) {
+  if (cached) return '現在讀不到雲端，只列出這支手機之前讀過的記錄，可能不完整。';
+  if (more) return `只在最近更新的 ${total} 筆記錄中搜尋和計數，更舊的請按「載入更多」。`;
+  return total ? `搜尋和計數包含全部 ${total} 筆記錄。` : '';
+}
+
 const toMs = (t) => {
   if (!t) return NaN;
   if (typeof t.toMillis === 'function') return t.toMillis();
@@ -42,7 +55,7 @@ const toMs = (t) => {
 
 // 使用記錄：關鍵字比對帳號、手機；filter 是 'all'、'errors'（有錯誤）、'week'（7 天內有上傳）
 export function logMatches(l, { q = '', filter = 'all', now = Date.now() } = {}) {
-  if (filter === 'errors' && !logErrorCount(l?.text)) return false;
+  if (filter === 'errors' && !logErrors(l)) return false;
   if (filter === 'week') {
     const ms = toMs(l?.updatedAt);
     if (!(ms >= now - 7 * 86400000)) return false;

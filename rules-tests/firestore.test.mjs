@@ -3,7 +3,7 @@ import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
-import { doc, getDoc, getDocs, collection, setDoc, updateDoc, deleteDoc, Bytes, Timestamp } from 'firebase/firestore';
+import { doc, getDoc, getDocs, collection, setDoc, updateDoc, deleteDoc, writeBatch, query, orderBy, limit, startAfter, Bytes, Timestamp } from 'firebase/firestore';
 import { encode } from '../js/lib/fsCodec.js';
 import { buildCaseBackup, parseBackup, trackToJson, handshakeToJson, photoToJson, trackDoc, handshakeDoc, photoDoc } from '../js/lib/caseBackup.js';
 
@@ -246,6 +246,73 @@ test('使用記錄：只能寫自己的；隊員看不到別人的，管理員�
   await assertFails(getDoc(doc(as('m2@example.com'), 'logs', 'member-dev1')));
   await assertSucceeds(getDoc(doc(as(MEMBER), 'logs', 'member-dev1')));
   await assertSucceeds(getDoc(doc(as(ADMIN), 'logs', 'member-dev1')));
+});
+
+const splitEntry = (account, more = {}) => ({ account, device: 'iOS 26.1 Safari', version: 'v0.0.73（測試版）', updatedAt: '2026-12-24T00:00:00.000Z', errorCount: 1, split: true, ...more });
+const sendSplit = (who, key, entry, body) => {
+  const db = as(who);
+  return writeBatch(db).set(doc(db, 'logs', key), entry).set(doc(db, 'logTexts', key), body).commit();
+};
+
+test('使用記錄新格式：清單資訊與全文一起寫，舊格式的 text 會移除；舊版手機仍能寫回舊格式', async () => {
+  const key = `${MEMBER}_dev1`;
+  await assertSucceeds(setDoc(doc(as(MEMBER), 'logs', key), { account: MEMBER, device: 'x', version: 'v0.0.70', text: '舊', updatedAt: 'x' }));
+  await assertSucceeds(sendSplit(MEMBER, key, splitEntry(MEMBER), { account: MEMBER, text: '新' }));
+  const saved = (await getDoc(doc(as(ADMIN), 'logs', key))).data();
+  assert.deepEqual(saved, splitEntry(MEMBER));
+  assert.equal((await getDoc(doc(as(ADMIN), 'logTexts', key))).data().text, '新');
+  await assertSucceeds(setDoc(doc(as(MEMBER), 'logs', key), { account: MEMBER, device: 'x', version: 'v0.0.70', text: '舊', updatedAt: 'x' }));
+  // 學員也能上傳自己的；過期學員、非成員不行
+  await assertSucceeds(sendSplit(TRAINEE, `${TRAINEE}_d`, splitEntry(TRAINEE), { account: TRAINEE, text: 'x' }));
+  await assertFails(sendSplit(EXPIRED, `${EXPIRED}_d`, splitEntry(EXPIRED), { account: EXPIRED, text: 'x' }));
+  await assertFails(sendSplit(STRANGER, `${STRANGER}_d`, splitEntry(STRANGER), { account: STRANGER, text: 'x' }));
+});
+
+test('使用記錄新格式：清單資訊不能夾帶全文或其他欄位，型別與長度要對', async () => {
+  const ref = doc(as(MEMBER), 'logs', `${MEMBER}_dev1`);
+  await assertSucceeds(setDoc(ref, splitEntry(MEMBER)));
+  for (const bad of [{ text: 'x' }, { extra: 1 }, { split: false }, { errorCount: -1 }, { errorCount: '1' }, { device: 'x'.repeat(201) }, { version: 5 }, { updatedAt: 'x'.repeat(41) }]) {
+    await assertFails(setDoc(ref, splitEntry(MEMBER, bad)));
+  }
+  const { errorCount, ...missing } = splitEntry(MEMBER);
+  await assertFails(setDoc(ref, missing));
+});
+
+test('使用記錄全文：只能寫自己的、上限 300 KB；隊員看不到別人的，管理員看得到全部', async () => {
+  const M2 = 'm2@example.com';
+  await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'members', M2), { role: 'member' }));
+  const key = `${MEMBER}_dev1`;
+  const mine = doc(as(MEMBER), 'logTexts', key);
+  // 還沒有內容時，別人也不能先占用這個位置
+  await assertFails(setDoc(doc(as(M2), 'logTexts', key), { account: M2, text: '占用' }));
+  await assertFails(setDoc(doc(as(M2), 'logs', key), splitEntry(M2)));
+  await assertSucceeds(setDoc(mine, { account: MEMBER, text: '字'.repeat(300 * 1024) }));
+  await assertFails(setDoc(mine, { account: MEMBER, text: 'x'.repeat(300 * 1024 + 1) }));
+  await assertFails(setDoc(mine, { account: MEMBER, text: 1 }));
+  await assertFails(setDoc(mine, { account: ADMIN, text: 'x' }));
+  await assertFails(setDoc(mine, { account: MEMBER, text: 'x', extra: 1 }));
+  await assertFails(setDoc(doc(as(M2), 'logTexts', key), { account: M2, text: '蓋掉' }));
+  await assertFails(getDoc(doc(as(M2), 'logTexts', key)));
+  await assertFails(getDocs(collection(as(M2), 'logTexts')));
+  await assertFails(getDoc(doc(as(TRAINEE), 'logTexts', key)));
+  await assertSucceeds(getDoc(mine));
+  await assertSucceeds(getDoc(doc(as(ADMIN), 'logTexts', key)));
+  await assertFails(deleteDoc(mine));
+  await assertSucceeds(deleteDoc(doc(as(ADMIN), 'logTexts', key)));
+});
+
+test('使用記錄清單：管理員分批讀，接著上一批往下，不重複不遺漏', async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    // 其中幾筆時間相同，剛好跨在兩批的交界
+    for (let i = 0; i < 5; i++) await setDoc(doc(db, 'logs', `p${i}`), splitEntry(MEMBER, { updatedAt: i < 3 ? 'B' : 'A' }));
+  });
+  const logs = collection(as(ADMIN), 'logs');
+  const a = await getDocs(query(logs, orderBy('updatedAt', 'desc'), limit(2)));
+  const b = await getDocs(query(logs, orderBy('updatedAt', 'desc'), startAfter(a.docs.at(-1)), limit(10)));
+  assert.equal(new Set([...a.docs, ...b.docs].map((d) => d.id)).size, 5);
+  assert.equal(b.size, 3);
+  await assertFails(getDocs(query(collection(as(MEMBER), 'logs'), orderBy('updatedAt', 'desc'), limit(2))));
 });
 
 test('還原備份：管理員照備份檔重建別人上傳的照片、握手範圍、航跡', async () => {
