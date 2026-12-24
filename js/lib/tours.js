@@ -215,7 +215,7 @@ export const TOURS = [
     steps: [
       { page: 'backup?id={case}', el: 'label:has(#bkPhotos)', title: '要不要包含照片', text: '不勾檔案會小很多，但<b>還原後就沒有照片</b>，那樣不算完整備份。', side: 'bottom' },
       { el: '#bkGo', title: '下載備份檔', text: '按這顆下載這個案件的備份檔（JSON）。請在<b>有網路、同步完成</b>時做。', side: 'bottom' },
-      { page: 'admin', el: 'a[href="#/backup"]', title: '一次備份全部案件', text: '在管理頁（⚙︎ 設定進入）按「匯出全部案件」，會下載一個 zip，每個案件一個檔。', side: 'top' },
+      { page: 'admin', el: 'a[href="#/backup"]', title: '一次備份全部案件', text: '這一頁從 ⚙︎ 設定進入。按「匯出全部案件」，會下載一個 zip，每個案件一個檔。', side: 'top' },
       { el: '#importBtn', title: '還原', text: '在「匯入案件 JSON」選剛剛下載的檔（JSON 或 zip 都可以），看過清單後按「匯入」。<b>備份檔含個資，不要外傳。</b>', side: 'top' },
     ],
   },

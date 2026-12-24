@@ -251,7 +251,7 @@ export function readmeText({ exportedAt = new Date(), exportedBy = '', appVersio
     `注意：${PRIVACY_NOTICE}`,
     '',
     '每個 .json 是一個案件，格式說明見 App 的 cases/schema.md；附帶的航跡、握手範圍、照片放在 _backup 欄位。',
-    '還原：幹部或管理員在 App 的「管理」頁按「匯入案件 JSON」，選這個 zip（一次匯入全部）或單一個 .json。',
+    '還原：幹部或管理員到 App 的「設定」，按「匯出與匯入案件」（管理員是「管理成員與使用記錄」），在「匯入案件 JSON」選這個 zip（一次匯入全部）或單一個 .json。',
     '',
     `這份備份有 ${items.length} 個案件：`,
     ...items.flatMap((it) => [`- ${it.file}　${it.name}`, ...it.lines.map((l) => `    ${l}`)]),

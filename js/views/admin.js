@@ -36,7 +36,9 @@ const BACKUP_SECTIONS = () => `<section class="card">
 
 export async function render(el, app) {
   if (!state.user || !isStaff()) {
-    el.innerHTML = `<div class="card empty"><p>只有幹部和管理員可以使用這一頁。</p><a class="btn" href="#/settings">回一般設定</a></div>`;
+    // 剛開啟 App 時角色還在讀取，讀到後 app.js 會重畫這頁
+    const checking = state.user && !state.role && state.status !== 'signed-out';
+    el.innerHTML = `<div class="card empty"><p>${checking ? '確認權限中…' : '只有幹部和管理員可以使用這一頁。'}</p><a class="btn" href="#/settings">回一般設定</a></div>`;
     return;
   }
   const root = document.createElement('div');
@@ -162,7 +164,7 @@ ${BACKUP_SECTIONS()}`;
     const counts = countByRole((memState.list || []).filter((m) => memberMatches(m, { q: memState.q })));
     drawFilters(
       root.querySelector('#memFilter'),
-      MEM_FILTERS.map(([k, label]) => `<button type="button" class="btn small" data-mrole="${k}" aria-pressed="${k === memState.role}">${label} ${counts[k]}</button>`).join('')
+      MEM_FILTERS.map(([k, label]) => `<button type="button" class="btn small" data-mrole="${k}" aria-pressed="${k === memState.role}"><span>${label} <span class="cnt">${counts[k]}</span></span></button>`).join('')
     );
     root.querySelector('#memSearch').closest('.list-tools').hidden = !!memState.error;
     if (memState.error) {

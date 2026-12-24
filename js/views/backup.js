@@ -1,5 +1,5 @@
 // 案件備份（幹部以上）：#/backup?id=… 匯出單一案件的備份 JSON；#/backup 匯出全部案件的 zip。
-// 備份檔可以用「管理」頁的「匯入案件 JSON」原樣還原（runImport 也在這裡）。
+// 備份檔可以用 #/admin 的「匯入案件 JSON」原樣還原（runImport 也在這裡）。
 // 和 Word／PDF 的「存檔版」不同：那是給人看的文件，這是給 App 或其他系統讀回去的資料。
 import * as log from '../log.js';
 import { esc, toast, downloadFile, pickFile, sheet, closeSheet } from '../ui.js';
@@ -45,7 +45,7 @@ export async function render(el) {
     <h1 style="font-size:1.3rem">${all ? `匯出全部案件備份（${list.length} 個）` : `匯出備份檔：${esc(raw.meta?.name || id)}`}</h1>
     <section class="card stack">
       <p><b style="color:var(--danger)">${esc(PRIVACY_NOTICE)}</b></p>
-      <p class="small">備份檔是給 App 讀回去的資料（JSON），不是給人看的文件；要給人看請用「匯出（協勤紀錄／存檔）」。${all ? '全部案件會包成一個 zip，裡面每個案件一個 JSON，另有一份「說明.txt」。' : ''}哪天要換系統或還原，幹部或管理員從 ⚙︎ 設定進入，在「匯入案件 JSON」，選這個檔就能放回雲端。</p>
+      <p class="small">備份檔是給 App 讀回去的資料（JSON），不是給人看的文件；要給人看請用「匯出（協勤紀錄／存檔）」。${all ? '全部案件會包成一個 zip，裡面每個案件一個 JSON，另有一份「說明.txt」。' : ''}哪天要換系統或還原，幹部或管理員到 ⚙︎ 設定，按「匯出與匯入案件」（管理員是「管理成員與使用記錄」），在「匯入案件 JSON」選這個檔，就能放回雲端。</p>
       ${stale ? `<p class="small" style="color:var(--danger)">${navigator.onLine ? '雲端還沒同步完成' : '目前離線'}：只能匯出手機上已有的資料，可能不是最新、也可能不完整。建議連上網路、同步完成後再匯出。</p>` : ''}
       ${localOnly ? `<p class="small muted">${all ? `其中 ${localOnly} 個案件只在這支手機（沒上傳雲端），` : '這個案件只在這支手機（沒上傳雲端），'}沒有握手範圍與照片，只會匯出案件資料、路線與這支手機上的航跡。</p>` : ''}
     </section>

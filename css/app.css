@@ -459,6 +459,8 @@ details.fold[open] > .fold-body { margin-top: 10px; }
 .log-err-count { color: var(--danger); font-weight: 600; }
 .nowrap { white-space: nowrap; }
 .list-tools[hidden] { display: none; }
+/* 名單有五顆篩選鈕，手機上人數一律放第二行，不要有的一行有的兩行 */
+@media (max-width: 480px) { #memFilter .cnt { display: block; } }
 .log-text { white-space: pre-wrap; font-size: .75rem; background: var(--surface-2); padding: 10px; border-radius: 10px; max-height: 55vh; overflow: auto; }
 
 /* iOS Safari 的日期欄位有固定最小寬度，會撐出容器；改成跟一般輸入框一樣 */

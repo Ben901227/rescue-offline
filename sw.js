@@ -1,5 +1,5 @@
 // 改了任何 App 檔案就把版本號 +1，再執行 npm run hashes。手機下次連線時會更新快取。
-const VERSION = 'v0.0.87';
+const VERSION = 'v0.0.88';
 const SHELL_CACHE = `shell-${VERSION}`;
 const TILE_CACHE = 'tiles-v1';
 const TILE_HOSTS = ['tile.happyman.idv.tw', 'wmts.nlsc.gov.tw'];
@@ -108,7 +108,7 @@ const HASHES = {
   'index.html': '3e656ae4dfd61792',
   'guide.html': '2e2ecca187b71f66',
   'manifest.webmanifest': '226050f8eb992580',
-  'css/app.css': '7e67a5d136b782b8',
+  'css/app.css': '217755ae9a8725fa',
   'js/boot.js': '214e5945dff582ca',
   'js/app.js': 'b1e9b34f823c7079',
   'js/db.js': 'dab5adc144fc7f41',
@@ -118,7 +118,7 @@ const HASHES = {
   'js/geo.js': '8747a487943fd124',
   'js/markers.js': '47697f15a7bc6778',
   'js/tiles.js': 'ca85275788e2e470',
-  'js/version.js': '81bae2f0a399fecb',
+  'js/version.js': '4475988c6dafbf20',
   'js/update.js': '4ebf442563aec65b',
   'js/log.js': '06b5659b818f4d7a',
   'js/lib/logFormat.js': '24f5e9cfd21e178a',
@@ -148,13 +148,13 @@ const HASHES = {
   'js/lib/handshakeOrder.js': 'b3ee4e6359de2d8b',
   'js/lib/handshakeTile.js': '4707bbad6079ebc2',
   'js/tour.js': '6d593f9ff4191581',
-  'js/lib/tours.js': 'f3830bbc4c92c039',
+  'js/lib/tours.js': '6c8968a2833c0023',
   'js/lib/viewshed.js': '99717fd3a78688d7',
   'js/lib/terrarium.js': 'a8672524fae38160',
   'js/lib/mask.js': '1cfb75f8757426ad',
   'vendor/geotiff/geotiff.js': 'cb5c9731bfee1f8b',
   'js/lib/fsCodec.js': '512802d814e19eb4',
-  'js/views/admin.js': '38d999c877db23c0',
+  'js/views/admin.js': '1a0e152cedd12d29',
   'js/lib/memberImport.js': 'a067f30e758fa02d',
   'vendor/firebase/firebase.js': '6e87f4b530490e38',
   'js/lib/twd97.js': '4b6ab963ae578469',
@@ -174,9 +174,9 @@ const HASHES = {
   'js/views/directory.js': 'c5ec299afaf7d928',
   'js/views/editor.js': '5325588381ba9e70',
   'js/views/report.js': 'd191de1897061bf7',
-  'js/views/backup.js': '2c183c8306b01182',
+  'js/views/backup.js': 'bed6dce518db685a',
   'js/caseBackup.js': '901a513710cf07db',
-  'js/lib/caseBackup.js': '95c10887f1a16c39',
+  'js/lib/caseBackup.js': '52bee5454104b54c',
   'js/lib/zip.js': 'e31042348464528d',
   'js/lib/report.js': '1c982942585bc929',
   'js/lib/linkify.js': 'ee83bf787b4e9e42',
