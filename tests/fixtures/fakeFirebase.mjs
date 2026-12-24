@@ -3,7 +3,7 @@
 const store = new Map(); // 路徑 -> 資料
 const listeners = new Set();
 export const calls = [];
-export const cachedCols = new Set(); // 只讀得到手機快取的集合
+export const cachedCols = new Set(); // 只讀得到手機快取的集合或文件
 // 模擬規則：回傳 false 就是 permission-denied。read(ref) 的 ref 有 path、filters；write(path, op, 舊資料, 新資料)
 export const rules = { read: null, write: null };
 const refuse = () => Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' });
@@ -31,7 +31,7 @@ function fire(l) {
     listeners.delete(l);
     return l.fail?.(refuse());
   }
-  if (l.isDoc) return l.next(snapOf(l.path, store.get(l.path)));
+  if (l.isDoc) return l.next({ ...snapOf(l.path, store.get(l.path)), metadata: { fromCache: cachedCols.has(l.path) } });
   const now = new Map(inCollection(l.path, l.filters));
   const changes = [];
   for (const [p, d] of now) if (l.seen.get(p) !== d) changes.push({ type: l.seen.has(p) ? 'modified' : 'added', doc: snapOf(p, d) });

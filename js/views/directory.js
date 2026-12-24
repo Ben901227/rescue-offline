@@ -7,6 +7,7 @@ import { caseStatus, foundDays } from '../lib/caseSchema.js';
 import { isLoaded } from '../lib/liveCase.js';
 import { isAdmin, isStaff, deleteCase, saveAndUpload, caps, canCreate, inPractice, lostCardHtml, bindLostCard, state as cloud } from '../cloud.js';
 import { hasPeople } from '../lib/caseAccess.js';
+import { hasHistory, historyHref } from './history.js';
 import { showAccess, accessHref } from './caseaccess.js';
 import { coverPhoto, photoImg, releaseUrls } from '../photos.js';
 
@@ -160,7 +161,7 @@ export async function render(el, app) {
       <h2>${esc(c.meta.name)}</h2>
       <div class="stack">
         ${can.edit ? `<a class="btn" style="width:100%" href="#/edit?id=${encodeURIComponent(c.id)}">編輯案件資料</a>
-        <a class="btn" style="width:100%" href="#/case?id=${encodeURIComponent(c.id)}">案件設定（裝備清單、無線電）</a>` : `<p class="muted">已結案，只能看</p>${can.debrief ? `<a class="btn" style="width:100%" href="#/edit?id=${encodeURIComponent(c.id)}&sec=debrief">補寫行後檢討</a>` : ''}`}
+        <a class="btn" style="width:100%" href="#/case?id=${encodeURIComponent(c.id)}">案件設定（裝備清單、無線電）</a>` : `<p class="muted">已結案，只能看</p>${can.debrief ? `<a class="btn" style="width:100%" href="#/edit?id=${encodeURIComponent(c.id)}&sec=debrief">補寫行後檢討</a>` : ''}${can.read && hasHistory(c) ? `<a class="btn" style="width:100%" href="${historyHref(c)}">修改歷史</a>` : ''}`}
         ${showAccess(c) ? `<a class="btn" style="width:100%" href="${accessHref(c)}">參與的人${can.close ? '、結案' : ''}</a>` : ''}
         ${isStaff() ? `<a class="btn" style="width:100%" href="#/report?id=${encodeURIComponent(c.id)}">${icon('download', { size: 18 })}匯出（協勤紀錄／存檔）</a>
         <a class="btn" style="width:100%" href="#/backup?id=${encodeURIComponent(c.id)}">${icon('download', { size: 18 })}匯出備份檔（可匯回的 JSON）</a>` : ''}

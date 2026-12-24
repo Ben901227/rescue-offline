@@ -1,7 +1,7 @@
 // 人員頁的篩選、欄位檢查與效期狀態。人物都是虛構的
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { peopleRows, contactErrors, activityErrors, myStatus, noticeFor, cohortText, todayTW, validUntilOf, twStamp, CATEGORIES } from '../js/lib/roster.js';
+import { peopleRows, contactErrors, activityErrors, newPersonErrors, myStatus, noticeFor, cohortText, todayTW, validUntilOf, twStamp, CATEGORIES } from '../js/lib/roster.js';
 import { RATES } from '../js/lib/points.js';
 
 const people = [
@@ -49,7 +49,7 @@ test('contactErrors：緊急聯絡人可以全部留空；有填就要有名字�
 });
 
 test('activityErrors：欄位不對時各自說明；每個類別都有名稱與分數', () => {
-  const ok = { name: '秋季複訓', date: '2026-10-10', category: 'retrain', days: 2 };
+  const ok = { name: '秋季複訓', date: '2026-10-09', category: 'retrain', days: 2 };
   const bad = (x) => Object.keys(activityErrors({ ...ok, ...x }, '2026-10-10'));
   assert.deepEqual(bad({}), []);
   assert.deepEqual(bad({ date: '2026-10-11' }), ['date']);
@@ -96,4 +96,16 @@ test('日期：不管手機在哪個時區，都用台灣時間', () => {
   assert.equal(validUntilOf('2028-12-31').toISOString(), '2028-12-31T16:00:00.000Z');
   assert.equal(twStamp('2026-10-10T01:30:00.123Z'), '2026-10-10T09:30:00.123+08:00');
   assert.equal(new Date(twStamp('2026-10-10T01:30:00.123Z')).toISOString(), '2026-10-10T01:30:00.123Z');
+});
+
+test('activityErrors：最後一天還沒到不能登記', () => {
+  const a = { name: '複訓', category: 'retrain', date: '2026-10-09' };
+  assert.deepEqual(activityErrors({ ...a, days: 2 }, '2026-10-10'), {});
+  assert.deepEqual(Object.keys(activityErrors({ ...a, days: 3 }, '2026-10-10')), ['days']);
+});
+
+test('newPersonErrors：期別 0 到 20', () => {
+  const p = { name: '王小明', start: '2026-01-01', expiry: '2029-01-01' };
+  for (const cohort of [0, 20]) assert.equal(newPersonErrors({ ...p, cohort }).errors.cohort, undefined);
+  for (const cohort of [-1, 21, 99, null]) assert.ok(newPersonErrors({ ...p, cohort }).errors.cohort);
 });
