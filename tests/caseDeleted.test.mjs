@@ -5,6 +5,7 @@ import { settle } from './fixtures/cloudEnv.mjs';
 import { remote, offline, signInAs, cachedCols, confirm } from './fixtures/fakeFirebase.mjs';
 import { db, kv, resetDb } from './fixtures/memoryDb.mjs';
 import { encode } from '../js/lib/fsCodec.js';
+import { restoreDraft } from '../js/lib/caseDiff.js';
 
 const cloud = await import('../js/cloud.js');
 const app = { current: null, reload: async () => {} };
@@ -58,6 +59,7 @@ async function saveOffline(change) {
 for (const order of ['刪除通知先到', '上傳失敗先到']) {
   test(`未登入時的修改還沒核對，又離線存檔，案件被刪（${order}）：手機的版本留著`, async () => {
     await editSignedOut();
+    await db.put('tracks', { id: 't1', caseId: ID, name: '自己匯入的示範航跡', data: {} });
     await saveOffline({ subject: { age: 50 } });
     if (order === '刪除通知先到') {
       remote.delete(PATH);
@@ -73,6 +75,7 @@ for (const order of ['刪除通知先到', '上傳失敗先到']) {
     }
     await wait();
     assert.equal((await phone())?.report, '未登入時寫的');
+    assert.deepEqual((await db.all('tracks')).map((t) => t.id), ['t1'], '自己匯入、還沒分享的航跡也留著');
     assert.equal(remote.get(PATH), undefined);
   });
 
@@ -105,4 +108,37 @@ test('編輯期間案件被刪、手機的版本改成只在這支手機：存�
   assert.equal(r.blocked, true);
   assert.equal(remote.get(PATH), undefined);
   assert.equal((await phone()).report, '未登入時寫的');
+});
+
+test('離線存檔後切到練習模式，正式案件被刪：同代號的練習案件和航跡不能跟著刪', async () => {
+  const practice = `trainingCases/${ID}`;
+  remote.set(practice, encode({ ...demo(), report: '練習內容' }));
+  await saveOffline({ report: 'x' });
+  await cloud.setPractice(true);
+  await wait();
+  await db.put('tracks', { id: 't1', caseId: ID, name: '自己匯入的示範航跡', data: {} });
+  assert.equal((await phone())._sync.root, 'trainingCases');
+  remote.deleteQuiet(PATH);
+  await offline.flush();
+  await wait();
+  assert.equal((await phone())?.report, '練習內容');
+  assert.deepEqual((await db.all('tracks')).map((t) => t.id), ['t1']);
+  await cloud.setPractice(false);
+  await wait();
+});
+
+test('案件改成只在這支手機後還原草稿：存得進去，未登入時寫的內容也還在', async () => {
+  const opened = await phone(); // 還是雲端案件時打開編輯，打了字、留下草稿
+  const draft = { ...opened, subject: { age: 50 } };
+  await editSignedOut();
+  remote.delete(PATH);
+  confirm('cases');
+  await wait();
+  const now = await phone();
+  assert.notEqual(now._sync?.source, 'cloud');
+  const restored = restoreDraft({ draft, base: opened, current: now });
+  const r = await cloud.saveAndUpload({ ...restored.draft, routes: now.routes, _sync: now._sync }, undefined, { base: restored.base });
+  assert.notEqual(r.blocked, true, r.reason);
+  const saved = await phone();
+  assert.deepEqual([saved.report, saved.subject.age], ['未登入時寫的', 50]);
 });

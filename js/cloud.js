@@ -787,10 +787,13 @@ async function readLatest(ref) {
 const DELETED = '雲端已經沒有這個案件（可能被管理員刪除），這次的修改沒有上傳';
 // 送出失敗是不是因為案件已被刪除（規則先擋下，錯誤和沒有權限一樣，所以再讀一次確認）。
 // 是的話把剛存回手機的那份和航跡也拿掉，不要留下只在這支手機看得到的案件。
-// 核對時已經改成「只在這支手機」的（release）不能刪，裡面有未登入時的修改
+// 不能刪的：還在等核對的（stash，核對時會連同航跡改成「只在這支手機」）、已經改成只在這支手機的（release），
+// 以及切換練習模式後同代號的另一份
 async function gone(e, ref) {
   if (!['permission-denied', 'not-found'].includes(e.code) || (await readLatest(ref)) !== null) return false;
-  if ((await local.get('cases', ref.id))?._sync?.source === 'cloud') await Promise.all([local.delete('cases', ref.id), local.deleteByCase('tracks', ref.id)]);
+  const sync = (await local.get('cases', ref.id))?._sync;
+  const sameRoot = (sync?.root || 'cases') === ref.path.split('/')[0];
+  if (sync?.source === 'cloud' && sameRoot && !stash.has(ref.id)) await Promise.all([local.delete('cases', ref.id), local.deleteByCase('tracks', ref.id)]);
   scheduleRefresh();
   return true;
 }

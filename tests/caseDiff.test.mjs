@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sameValue, changedFields, planSave, applyChanges, baseOf, fieldLabels } from '../js/lib/caseDiff.js';
+import { sameValue, changedFields, planSave, applyChanges, baseOf, fieldLabels, restoreDraft } from '../js/lib/caseDiff.js';
 
 const paths = (list) => list.map((c) => c.path.join('.'));
 const base = { id: 'c', meta: { name: '示範山', status: '搜索中', updated: '2026-10-01' }, subject: { age: 40 }, log: [{ date: '10/11', entries: ['a'] }], found: null, updatedAt: '1' };
@@ -99,4 +99,19 @@ test('baseOf：只存手機的修改要和改之前的版本比', () => {
 
 test('fieldLabels：給使用者看的名稱', () => {
   assert.deepEqual(fieldLabels([{ path: ['log'] }, { path: ['subject', 'age'] }, { path: ['subject', 'name'] }, { path: ['ipp', 'rings'] }, { path: ['其他'] }]), ['每日搜救紀錄', '失聯者', 'IPP 距離圈', '其他']);
+});
+
+test('還原草稿：案件還在雲端時照舊；改成只在這支手機後，只套上草稿改過的欄位', () => {
+  const opened = { ...base, _sync: { source: 'cloud' } };
+  const draft = edit((x) => (x.subject.age = 50));
+  assert.deepEqual(restoreDraft({ draft, base: opened, current: opened }), { draft, base: opened });
+  // 舊版存的草稿沒有記開頁時的版本
+  assert.deepEqual(restoreDraft({ draft, base: undefined, current: base }), { draft, base: null });
+  // 新增案件的草稿：沒有目前的案件
+  assert.deepEqual(restoreDraft({ draft, base: null, current: null }), { draft, base: null });
+
+  const phone = edit((x) => (x.report = '手機上寫的'));
+  const r = restoreDraft({ draft, base: opened, current: phone });
+  assert.equal(r.base, phone);
+  assert.deepEqual([r.draft.subject.age, r.draft.report], [50, '手機上寫的']);
 });

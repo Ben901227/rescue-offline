@@ -5,6 +5,7 @@ import { esc, toast, confirmBox } from '../ui.js';
 import { icon } from '../icons.js';
 import { db, kv } from '../db.js';
 import { validateCase, caseStatus, debriefForEdit, debriefForSave, tidySignalPoints } from '../lib/caseSchema.js';
+import { restoreDraft } from '../lib/caseDiff.js';
 import { getPath, setPath, tidy } from '../lib/path.js';
 import { parseCoordinate, wgs84ToTwd97 } from '../lib/twd97.js';
 import { pickPoint, pickBounds } from '../mapPicker.js';
@@ -491,8 +492,9 @@ export async function render(el, app) {
     }
 
     if (b.id === 'restore') {
-      draft = savedDraft.data;
-      base = savedDraft.base ?? null; // 舊版存的草稿沒有記，儲存時和雲端不同的欄位都會先問
+      const restored = restoreDraft({ draft: savedDraft.data, base: savedDraft.base, current: original, norm });
+      draft = restored.draft === savedDraft.data ? savedDraft.data : toForm(restored.draft);
+      base = restored.base;
       draft.debrief = debriefForEdit(draft.debrief);
       restoreOffer = false;
       return draw();
