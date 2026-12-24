@@ -47,6 +47,19 @@ export function contactErrors({ phone, emergency = {} } = {}) {
   return { errors, value };
 }
 
+// 新增人員：姓名、期別、效期必填；電話、緊急聯絡人、備註可以留空。回傳 { errors, value }
+export function newPersonErrors({ name, cohort, start, expiry, phone, emergency, note } = {}) {
+  const { errors, value: contact } = contactErrors({ phone, emergency });
+  if (!contact.phone) delete errors.phone;
+  const value = { name: String(name ?? '').trim(), cohort, start, expiry, note: String(note ?? '').trim(), ...contact };
+  if (!value.name || value.name.length > 60) errors.name = value.name ? '姓名太長了，最多 60 個字' : '請填姓名';
+  if (!Number.isInteger(cohort) || cohort < 0) errors.cohort = '請填第幾期，例如 9';
+  if (!realDate(start)) errors.start = '請選日期';
+  if (!realDate(expiry)) errors.expiry = '請選到期日';
+  else if (realDate(start) && expiry <= start) errors.expiry = '到期日要比開始日晚';
+  if (value.note.length > 100) errors.note = '太長了，請縮短一點';
+  return { errors, value };
+}
 // 登記活動的檢查。回傳 { 欄位: 說明 }，沒有問題就是空的
 export function activityErrors({ name, date, category, days }, today = todayTW()) {
   const errors = {};

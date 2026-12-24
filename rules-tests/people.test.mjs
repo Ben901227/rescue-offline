@@ -97,6 +97,21 @@ test('people：只有管理員能新增、修改；欄位不對、夾帶電話�
   await assertFails(updateDoc(ref(as(ADMIN), 'people/p-valid'), { phone: '0912345678' }));
 });
 
+test('新增人員：管理員可以一次寫好名冊、效期和操作紀錄；幹部和隊員不行，也不會只寫進一部分', async () => {
+  const add = (who, pid) => {
+    const db = as(who);
+    const b = writeBatch(db);
+    b.set(ref(db, `people/${pid}`), { ...person('周小山'), updatedAt: serverTimestamp() });
+    b.set(ref(db, `peoplePrivate/${pid}`), priv(''));
+    b.set(ref(db, `audit/add-${pid}`), audit(who, { action: 'person.add', target: pid }));
+    return b.commit();
+  };
+  await assertSucceeds(add(ADMIN, 'n1'));
+  await assertSucceeds(add(OWNER, 'n2'));
+  for (const who of [STAFF, VALID, TRAINEE]) await assertFails(add(who, 'n3'));
+  await seed(async (db) => assert.equal((await getDoc(ref(db, 'audit/add-n3'))).exists(), false));
+});
+
 test('peoplePrivate：本人和幹部以上讀得到；別人讀不到，也不能整批列出', async () => {
   for (const who of [OWNER, ADMIN, STAFF, VALID]) await assertSucceeds(getDoc(ref(as(who), 'peoplePrivate/p-valid')));
   await assertSucceeds(getDoc(ref(as(LAPSED), 'peoplePrivate/p-lapsed'))); // 過期的人仍看得到自己的效期

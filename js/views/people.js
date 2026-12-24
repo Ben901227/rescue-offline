@@ -5,9 +5,9 @@ import { esc, toast, sheet, closeSheet, confirmBox, fmtTime, downloadFile } from
 import { icon } from '../icons.js';
 import { kv } from '../db.js';
 import { state as cloud, isAdmin, isStaff, isTrainee, email, myName } from '../cloud.js';
-import { listPeople, listActivities, getPerson, myPid, staleSince, hasPending, saveMyContact, savePerson, resetValidity, addActivity, newActivityId, voidPoint, settleAll, exportPeople } from '../people.js';
+import { listPeople, listActivities, getPerson, myPid, staleSince, hasPending, saveMyContact, savePerson, addPerson, newPersonId, resetValidity, addActivity, newActivityId, voidPoint, settleAll, exportPeople } from '../people.js';
 import { RATES, addYears, settle } from '../lib/points.js';
-import { CATEGORIES, MAX_DAYS, NEED, cohortText, peopleRows, contactErrors, activityErrors, myStatus, noticeFor, todayTW } from '../lib/roster.js';
+import { CATEGORIES, MAX_DAYS, NEED, cohortText, peopleRows, contactErrors, activityErrors, newPersonErrors, myStatus, noticeFor, todayTW } from '../lib/roster.js';
 
 const PAGE = 30; // 名單一次顯示幾位，其餘按「顯示更多」
 const H1 = 'style="font-size:1.3rem"';
@@ -152,10 +152,11 @@ export const list = {
     if (!allowed(root)) return;
     root.innerHTML = `<h1 ${H1}>人員名單</h1>${OFFLINE}
       <div class="btn-row"><a class="btn" href="#/person">我的資料</a>${isStaff() ? `<a class="btn" href="#/activity">${icon('plus', { size: 18 })}登記活動</a>` : ''}</div>
-      ${isAdmin() ? '<div class="btn-row" id="pplAdmin"><button type="button" class="btn" id="pplSettle" data-net>結算積分與效期</button><button type="button" class="btn" id="pplExport" data-net>匯出 Excel</button></div>' : ''}
+      ${isAdmin() ? '<div class="btn-row" id="pplAdmin"><button type="button" class="btn" id="pplAdd" data-net>新增人員</button><button type="button" class="btn" id="pplSettle" data-net>結算積分與效期</button><button type="button" class="btn" id="pplExport" data-net>匯出 Excel</button></div>' : ''}
       <div id="pplBody"><p class="muted">讀取中…</p></div>`;
     refresh();
     root.querySelector('#pplSettle')?.addEventListener('click', () => settleSheet(() => alive() && draw()));
+    root.querySelector('#pplAdd')?.addEventListener('click', () => addSheet());
     root.querySelector('#pplExport')?.addEventListener('click', (e) => exportExcel(e.currentTarget));
     const body = root.querySelector('#pplBody');
 
@@ -170,7 +171,7 @@ export const list = {
       }
       if (!alive()) return;
       if (!people.length) {
-        body.innerHTML = card('<p>名冊尚未匯入。</p>');
+        body.innerHTML = card(`<p>名冊尚未匯入。</p>${isAdmin() ? '<p class="small">也可以按「新增人員」一位一位加。</p>' : ''}`);
         return;
       }
       let limit = PAGE;
@@ -374,17 +375,18 @@ function statusHtml(s, mine) {
     <p class="muted small" style="margin-top:8px">一段效期內滿 ${NEED} 分，就展延三年，分數重新算。${!s.valid && mine ? '效期過了要恢復資格，請聯絡管理員。' : ''}</p>`;
 }
 
+const textInput = (key, value, type, extra = '') => `<input type="text" id="f-${key}" value="${esc(value || '')}" ${type === 'tel' ? 'inputmode="tel"' : ''} ${extra}>`;
+const emergencyFlds = (relation, e = {}) => `${fld('emergencyName', '緊急聯絡人姓名', textInput('emergencyName', e.name))}
+      ${fld('emergencyPhone', '緊急聯絡人電話', textInput('emergencyPhone', e.phone, 'tel'), '市話要加區碼')}
+      ${fld('emergencyRelation', relation, textInput('emergencyRelation', e.relation), '例如：配偶、父母')}`;
 function contactForm(priv) {
   if (!priv) return '';
   const e = priv.emergency || {};
-  const input = (key, value, type, extra = '') => `<input type="text" id="f-${key}" value="${esc(value || '')}" ${type === 'tel' ? 'inputmode="tel"' : ''} ${extra}>`;
   return `<form class="card" id="contactForm" novalidate>
       <h2>電話與緊急聯絡人</h2>
       <p class="muted small">只有你自己、幹部和管理員看得到。</p>
-      ${fld('phone', '我的手機', input('phone', priv.phone, 'tel', 'autocomplete="tel"'), '例如 0912-345-678')}
-      ${fld('emergencyName', '緊急聯絡人姓名', input('emergencyName', e.name))}
-      ${fld('emergencyPhone', '緊急聯絡人電話', input('emergencyPhone', e.phone, 'tel'), '市話要加區碼')}
-      ${fld('emergencyRelation', '和你的關係', input('emergencyRelation', e.relation), '例如：配偶、父母')}
+      ${fld('phone', '我的手機', textInput('phone', priv.phone, 'tel', 'autocomplete="tel"'), '例如 0912-345-678')}
+      ${emergencyFlds('和你的關係', e)}
       <div class="form-msg" aria-live="polite"></div>
       <div class="btn-row" style="margin-top:12px"><button type="submit" class="btn primary" data-net>儲存</button></div>
     </form>`;
@@ -438,12 +440,56 @@ function voidSheet(pt, done) {
       body: `<p class="muted">作廢後不能復原，紀錄會留著。登記錯的話，作廢後再重新登記。</p>${fld('reason', '原因（必填）', '<input type="text" id="f-reason" maxlength="200" placeholder="例如：登記錯人">')}`,
     },
     {
-      ok: '作廢', said: '已作廢', kind: 'danger-fill void-go',
+      ok: '作廢', said: '已作廢', kind: 'danger-fill',
       check: (f) => (f.querySelector('#f-reason').value.trim() ? {} : { reason: '請填作廢的原因' }),
       save: (f) => voidPoint(pt.id, f.querySelector('#f-reason').value),
       done,
     }
   );
+}
+
+// 在名冊新增一個人。姓名和期別都相同時，要勾選「是另一個人」才能再送
+function addSheet() {
+  const id = newPersonId(); // 重送時用同一個編號，才不會變成兩個人
+  const val = (f, k) => f.querySelector(`#f-${k}`).value;
+  const get = (f) => ({
+    name: val(f, 'name'), cohort: val(f, 'cohort') === '' ? null : Number(val(f, 'cohort')), start: val(f, 'start'), expiry: val(f, 'expiry'), note: val(f, 'note'),
+    phone: val(f, 'phone'), emergency: { name: val(f, 'emergencyName'), phone: val(f, 'emergencyPhone'), relation: val(f, 'emergencyRelation') },
+  });
+  const f = formSheet(
+    {
+      title: '<h2>新增人員</h2>',
+      body: `<p class="muted small">這裡是名冊。要讓他登入 App，還要到管理頁的成員名單加入他的 Gmail。</p>
+        ${fld('name', '姓名', '<input type="text" id="f-name" maxlength="60" autocomplete="off">')}
+        ${fld('cohort', '第幾期', '<input type="number" id="f-cohort" inputmode="numeric" min="0" step="1">', '填數字，例如 9')}
+        ${fld('start', '效期從哪天開始', '<input type="date" id="f-start">')}
+        ${fld('expiry', '到期日（當天仍有效）', '<input type="date" id="f-expiry">', '選了開始日，會自動帶入三年後，也可以改')}
+        <h3 style="margin-top:18px">下面可以先不填</h3>
+        ${fld('phone', '他的手機', textInput('phone', '', 'tel'), '例如 0912-345-678')}
+        ${emergencyFlds('和他的關係')}
+        ${fld('note', '備註', '<input type="text" id="f-note" maxlength="100">', '所有隊員都看得到，不要寫電話等個人資料')}
+        <label class="check" id="sameBox" hidden><input type="checkbox" id="f-same"><span>是另一個同名的人，還是要新增</span></label>`,
+    },
+    {
+      ok: '新增', said: '已新增',
+      check: (form) => newPersonErrors(get(form)).errors,
+      save: (form) => addPerson({ id, ...get(form) }, { allowSame: form.querySelector('#f-same').checked }).catch((e) => {
+        if (e.code === 'same') form.querySelector('#sameBox').hidden = false;
+        throw e;
+      }),
+      done: () => location.hash.startsWith('#/people') && (location.hash = personUrl(id)), // 已經離開名單就不要拉回來
+    }
+  );
+  // 改了姓名或期別，要重新比對有沒有重複
+  const again = () => {
+    f.querySelector('#f-same').checked = false;
+    f.querySelector('#sameBox').hidden = true;
+  };
+  f.querySelector('#f-name').oninput = again;
+  f.querySelector('#f-cohort').oninput = again;
+  f.querySelector('#f-start').onchange = (e) => {
+    if (e.target.value) f.querySelector('#f-expiry').value = addYears(e.target.value, 3);
+  };
 }
 
 function editSheet(pid, p, done) {
