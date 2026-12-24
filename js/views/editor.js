@@ -1,11 +1,11 @@
 // 案件編輯器：用表單填寫案件，存到本機並上傳到雲端。
 // 表單由下方 SECTIONS 描述產生，要加欄位只需改這份描述。
 
-import { esc, toast, confirmBox } from '../ui.js';
+import { esc, toast, confirmBox, draftConflictBox } from '../ui.js';
 import { icon } from '../icons.js';
 import { db, kv } from '../db.js';
 import { validateCase, caseStatus, debriefForEdit, debriefForSave, tidySignalPoints } from '../lib/caseSchema.js';
-import { restoreDraft } from '../lib/caseDiff.js';
+import { restoreDraft, fieldLabels } from '../lib/caseDiff.js';
 import { getPath, setPath, tidy } from '../lib/path.js';
 import { parseCoordinate, wgs84ToTwd97 } from '../lib/twd97.js';
 import { pickPoint, pickBounds } from '../mapPicker.js';
@@ -492,7 +492,13 @@ export async function render(el, app) {
     }
 
     if (b.id === 'restore') {
-      const restored = restoreDraft({ draft: savedDraft.data, base: savedDraft.base, current: original, norm });
+      const from = { draft: savedDraft.data, base: savedDraft.base, current: original, norm };
+      let restored = restoreDraft(from);
+      if (restored.conflicts.length) {
+        const keep = await draftConflictBox(fieldLabels(restored.conflicts));
+        if (!keep) return;
+        restored = restoreDraft({ ...from, keepPhone: keep === 'theirs' });
+      }
       draft = restored.draft === savedDraft.data ? savedDraft.data : toForm(restored.draft);
       base = restored.base;
       draft.debrief = debriefForEdit(draft.debrief);

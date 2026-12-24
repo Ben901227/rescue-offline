@@ -87,10 +87,12 @@ export function applyChanges(current, changes) {
 }
 
 // 還原草稿時表單要放的內容，和之後儲存用來比對的版本（舊版存的草稿沒有記，給 null：儲存時不同的欄位都會先問）。
-// 打草稿時還是雲端案件、現在改成只在這支手機的：草稿是舊內容，只把改過的欄位套到手機目前的版本，不蓋掉手機上寫的
-export function restoreDraft({ draft, base, current, norm = (x) => x }) {
-  if (!current || current._sync?.source === 'cloud' || base?._sync?.source !== 'cloud') return { draft, base: base ?? null };
-  return { draft: applyChanges(current, planSave({ base, next: norm(draft), current, norm }).changes), base: current };
+// 打草稿時還是雲端案件、現在改成只在這支手機的：草稿是舊內容，只把改過的欄位套到手機目前的版本，不蓋掉手機上寫的。
+// 這時存檔不會再問，所以兩邊改到同一欄（conflicts）要在還原時就問；keepPhone：這些欄位留手機上的
+export function restoreDraft({ draft, base, current, keepPhone = false, norm = (x) => x }) {
+  if (!current || current._sync?.source === 'cloud' || base?._sync?.source !== 'cloud') return { draft, base: base ?? null, conflicts: [] };
+  const { changes, conflicts } = planSave({ base, next: norm(draft), current, norm });
+  return { draft: applyChanges(current, keepPhone ? changes.filter((c) => !conflicts.includes(c)) : changes), base: current, conflicts };
 }
 
 const LABELS = {

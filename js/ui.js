@@ -250,15 +250,32 @@ export function confirmBox(message, { ok, cancel = '取消' } = {}) {
 }
 
 // 儲存時發現別人也改了同樣的欄位。回傳 'mine'、'theirs' 或 null（先不存）
-export function conflictBox(labels) {
+export const conflictBox = (labels) =>
+  keepBox({
+    title: '有人也改了同樣的內容',
+    body: `你編輯的這段期間，別人也改了：<b>${esc(labels.join('、'))}</b>。要留下哪一份？`,
+    cancel: '先不存，回去看',
+    theirs: '保留對方的，我改的其他欄位照存',
+    mine: '用我的，蓋掉對方的',
+  });
+// 還原草稿時，手機上的案件也改過同樣的欄位。回傳 'mine'（用草稿的）、'theirs'（留手機上的）或 null（先不還原）
+export const draftConflictBox = (labels) =>
+  keepBox({
+    title: '草稿和手機上的內容不同',
+    body: `寫完草稿之後，手機上的案件也改過：<b>${esc(labels.join('、'))}</b>。要留下哪一份？`,
+    cancel: '先不還原',
+    theirs: '留手機上的，草稿的其他欄位照樣還原',
+    mine: '用草稿的，蓋掉手機上的',
+  });
+function keepBox({ title, body, cancel, theirs, mine }) {
   return new Promise((resolve) => {
     const s = sheet(`
-      <h2>有人也改了同樣的內容</h2>
-      <p>你編輯的這段期間，別人也改了：<b>${esc(labels.join('、'))}</b>。要留下哪一份？</p>
+      <h2>${title}</h2>
+      <p>${body}</p>
       <div class="stack" style="margin-top:14px">
-        <button type="button" class="btn" style="width:100%" data-keep="">先不存，回去看</button>
-        <button type="button" class="btn" style="width:100%" data-keep="theirs">保留對方的，我改的其他欄位照存</button>
-        <button type="button" class="btn danger" style="width:100%" data-keep="mine">用我的，蓋掉對方的</button>
+        <button type="button" class="btn" style="width:100%" data-keep="">${cancel}</button>
+        <button type="button" class="btn" style="width:100%" data-keep="theirs">${theirs}</button>
+        <button type="button" class="btn danger" style="width:100%" data-keep="mine">${mine}</button>
       </div>`);
     let done = false;
     const finish = (v) => {

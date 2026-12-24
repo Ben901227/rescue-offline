@@ -104,14 +104,28 @@ test('fieldLabels：給使用者看的名稱', () => {
 test('還原草稿：案件還在雲端時照舊；改成只在這支手機後，只套上草稿改過的欄位', () => {
   const opened = { ...base, _sync: { source: 'cloud' } };
   const draft = edit((x) => (x.subject.age = 50));
-  assert.deepEqual(restoreDraft({ draft, base: opened, current: opened }), { draft, base: opened });
+  assert.deepEqual(restoreDraft({ draft, base: opened, current: opened }), { draft, base: opened, conflicts: [] });
   // 舊版存的草稿沒有記開頁時的版本
-  assert.deepEqual(restoreDraft({ draft, base: undefined, current: base }), { draft, base: null });
+  assert.deepEqual(restoreDraft({ draft, base: undefined, current: base }), { draft, base: null, conflicts: [] });
   // 新增案件的草稿：沒有目前的案件
-  assert.deepEqual(restoreDraft({ draft, base: null, current: null }), { draft, base: null });
+  assert.deepEqual(restoreDraft({ draft, base: null, current: null }), { draft, base: null, conflicts: [] });
 
   const phone = edit((x) => (x.report = '手機上寫的'));
   const r = restoreDraft({ draft, base: opened, current: phone });
   assert.equal(r.base, phone);
-  assert.deepEqual([r.draft.subject.age, r.draft.report], [50, '手機上寫的']);
+  assert.deepEqual([r.draft.subject.age, r.draft.report, r.conflicts], [50, '手機上寫的', []]);
+});
+
+test('還原草稿：兩邊改到同一欄要列為衝突，可以選留手機上的，其他欄位照樣還原', () => {
+  const opened = { ...base, _sync: { source: 'cloud' } };
+  const draft = edit((x) => {
+    x.subject.age = 50;
+    x.log.push({ date: '10/12', entries: ['草稿寫的'] });
+  });
+  const phone = edit((x) => x.log.push({ date: '10/11', entries: ['手機上寫的'] }));
+  const mine = restoreDraft({ draft, base: opened, current: phone });
+  assert.deepEqual(fieldLabels(mine.conflicts), ['每日搜救紀錄']);
+  assert.deepEqual([mine.draft.log, mine.draft.subject.age], [draft.log, 50]);
+  const theirs = restoreDraft({ draft, base: opened, current: phone, keepPhone: true });
+  assert.deepEqual([theirs.draft.log, theirs.draft.subject.age], [phone.log, 50]);
 });
