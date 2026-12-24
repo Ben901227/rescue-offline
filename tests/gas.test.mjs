@@ -41,10 +41,10 @@ test('setup 只留一個定時執行；teardown 只刪定時執行，設定與�
   g.ctx.setup();
   g.ctx.setup();
   assert.deepEqual(g.triggers.map((t) => [t.f, t.m]), [['other', undefined], ['runPending', 5]]);
-  g.store.set('POINTS_CURSOR', 'x');
+  g.store.set('POINTS', 'x');
   g.ctx.teardown();
   assert.deepEqual(g.triggers.map((t) => t.f), ['other']);
-  assert.deepEqual([...g.store.keys()], ['PROJECT_ID', 'POINTS_CURSOR']);
+  assert.deepEqual([...g.store.keys()], ['PROJECT_ID', 'POINTS']);
 });
 
 test('setup 連不到資料庫時說明原因，不建立定時執行', () => {
@@ -75,7 +75,7 @@ test('整次失敗時：doPost 只回失敗，不說原因；不更新執行時�
     assert.throws(() => g.ctx.runPending(), (e) => !/王小明|0912|1990/.test(e.message));
     assert.ok(!g.calls.some((c) => c.kind === 'commit'));
     assert.doesNotMatch(g.logs.join('\n'), /王小明|0912|1990/);
-    assert.equal(g.store.get('POINTS_CURSOR'), undefined);
+    assert.equal(g.store.get('POINTS'), undefined);
   }
 });
 
@@ -89,4 +89,13 @@ test('上一次還沒跑完就不重複執行', () => {
   const g = loadGas({ fetch: empty, locked: true });
   assert.equal(g.ctx.doPost({}), '{"ok":true}');
   assert.equal(g.calls.length, 0);
+});
+
+test('回應是 200 但中途夾帶錯誤、或少了內容：當成失敗，不能當成沒有資料', () => {
+  const bad = [
+    ({ kind }) => kind === 'runQuery' && ok([{ readTime }, { error: { status: 'UNAVAILABLE', message: '王小明' } }]),
+    ({ kind }) => kind === 'runQuery' && ok([]),
+  ];
+  for (const f of bad) assert.throws(() => loadGas({ fetch: (c) => f(c) || empty(c) }).ctx.runPending(), (e) => !/王小明/.test(e.message));
+  assert.throws(() => loadGas({ fetch: ({ kind }) => ok(kind === 'batchGet' ? [] : [{ readTime }]) }).ctx.setup(), /不完整/);
 });

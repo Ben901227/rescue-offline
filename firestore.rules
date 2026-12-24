@@ -90,7 +90,7 @@ service cloud.firestore {
       function formKeys() { return ['name', 'cohort', 'phone', 'birthday', 'status', 'at']; }
       function okForm(d) {
         return d.status == 'pending' && d.at == request.time
-          && d.name is string && d.name.size() > 0 && d.name.size() <= 40
+          && d.name is string && d.name.size() > 0 && d.name.size() <= 60
           && d.cohort is int && d.cohort >= 0 && d.cohort <= 8
           && d.phone is string && d.phone.matches('^09[0-9]{8}$')
           && d.birthday is string && d.birthday.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');

@@ -54,7 +54,7 @@ test('送出時不能自己寫結果、次數、人員編號或其他欄位', as
 
 test('四個欄位的格式都要對，時間一定是伺服器時間', async () => {
   const bad = [
-    { name: '' }, { name: 'x'.repeat(41) }, { name: 1 }, { cohort: '6' }, { cohort: -1 }, { cohort: 9 }, { cohort: 1.5 },
+    { name: '' }, { name: 'x'.repeat(61) }, { name: 1 }, { cohort: '6' }, { cohort: -1 }, { cohort: 9 }, { cohort: 1.5 },
     { phone: '912345678' }, { phone: '0912-345-678' }, { phone: 912345678 }, { birthday: '1990/1/2' }, { birthday: 19900102 },
     { at: Timestamp.fromMillis(0) },
   ];

@@ -34,6 +34,7 @@ export function loadGas({ fetch, project = 'demo-gas', locked = false }) {
     },
   });
   vm.runInContext(code, ctx);
+  vm.runInContext('globalThis.setClock = (f) => { Date.now = f; };', ctx); // 測試逾時用
   return { ctx, store, triggers, logs, calls };
 }
 

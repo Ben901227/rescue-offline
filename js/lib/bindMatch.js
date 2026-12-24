@@ -23,11 +23,27 @@ const isMobile = (s) => /^09\d{8}$/.test(s);
 const isDay = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
 const lower = (s) => String(s ?? '').trim().toLowerCase();
 
+// 一筆申請和名冊上一個人比對。
+//   all：四項全對　found：姓名相同，或另外三項都相同，也就是「找得到這個人、只是填錯」　complete：名冊資料齊全，可以自動比對
+function check(input, c) {
+  const name = normName(input.name);
+  const phone = normPhone(input.phone);
+  const theirs = normPhone(c.phone);
+  const sameName = !!name && normName(c.name) === name;
+  const sameRest = Number.isInteger(input.cohort) && c.cohort === input.cohort
+    && isMobile(phone) && theirs === phone
+    && isDay(input.birthday) && c.birthday === input.birthday;
+  return { all: sameName && sameRest, found: sameName || sameRest, complete: Number.isInteger(c.cohort) && isMobile(theirs) && isDay(c.birthday) };
+}
+// 這筆申請是不是衝著這個人來的（後端用來累計這個人被填錯幾次）
+export const looksLike = (input, c) => check(input, c).found;
+
 // 決定一筆申請的結果。
-//   input：申請的 { name, cohort, phone, birthday }；attempts：之前已經錯幾次
-//   account：申請的帳號 { email, role, personId }，不在名單內時 role 是 null
+//   input：申請的 { name, cohort, phone, birthday }；attempts：這個帳號之前已經錯幾次
+//   account：申請的帳號 { email, role, personId }，不在名單內時 role 是 null；personId 是這個帳號已經綁定的人
 //   restricted：案件是否已改成只有參與的人看得到（settings/access.cases == 'restricted'）
-//   candidates：名冊上姓名或手機可能相符的人 [{ personId, name, cohort, phone, birthday, email：已綁的 Gmail }]
+//   candidates：名冊上姓名或手機可能相符的人 [{ personId, name, cohort, phone, birthday, email, fails }]
+//     email：已綁的 Gmail；fails：這個人被填錯幾次，不分帳號，防止換帳號一直猜
 // 回傳 { status: 'linked', personId } | { status: 'mismatch', attempts } | { status: 'manual', reason }
 // reason 只給管理員看，不能寫進申請人讀得到的地方：notFound 等於告訴他姓名不對，taken 等於告訴他四項都對。
 export function decideBind({ input, attempts = 0, account, restricted, candidates }) {
@@ -37,16 +53,10 @@ export function decideBind({ input, attempts = 0, account, restricted, candidate
   if (!account.role && !restricted) return manual('notOpen');
   if (attempts >= MAX_ATTEMPTS) return manual('attempts');
 
-  const name = normName(input.name);
-  const phone = normPhone(input.phone);
-  const checked = candidates.map((c) => {
-    const theirs = normPhone(c.phone);
-    const sameName = !!name && normName(c.name) === name;
-    const sameRest = Number.isInteger(input.cohort) && c.cohort === input.cohort
-      && isMobile(phone) && theirs === phone
-      && isDay(input.birthday) && c.birthday === input.birthday;
-    return { c, all: sameName && sameRest, found: sameName || sameRest, complete: isMobile(theirs) && isDay(c.birthday) };
-  });
+  const checked = candidates.map((c) => ({ c, ...check(input, c) }));
+  const found = checked.filter((x) => x.found);
+  // 填對填錯都一樣轉人工，不然從結果就猜得出來
+  if (found.some((x) => x.c.fails >= MAX_ATTEMPTS)) return manual('guessed');
 
   const hits = checked.filter((x) => x.all);
   if (hits.length > 1) return manual('many');
@@ -58,8 +68,6 @@ export function decideBind({ input, attempts = 0, account, restricted, candidate
     if (p.email && !account.role) return manual('removed');
     return { status: 'linked', personId: p.personId };
   }
-  // 姓名相同，或另外三項都相同，才算「找得到這個人、只是填錯」
-  const found = checked.filter((x) => x.found);
   if (!found.length) return manual('notFound');
   if (found.some((x) => !x.complete)) return manual('incomplete');
   return attempts + 1 >= MAX_ATTEMPTS ? manual('attempts') : { status: 'mismatch', attempts: attempts + 1 };

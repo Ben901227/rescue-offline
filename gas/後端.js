@@ -7,11 +7,12 @@
 //
 // 指令碼屬性：
 //   PROJECT_ID     Firebase 專案代號，部署時自己填
-//   POINTS_CURSOR  積分處理到什麼時間（程式自己寫；刪掉就全部重算一次，結果相同）
-//   POINTS_DONE    處理時間之後已經算好的人（程式自己寫）
+//   POINTS         積分處理到哪裡（程式自己寫；刪掉就全部重算一次，結果相同）
 
 const TRIGGER = 'runPending';
-const MAX_RUN_MS = 4 * 60 * 1000; // Apps Script 一次最多 6 分鐘，留時間收尾，剩下的下次做
+// Apps Script 一次最多 6 分鐘，留時間收尾，沒做完的下次做。重算先停，綁定才不會一直輪不到
+const SETTLE_MS = 2.5 * 60 * 1000;
+const BIND_MS = 4 * 60 * 1000;
 const OVERLAP_MS = 2 * 60 * 1000; // 伺服器時間較早的寫入可能較晚才看得到，每次往回多看 2 分鐘
 const MAX_TRIES = 3;
 
@@ -46,12 +47,12 @@ function runPending() {
   if (!lock.tryLock(20000)) return null;
   try {
     const run = { bound: 0, settled: 0, failed: 0 };
-    const stopAt = Date.now() + MAX_RUN_MS;
+    const began = Date.now();
     let broken = null;
     // 先算效期再綁定，剛綁定的人就拿到最新的效期。其中一項整個失敗，另一項照做
-    [settleChanged_, bindPending_].forEach((work) => {
+    [[settleChanged_, SETTLE_MS], [bindPending_, BIND_MS]].forEach(([work, ms]) => {
       try {
-        work(run, stopAt);
+        work(run, began + ms);
       } catch (e) {
         console.error(`${work.name} 沒有做完：${e.message}`);
         broken = broken || e;
@@ -72,64 +73,50 @@ function runPending() {
 
 // ---- 積分與效期 ----
 
-// 找出上次處理之後新增或作廢的積分，重算這些人。全部成功才推進處理時間；
-// 已算好的人記在 POINTS_DONE，有人一直失敗時，其他人才不會每 5 分鐘重讀一次
+// 找出上次處理之後新增或作廢的積分，重算這些人。進度存在 POINTS：
+//   cursor  這個時間以前的全部處理完了，有人沒算完就不推進
+//   seen    這個時間以前的積分已經看過，下次從這裡往後找
+//   todo    看過但還沒算完的人，每次都再試
+// 分成兩個時間，是因為只靠 cursor 的話，一個人算不出來就會每 5 分鐘重讀全部積分，用完資料庫的免費額度
 function settleChanged_(run, stopAt) {
   const props = PropertiesService.getScriptProperties();
-  const cursor = props.getProperty('POINTS_CURSOR') || '1970-01-01T00:00:00Z';
-  const done = JSON.parse(props.getProperty('POINTS_DONE') || '{}');
+  const state = JSON.parse(props.getProperty('POINTS') || '{"cursor":"1970-01-01T00:00:00.000Z","todo":[]}');
+  const from = state.seen || state.cursor;
   const { docs, readTime } = query_({
     from: [{ collectionId: 'points' }],
-    where: where_('changedAt', 'GREATER_THAN', { timestampValue: cursor }),
-    select: { fields: [{ fieldPath: 'personId' }, { fieldPath: 'changedAt' }] },
+    where: where_('changedAt', 'GREATER_THAN', { timestampValue: from }),
+    select: { fields: [{ fieldPath: 'personId' }] },
   });
+  const fresh = docs.map((d) => d.data.personId).filter((pid) => typeof pid === 'string' && pid && !pid.includes('/'));
 
-  const people = {};
-  docs.forEach(({ data }) => {
-    if (typeof data.personId !== 'string' || !data.personId || data.personId.includes('/')) return;
-    const p = people[data.personId] || (people[data.personId] = { count: 0, last: 0 });
-    p.count++;
-    p.last = Math.max(p.last, Date.parse(data.changedAt));
-  });
-
-  const next = {};
-  let complete = true;
-  Object.keys(people).forEach((pid) => {
-    const mark = `${people[pid].count}.${people[pid].last.toString(36)}`;
-    if (done[pid] === mark) {
-      next[pid] = mark;
-      return;
-    }
-    if (Date.now() > stopAt) {
-      complete = false;
-      return;
-    }
+  const todo = [...new Set([...fresh, ...state.todo])].filter((pid) => {
+    if (Date.now() > stopAt) return true;
     try {
-      if (settlePerson_(pid)) run.settled++;
-      next[pid] = mark;
+      settlePerson_(pid);
+      run.settled++;
+      return false;
     } catch (e) {
-      complete = false;
       run.failed++;
       console.error(`人員 ${pid} 沒有算完：${e.message}`);
+      return true;
     }
   });
 
-  const saved = JSON.stringify(next);
-  props.setProperty('POINTS_DONE', saved.length > 8000 ? '{}' : saved); // 屬性一格上限 9 KB；放不下就下次重算
-  if (complete && readTime) {
-    const reached = new Date(Date.parse(readTime) - OVERLAP_MS).toISOString();
-    if (Date.parse(reached) > Date.parse(cursor)) props.setProperty('POINTS_CURSOR', reached);
-  }
+  const reached = new Date(Math.max(Date.parse(readTime) - OVERLAP_MS, Date.parse(from))).toISOString();
+  const cursor = todo.length ? state.cursor : reached;
+  const saved = JSON.stringify({ cursor, seen: reached, todo });
+  // 屬性一格上限 9 KB；放不下就從 cursor 重新找一次
+  props.setProperty('POINTS', saved.length > 8000 ? JSON.stringify({ cursor, todo: [] }) : saved);
 }
 
-// 從起算的那段效期和全部積分重算一個人。沒有人員檔或沒有起算效期的先略過，回傳 false
+// 從起算的那段效期和全部積分重算一個人。沒有人員檔或起算效期就丟錯，留到下次：可能只是還沒匯入完
 function settlePerson_(pid) {
-  return retry_(() => {
+  retry_(() => {
     // 先讀要寫的文件、後讀積分：讀完之後有別人算過，更新時間就會不同，不會用舊的積分蓋掉新的結果
     const [person, priv] = get_([`people/${pid}`, `peoplePrivate/${pid}`]);
-    if (!person || !priv || !priv.data.base) return false;
-    const email = emailOf_(priv.data.email);
-    const member = email ? get_([`members/${email}`])[0] : null;
+    if (!person || !priv || !priv.data.base) throw new Error('沒有人員檔或起算效期');
+    settle({ base: priv.data.base, points: [] }); // 效期不對先停，不用讀積分
+    const members = accountsOf_(pid);
     const points = query_({ from: [{ collectionId: 'points' }], where: where_('personId', 'EQUAL', enc_(pid)) }).docs.map((d) => d.data);
     const r = settle({ base: priv.data.base, points });
 
@@ -139,16 +126,14 @@ function settlePerson_(pid) {
     }
     const old = priv.data.expiry;
     if (old !== r.expiry || priv.data.start !== r.start) {
-      const longer = !!old && r.expiry > old;
+      const longer = !!old && r.expiry > old && r.extended > 0;
       writes.push(update_(priv, { start: r.start, expiry: r.expiry }, {
         stamps: longer ? ['extendedAt'] : [],
-        remove: r.extended ? [] : ['extendedAt'], // 縮回沒有展延的狀態，就沒有展延時間
+        remove: old === r.expiry ? [] : ['extendedAt'], // 不是因為積分展延而變動，就拿掉展延時間
       }));
     }
     const until = validUntil_(r.expiry);
-    if (member && member.data.personId === pid && Date.parse(member.data.validUntil) !== Date.parse(until)) {
-      writes.push(update_(member, { validUntil: new Date(until) }));
-    }
+    members.filter((m) => Date.parse(m.data.validUntil) !== Date.parse(until)).forEach((m) => writes.push(update_(m, { validUntil: new Date(until) })));
     return commit_(writes) ? true : RETRY;
   });
 }
@@ -176,27 +161,41 @@ function bindOne_(email) {
     const input = request.data;
     const attempts = Number.isInteger(input.attempts) ? input.attempts : 0;
     const found = candidates_(input, email);
+    // 人員檔上已經記著這個 Gmail 的人：就算帳號被移出名單，也不能改綁別人
+    const owns = query_({ from: [{ collectionId: 'peoplePrivate' }], where: where_('email', 'EQUAL', enc_(email)), limit: 5 }).docs.map((d) => d.id);
+    const role = member ? member.data.role : null;
+    const mine = found.filter((f) => f.candidate.email === email).map((f) => f.candidate.personId);
     const result = decideBind({
       input,
       attempts,
-      account: { email, role: member ? member.data.role : null, personId: member ? member.data.personId : null },
+      account: { email, role, personId: (member && member.data.personId) || owns.find((pid) => !mine.includes(pid)) || null },
       restricted: !!access && access.data.cases === 'restricted',
       candidates: found.map((f) => f.candidate),
     });
 
     const writes = [];
     const audit = { result: result.status };
+    // 填錯時，被猜的那個人也累計一次。只有幹部以上和本人讀得到人員檔，申請人看不到
+    const miss = result.status === 'mismatch' || (result.reason === 'attempts' && attempts < MAX_ATTEMPTS);
+    const near = found.filter((f) => looksLike(input, f.candidate));
+    if (near.length) audit.near = near.map((f) => f.candidate.personId);
+    if (miss) near.filter((f) => f.priv).forEach((f) => writes.push(update_(f.priv, { bindFails: f.candidate.fails + 1 })));
     if (result.status === 'linked') {
-      const { person, priv } = found.find((f) => f.candidate.personId === result.personId);
+      const { person, priv, insurance } = found.find((f) => f.candidate.personId === result.personId);
       const set = { personId: result.personId };
       if (priv.data.expiry) set.validUntil = new Date(validUntil_(priv.data.expiry));
       if (!member) Object.assign(set, { role: 'member', name: person.data.name, via: 'bind', addedBy: 'backend', addedAt: new Date().toISOString() });
       writes.push(
         update_(member || { name: name_(`members/${email}`) }, set, { remove: ['validUntil'] }),
-        update_(priv, { email }),
+        update_(priv, { email }, { remove: ['bindFails'] }),
+        // 判斷用到但不用改的資料：寫回同樣的值，只為了確認讀完之後沒有人改過
+        update_(person, { name: person.data.name }),
+        update_(insurance, { birthday: insurance.data.birthday }),
+        ...(member ? [] : [update_(access, { cases: access.data.cases })]),
         update_(request, { status: 'linked', personId: result.personId }, { remove: ['phone', 'birthday'] }),
       );
       audit.personId = result.personId;
+      delete audit.near;
     } else if (result.status === 'mismatch') {
       writes.push(update_(request, { status: 'mismatch', attempts: result.attempts }, { remove: ['phone', 'birthday'] }));
       audit.attempts = result.attempts;
@@ -205,7 +204,7 @@ function bindOne_(email) {
       writes.push(update_(request, { status: 'manual', ...(result.reason === 'attempts' ? { attempts: MAX_ATTEMPTS } : {}) }));
       audit.reason = result.reason;
     }
-    writes.push(update_({ name: name_(`audit/${Utilities.getUuid()}`) }, { by: 'backend', action: 'bind', target: email, detail: audit }, { stamps: ['at'] }));
+    writes.push(update_({ name: name_(`audit/${Utilities.getUuid()}`) }, { by: 'backend', action: 'bind.auto', target: email, detail: audit }, { stamps: ['at'] }));
     return commit_(writes) ? result.status : RETRY;
   });
 }
@@ -221,12 +220,13 @@ function candidates_(input, applicant) {
     const [person, priv, insurance] = get_([`people/${pid}`, `peoplePrivate/${pid}`, `insurance/${pid}`]);
     if (!person) return null;
     // 管理員可能只改了名單：名單上有別的帳號用這個人員編號，也算已經綁定
-    const holders = query_({ from: [{ collectionId: 'members' }], where: where_('personId', 'EQUAL', enc_(pid)), limit: 5 }).docs.map((d) => d.id);
+    const holders = accountsOf_(pid).map((d) => d.id);
     const own = priv ? emailOf_(priv.data.email) : null;
     const others = [own, ...holders].filter((e) => e && e !== applicant);
     return {
       person,
       priv,
+      insurance,
       candidate: {
         personId: pid,
         name: person.data.name,
@@ -234,11 +234,14 @@ function candidates_(input, applicant) {
         phone: priv ? priv.data.phone : null,
         birthday: insurance ? insurance.data.birthday : null,
         email: others[0] || own,
+        fails: (priv && priv.data.bindFails) || 0,
       },
     };
   }).filter(Boolean);
 }
 
+// 名單上用這個人員編號的帳號
+const accountsOf_ = (pid) => query_({ from: [{ collectionId: 'members' }], where: where_('personId', 'EQUAL', enc_(pid)) }).docs;
 const emailOf_ = (v) => (typeof v === 'string' && v.trim() ? v.trim().toLowerCase() : null);
 // 到期日當天仍有效，所以是隔天 00:00（台灣時間），也就是到期日的 16:00 UTC
 const validUntil_ = (expiry) => `${expiry}T16:00:00Z`;
@@ -278,9 +281,11 @@ function api_(method, body) {
   } catch (e) {
     // 解析失敗的訊息會帶出內容，不能照抄
   }
-  if (code === 200 && data) return { data };
+  // 讀取是一段一段回的，可能回了 200 才在中途出錯；漏看會把「沒讀到」當成「沒有」
+  const broken = Array.isArray(data) && data.find((r) => r.error);
+  if (code === 200 && data && !broken) return { data };
   // 只留狀態代碼：回應的說明文字可能有文件名稱（Gmail）或內容
-  const error = Array.isArray(data) ? data[0] && data[0].error : data && data.error;
+  const error = broken ? broken.error : data && data.error;
   const status = error && /^[A-Z_]+$/.test(error.status) ? error.status : '';
   return { error: `資料庫回應 ${code} ${status}`.trim(), status };
 }
@@ -294,16 +299,20 @@ function read_(method, body) {
 // 一次讀多份文件，照順序回傳；不存在的是 null
 function get_(paths) {
   const names = paths.map(name_);
-  const found = {};
+  const got = {};
   read_('batchGet', { documents: names }).forEach((r) => {
-    if (r.found) found[r.found.name] = doc_(r.found);
+    if (r.found) got[r.found.name] = doc_(r.found);
+    if (r.missing) got[r.missing] = null;
   });
-  return names.map((n) => found[n] || null);
+  if (names.some((n) => !(n in got))) throw new Error('資料庫的回應不完整');
+  return names.map((n) => got[n]);
 }
 
 function query_(structuredQuery) {
   const rows = read_('runQuery', { structuredQuery });
-  return { docs: rows.filter((r) => r.document).map((r) => doc_(r.document)), readTime: rows.map((r) => r.readTime).filter(Boolean).pop() };
+  const readTime = rows.map((r) => r.readTime).filter(Boolean).pop(); // 查不到任何資料時也會有
+  if (!readTime) throw new Error('資料庫的回應不完整');
+  return { docs: rows.filter((r) => r.document).map((r) => doc_(r.document)), readTime };
 }
 
 const doc_ = (d) => ({ id: d.name.split('/').pop(), name: d.name, updateTime: d.updateTime, data: dec_({ mapValue: { fields: d.fields } }) });

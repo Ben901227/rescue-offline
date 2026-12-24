@@ -1,7 +1,7 @@
 // Gmail 綁定的比對。人物與號碼全部虛構
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normName, normPhone, decideBind, MAX_ATTEMPTS } from '../js/lib/bindMatch.js';
+import { normName, normPhone, decideBind, looksLike, MAX_ATTEMPTS } from '../js/lib/bindMatch.js';
 
 const person = (x = {}) => ({ personId: 'p1', name: '王小明', cohort: 6, phone: '0912345678', birthday: '1990-01-02', email: null, ...x });
 const input = (x = {}) => ({ name: '王小明', cohort: 6, phone: '0912345678', birthday: '1990-01-02', ...x });
@@ -59,6 +59,7 @@ test('名冊找不到、缺手機或生日、符合多人', () => {
   assert.deepEqual(run({ input: input({ name: '李大華', birthday: '1980-01-01' }) }), { status: 'manual', reason: 'notFound' });
   assert.deepEqual(run({ candidates: [person({ phone: '' })] }), { status: 'manual', reason: 'incomplete' });
   assert.deepEqual(run({ candidates: [person({ birthday: null })] }), { status: 'manual', reason: 'incomplete' });
+  assert.deepEqual(run({ candidates: [person({ cohort: null })] }), { status: 'manual', reason: 'incomplete' });
   assert.deepEqual(run({ candidates: [person(), person({ personId: 'p2' })] }), { status: 'manual', reason: 'many' });
 });
 
@@ -85,4 +86,17 @@ test('已在名單內的帳號，切換前也能綁定；重做一次結果相�
 
 test('名冊上是這個 Gmail，但帳號已經被移出名單：不能靠申請自己回來', () => {
   assert.deepEqual(run({ candidates: [person({ email: 'a@example.com' })] }), { status: 'manual', reason: 'removed' });
+});
+
+test('同一個人被錯滿 5 次（不管用幾個帳號）：之後不論填對填錯都轉人工', () => {
+  const candidates = [person({ fails: 5 })];
+  assert.deepEqual(run({ candidates }), { status: 'manual', reason: 'guessed' });
+  assert.deepEqual(run({ candidates, input: input({ cohort: 5 }) }), { status: 'manual', reason: 'guessed' });
+  assert.deepEqual(run({ candidates: [person({ fails: 4 })] }), LINKED);
+});
+
+test('looksLike：姓名相同，或另外三項都相同', () => {
+  assert.equal(looksLike(input({ cohort: 5, phone: '0900000000' }), person()), true);
+  assert.equal(looksLike(input({ name: '李大華' }), person()), true);
+  assert.equal(looksLike(input({ name: '李大華', cohort: 5 }), person()), false);
 });

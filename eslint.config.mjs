@@ -38,7 +38,7 @@ export default [
     files: ['gas/*.js'],
     languageOptions: {
       sourceType: 'script',
-      globals: Object.fromEntries(['console', 'ContentService', 'LockService', 'PropertiesService', 'ScriptApp', 'UrlFetchApp', 'Utilities', 'settle', 'decideBind', 'normName', 'normPhone', 'MAX_ATTEMPTS'].map((k) => [k, 'readonly'])),
+      globals: Object.fromEntries(['console', 'ContentService', 'LockService', 'PropertiesService', 'ScriptApp', 'UrlFetchApp', 'Utilities', 'settle', 'decideBind', 'looksLike', 'normName', 'normPhone', 'MAX_ATTEMPTS'].map((k) => [k, 'readonly'])),
     },
   },
   { files: ['tests/**', 'rules-tests/**', 'tools/**', 'scripts/**'], languageOptions: { globals: globals.node } },

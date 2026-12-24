@@ -65,10 +65,15 @@ test('四項全對：名單、Gmail、申請、紀錄一次寫好，手機與生
   assert.deepEqual(await get(`bindRequests/${A}`), { name: '王小明', cohort: 6, status: 'linked', personId: 'p1', at: OLD });
   const [log, ...rest] = await all('audit');
   assert.equal(rest.length, 0);
-  assert.deepEqual([log.by, log.action, log.target, log.detail], ['backend', 'bind', A, { result: 'linked', personId: 'p1' }]);
+  assert.deepEqual([log.by, log.action, log.target, log.detail], ['backend', 'bind.auto', A, { result: 'linked', personId: 'p1' }]);
   assert.ok(log.at instanceof Timestamp);
   // 這四份在同一次提交
-  assert.equal(g.calls.filter((c) => c.kind === 'commit' && c.body.writes.length === 4).length, 1);
+  const commits = g.calls.filter((c) => c.kind === 'commit').map((c) => c.body.writes.map((w) => w.update.name.split('/documents/')[1].split('/')[0]));
+  assert.equal(commits.filter((x) => ['members', 'peoplePrivate', 'bindRequests', 'audit'].every((k) => x.includes(k))).length, 1);
+  // 核對用的寫回沒有動到其他欄位
+  assert.deepEqual(await get('insurance/p1'), { birthday: BIRTHDAY });
+  assert.deepEqual(await get('people/p1'), { name: '王小明', cohort: 6, note: '備註', points: 0, periodPoints: 0 });
+  assert.deepEqual(await get('settings/access'), { cases: 'restricted' });
 });
 
 test('原本在名單內的人只加編號與效期，身分和其他欄位不變', async () => {
@@ -263,7 +268,8 @@ test('一位算不出來：其他人照算，處理時間不推進；修好後�
   await addPoint('x2', 'p2', 2);
   const g = loadGas({ fetch: emulator });
   assert.deepEqual(run(g), { bound: 0, settled: 1, failed: 1 });
-  assert.equal(g.store.get('POINTS_CURSOR'), undefined);
+  const state = () => JSON.parse(g.store.get('POINTS'));
+  assert.deepEqual([state().cursor.slice(0, 4), state().todo], ['1970', ['p1']]);
   assert.equal((await get('people/p2')).points, 2);
   const s = await get('settings/backend');
   assert.equal(s.failed, 1);
@@ -272,7 +278,7 @@ test('一位算不出來：其他人照算，處理時間不推進；修好後�
   g.calls.length = 0;
   assert.deepEqual(run(g), { bound: 0, settled: 1, failed: 0 });
   assert.doesNotMatch(JSON.stringify(g.calls.map((c) => c.body)), /p2/);
-  assert.ok(g.store.get('POINTS_CURSOR'));
+  assert.deepEqual([state().cursor > '2026', state().todo], [true, []]);
   assert.equal((await get('people/p1')).points, 2);
 });
 
@@ -292,11 +298,136 @@ test('一筆申請寫入失敗：其他申請照常處理，下次再試', async
   assert.doesNotMatch(g.logs.join('\n'), /王小明|李大華|0912|0987|1990/);
 });
 
-test('沒有起算效期或找不到人的積分先略過，不算失敗', async () => {
-  await put('people/p1', { name: '王小明', cohort: 6, points: 0, periodPoints: 0 });
-  await put('peoplePrivate/p1', { email: null, phone: PHONE });
+test('有人一直算不出來：不會每次重讀全部積分', async () => {
+  await addPerson('p1', { base: { start: '壞掉', expiry: '2027-05-01' } });
+  for (let i = 0; i < 5; i++) await addPoint(`x${i}`, 'p1', 1);
+  let rows = 0;
+  const g = loadGas({
+    fetch(call) {
+      const r = emulator(call);
+      if (call.kind === 'runQuery') rows += JSON.parse(r.text).filter((x) => x.document).length;
+      return r;
+    },
+  });
+  run(g);
+  rows = 0;
+  assert.equal(run(g).failed, 1);
+  assert.equal(rows, 0);
+});
+
+test('積分比人員檔先寫入：列為未完成，人員檔補上後會補算', async () => {
+  await addPoint('x1', 'p1', 12);
+  const g = loadGas({ fetch: emulator });
+  assert.deepEqual(run(g), { bound: 0, settled: 0, failed: 1 });
+  assert.equal(await get('people/p1'), undefined);
+  await addPerson('p1');
+  assert.deepEqual(run(g), { bound: 0, settled: 1, failed: 0 });
+  assert.equal((await get('peoplePrivate/p1')).expiry, '2030-05-01');
+});
+
+// 第一次寫入前先做 fn（模擬別人剛好同時在寫）
+function raceOn(fn, match = () => true) {
+  const r = { done: false };
+  r.g = loadGas({
+    fetch(call) {
+      if (!r.done && call.kind === 'commit' && match(JSON.stringify(call.body))) {
+        r.done = true;
+        fn(call);
+      }
+      return emulator(call);
+    },
+  });
+  return r;
+}
+const enc = (v) => (typeof v === 'number' ? { integerValue: String(v) } : { stringValue: v });
+const write = (url, path, set) => emulator({ url, body: { writes: [{ update: { name: `projects/demo-gas/databases/(default)/documents/${path}`, fields: Object.fromEntries(Object.entries(set).map(([k, v]) => [k, enc(v)])) }, updateMask: { fieldPaths: Object.keys(set) } }] } });
+
+test('讀完之後這個人才被別的帳號綁走（申請本身沒被動過）：不能蓋掉', async () => {
+  await addPerson('p1');
+  await apply(A);
+  const r = raceOn(({ url }) => write(url, 'peoplePrivate/p1', { email: B }));
+  assert.equal(run(r.g).bound, 0);
+  assert.ok(r.done);
+  assert.equal((await get('peoplePrivate/p1')).email, B);
+  assert.equal(await get(`members/${A}`), undefined);
+  assert.equal((await get(`bindRequests/${A}`)).status, 'manual');
+});
+
+test('寫入前設定被切回 open、期別或生日被改：都要重新判斷', async () => {
+  for (const [path, set, status] of [['settings/access', { cases: 'open' }, 'manual'], ['people/p1', { cohort: 3 }, 'mismatch'], ['insurance/p1', { birthday: '1991-01-01' }, 'mismatch']]) {
+    await put('settings/access', { cases: 'restricted' });
+    await addPerson('p1');
+    await apply(A);
+    const r = raceOn(({ url }) => write(url, path, set));
+    assert.equal(run(r.g).bound, 0, path);
+    assert.ok(r.done);
+    assert.equal((await get(`bindRequests/${A}`)).status, status);
+    assert.equal(await get(`members/${A}`), undefined);
+  }
+});
+
+test('重算時別人剛好也寫了分數：重讀再寫，不用舊的蓋掉', async () => {
+  await addPerson('p1');
   await addPoint('x1', 'p1', 2);
-  await addPoint('x2', 'nobody', 2);
-  assert.deepEqual(run(loadGas({ fetch: emulator })), { bound: 0, settled: 0, failed: 0 });
-  assert.equal(await get('people/nobody'), undefined);
+  const r = raceOn(({ url }) => {
+    write(url, 'points/x1', { points: 5 });
+    write(url, 'people/p1', { points: 5, periodPoints: 5 });
+  }, (body) => body.includes('people/p1'));
+  run(r.g);
+  assert.ok(r.done);
+  assert.equal((await get('people/p1')).points, 5);
+});
+
+test('換不同帳號猜同一個人，合計錯 5 次後，填對也要人工', async () => {
+  await addPerson('p1');
+  for (let i = 0; i < 5; i++) await apply(`x${i}@example.com`, { cohort: i });
+  const g = loadGas({ fetch: emulator });
+  run(g);
+  assert.equal((await get('peoplePrivate/p1')).bindFails, 5);
+  assert.ok((await all('audit')).every((x) => x.detail.near[0] === 'p1'));
+  await apply(A);
+  assert.equal(run(g).bound, 0);
+  assert.equal((await get(`bindRequests/${A}`)).status, 'manual');
+});
+
+test('自己填錯幾次後填對：綁定成功，累計歸零', async () => {
+  await addPerson('p1');
+  await patch('peoplePrivate/p1', { bindFails: 2 });
+  await apply(A);
+  assert.equal(run(loadGas({ fetch: emulator })).bound, 1);
+  assert.equal('bindFails' in (await get('peoplePrivate/p1')), false);
+});
+
+test('被移出名單的人、帳號已屬於別人的：四項全對也轉人工', async () => {
+  await addPerson('p1', { email: A }); // 名冊記著這個 Gmail，但不在名單內
+  await apply(A);
+  await addPerson('p2', { name: '李大華', phone: '0987654321' });
+  await put(`members/${B}`, { role: 'member', personId: 'p9' });
+  await apply(B, { name: '李大華', phone: '0987654321' });
+  await addPerson('p3', { name: '陳小美', phone: '0911111111' });
+  await addPerson('p4', { name: '林小華', phone: '0922222222', email: 'c@example.com' });
+  await apply('c@example.com', { name: '陳小美', phone: '0911111111' }); // 已移出，改用別人的資料
+  assert.equal(run(loadGas({ fetch: emulator })).bound, 0);
+  assert.deepEqual((await all('audit')).map((x) => x.detail.reason).sort(), ['accountLinked', 'accountLinked', 'removed']);
+});
+
+test('時間不夠：沒做到的留到下次，不會漏', async () => {
+  await addPerson('p1');
+  await addPoint('x1', 'p1', 12);
+  await addPerson('p2', { name: '李大華', phone: '0987654321' });
+  await apply(A, { name: '李大華', phone: '0987654321' });
+  let late = 0;
+  const g = loadGas({ fetch: (c) => { late += 400000; return emulator(c); } });
+  g.ctx.setClock(() => Date.now() + late);
+  assert.deepEqual(run(g), { bound: 0, settled: 0, failed: 0 });
+  g.ctx.setClock(() => Date.now());
+  assert.deepEqual(run(g), { bound: 1, settled: 1, failed: 0 });
+});
+
+test('調整過起算效期、但沒有因積分展延：不寫展延時間', async () => {
+  await addPerson('p1', { base: { start: '2025-05-01', expiry: '2028-05-01' }, expiry: '2027-05-01' });
+  await addPoint('x1', 'p1', 1);
+  run(loadGas({ fetch: emulator }));
+  const priv = await get('peoplePrivate/p1');
+  assert.deepEqual([priv.expiry, 'extendedAt' in priv], ['2028-05-01', false]);
 });
