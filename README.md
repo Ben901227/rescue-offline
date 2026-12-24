@@ -5,7 +5,7 @@
 - **App 網址**：[https://eastern-rescue.github.io/rescue-offline/](https://eastern-rescue.github.io/rescue-offline/)（手機開啟後「加入主畫面」即可離線使用）
 - **使用教學**：[https://eastern-rescue.github.io/rescue-offline/guide.html](https://eastern-rescue.github.io/rescue-offline/guide.html)（圖文、大字，App 右上角「?」也能打開）
 
-## 目前功能（v0.0.78）
+## 目前功能（v0.0.79）
 
 各功能的操作步驟見[使用教學](https://eastern-rescue.github.io/rescue-offline/guide.html)；新增或改動功能時，這份清單和教學一起更新。
 
@@ -18,7 +18,7 @@
 - 字的大小可選標準、大、特大，使用教學會跟著放大。
 
 **案件摘要**
-- 目前狀態（搜索中、已尋獲、暫停、結案；填了發現座標自動變已尋獲）、當前任務、失聯者特徵與照片、IPP／PLS／LKP 與最後目擊、聯絡窗口（一鍵撥打）。
+- 目前狀態（搜索中、已尋獲、暫停、結案；填了發現座標自動變已尋獲；找到人後顯示失蹤後第幾天尋獲）、當前任務、失聯者特徵與照片、IPP／PLS／LKP 與最後目擊、聯絡窗口（一鍵撥打）。
 - 失蹤者行程、搜救紀錄、兩者合併的時間軸；案件所在地（訊號握手、天氣、可通訊／訊號點）。
 - 行後檢討：原因、經驗與建議、資料來源、連結、新聞。
 - 文字欄裡的網址自動變成可點的連結；每一區可直接進入編輯。

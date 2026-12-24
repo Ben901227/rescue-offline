@@ -1,7 +1,7 @@
 // 案件匯出（存檔版）的內容模型：把案件與照片整理成與格式無關的章節，
 // PDF（列印頁）與 Word（docx）都從同一份模型輸出，內容才會一致。
 // 純函式，不碰 DOM／Firebase，可在 node 下測試。
-import { caseStatus, foundDistance, debriefForEdit } from './caseSchema.js';
+import { caseStatus, foundDistance, foundDays, debriefForEdit } from './caseSchema.js';
 import { wgs84ToTwd97 } from './twd97.js';
 import { routeLength } from './route.js';
 import { personLabel } from './people.js';
@@ -25,7 +25,7 @@ const MARKER_LABEL = { ipp: 'IPP 初始搜索計畫點', pls: 'PLS 最後目擊�
 // 模型有用到的欄位；其餘的一律放進附錄，避免漏資料
 const KNOWN_TOP = ['id', 'schemaVersion', '_sync', '_localEdit', '_base', 'updatedAt', 'updatedBy', 'meta', 'report', 'subject', 'reporter', 'clothing', 'gear', 'ipp', 'itinerary', 'retreatPlan', 'area', 'teams', 'routes', 'radio', 'checklist', 'log', 'found', 'debrief'];
 const KNOWN_SUB = {
-  meta: ['name', 'title', 'status', 'team', 'reportDate', 'location', 'commandPost', 'dailyMeeting', 'assembly', 'updated', 'source', 'notice'],
+  meta: ['name', 'title', 'status', 'team', 'missingDate', 'reportDate', 'location', 'commandPost', 'dailyMeeting', 'assembly', 'updated', 'source', 'notice'],
   subject: ['name', 'nickname', 'gender', 'age', 'height', 'weight', 'hair', 'medical', 'phone', 'phoneOS', 'social', 'mapReading', 'styles', 'experience', 'notes'],
   reporter: ['name', 'relation', 'phone', 'line'],
   ipp: ['lastSeen', 'likelyArea', 'lastContact', 'contacts', 'lat', 'lng', 'rings', 'pls', 'lkp'],
@@ -151,7 +151,9 @@ export function buildArchive(c, photos, { exportedAt, exportedBy, version, photo
     section('案件基本資料', [
       fields([
         ['搜救單位', m.team],
+        ['失蹤日期', m.missingDate],
         ['通報日期', m.reportDate],
+        ['尋獲天數', foundDays(c)],
         ['案件所在地', m.location],
         ['前進指揮所', m.commandPost],
         ['每日會議', m.dailyMeeting],

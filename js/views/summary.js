@@ -1,6 +1,6 @@
 import { esc, has, nl2br, linkify } from '../ui.js';
 import { icon } from '../icons.js';
-import { caseStatus, foundDistance, hasDebrief, debriefForEdit, signalPoints } from '../lib/caseSchema.js';
+import { caseStatus, foundDistance, foundDays, hasDebrief, debriefForEdit, signalPoints } from '../lib/caseSchema.js';
 import { wgs84ToTwd97 } from '../lib/twd97.js';
 import { KEY_POINTS } from '../lib/mapLabels.js';
 import { watchPhotos, PARTIAL_TEXT, thumbsHtml, bindThumbs, releaseUrls, photoImg, upgradeImg, swapHtml, sensLabel, pickAndUpload } from '../photos.js';
@@ -56,16 +56,18 @@ function statusCard(c) {
   const s = caseStatus(c);
   const found = s === '已尋獲';
   const day = daysSince(c.meta.reportDate);
+  const took = foundDays(c);
   return fold(
     'status',
     '案件狀態',
     `
       <div class="big-status">
         <span class="state ${found ? 'found' : 'active'}">${esc(s)}</span>
-        ${!found && day ? `<span class="chip">搜索第 ${day} 天</span>` : ''}
+        ${took ? `<span class="chip">${took}</span>` : !found && day ? `<span class="chip">搜索第 ${day} 天</span>` : ''}
       </div>
       <dl class="kv" style="margin-top:8px">
         ${row('案件', c.meta.title || c.meta.name)}
+        ${row('失蹤日期', c.meta.missingDate)}
         ${row('通報日期', c.meta.reportDate)}
         ${row('地點', c.meta.location)}
         ${row('前進指揮所', c.meta.commandPost)}

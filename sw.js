@@ -1,5 +1,5 @@
 // 改了任何 App 檔案就把版本號 +1，再執行 npm run hashes。手機下次連線時會更新快取。
-const VERSION = 'v0.0.78';
+const VERSION = 'v0.0.79';
 const SHELL_CACHE = `shell-${VERSION}`;
 const TILE_CACHE = 'tiles-v1';
 const TILE_HOSTS = ['tile.happyman.idv.tw', 'wmts.nlsc.gov.tw'];
@@ -101,7 +101,7 @@ const SHELL = [
 const HASHES = {
   './': '3e656ae4dfd61792',
   'index.html': '3e656ae4dfd61792',
-  'guide.html': 'a0b8b2a766663b56',
+  'guide.html': '9701cf7d77d46148',
   'manifest.webmanifest': '226050f8eb992580',
   'css/app.css': '811d182da880e9f5',
   'js/boot.js': '214e5945dff582ca',
@@ -111,7 +111,7 @@ const HASHES = {
   'js/geo.js': '8747a487943fd124',
   'js/markers.js': '47697f15a7bc6778',
   'js/tiles.js': '7ceb7e4b03c639f0',
-  'js/version.js': '64d34de9b6e62778',
+  'js/version.js': '7560b8048fc6f2c5',
   'js/update.js': '4ebf442563aec65b',
   'js/log.js': '06b5659b818f4d7a',
   'js/lib/logFormat.js': '24f5e9cfd21e178a',
@@ -153,22 +153,22 @@ const HASHES = {
   'js/lib/gpx.js': '36646bbe8603e09f',
   'js/lib/trackTags.js': 'ffa330dba32b74ac',
   'js/tracks.js': '53d574bd95eebd1b',
-  'js/lib/caseSchema.js': '21f468857fd6a5df',
-  'js/views/summary.js': '9aad9678dba177cb',
+  'js/lib/caseSchema.js': '1dd20058c8b0942e',
+  'js/views/summary.js': 'f5c51c9d59a3a1b6',
   'js/views/map.js': 'df22570883d6f94f',
   'js/views/gps.js': '152fe80fe51890a5',
   'js/views/tasks.js': '6537af571f1da91b',
   'js/views/cases.js': 'b5a09892bdfce1be',
   'js/views/settings.js': '07db21f14fdd53ca',
   'js/views/casesettings.js': 'd7e28663ea03ad1a',
-  'js/views/directory.js': '5872dc0d943bfe71',
-  'js/views/editor.js': 'b0ffcf80f99438bf',
+  'js/views/directory.js': 'a2311b6f81f12c85',
+  'js/views/editor.js': '8423e4a1fdc3d816',
   'js/views/report.js': '4ec04b829b91e5b5',
   'js/views/backup.js': '2c9149ebc80d74df',
   'js/caseBackup.js': '98fefa9129179767',
   'js/lib/caseBackup.js': '8b170002f6b1295f',
   'js/lib/zip.js': 'e31042348464528d',
-  'js/lib/report.js': '4034e1dc96db117d',
+  'js/lib/report.js': '1c982942585bc929',
   'js/lib/linkify.js': 'ee83bf787b4e9e42',
   'js/export/docx.js': '42cc4d12f3a442d3',
   'js/export/pdf.js': 'fac636c9d77ce636',
@@ -187,8 +187,8 @@ const HASHES = {
   'icons/icon-180.png': 'c788da6515bc0ecc',
   'icons/icon-192.png': '4b651011d68ff778',
   'icons/icon-512.png': 'ee465ae60f0e62d5',
-  'cases/template.json': 'e6083b53fc2e85b2',
-  'cases/schema.md': '4681597ea436e99f',
+  'cases/template.json': 'f54866ce3421f6ff',
+  'cases/schema.md': '8bed28e4e5478ac8',
 };
 // HASHES 結束
 

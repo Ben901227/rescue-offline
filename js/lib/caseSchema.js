@@ -73,6 +73,26 @@ export function caseStatus(c) {
   return c.found ? '已尋獲' : '搜索中';
 }
 
+// 「2026-10-13 11:36」「2026/10/13」「2026 年 10 月 13 日」→ 從 1970 起算的天數；沒有完整年月日或日期不存在回傳 null
+function dayNumber(v) {
+  const mt = String(v ?? '').match(/(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})(?!\d)/);
+  if (!mt) return null;
+  const [y, m, d] = mt.slice(1).map(Number);
+  const t = new Date(Date.UTC(y, m - 1, d));
+  return t.getUTCMonth() === m - 1 && t.getUTCDate() === d ? t.getTime() / 86400000 : null;
+}
+
+// 尋獲天數：從失蹤日期算到發現時間（當天是第 1 天，和「搜索第 N 天」同一種算法）。
+// 沒填失蹤日期改用通報日期，並寫明是「通報後」。還在搜索或算不出來回傳空字串。
+export function foundDays(c) {
+  if (!isObj(c?.found) || caseStatus(c) === '搜索中') return '';
+  const end = dayNumber(c.found.time);
+  const missing = dayNumber(c.meta?.missingDate);
+  const start = missing ?? dayNumber(c.meta?.reportDate);
+  if (end == null || start == null || end < start) return '';
+  return `${missing != null ? '失蹤' : '通報'}後第 ${end - start + 1} 天尋獲`;
+}
+
 // IPP 座標：先看 ipp 欄位，沒有就用地圖標記裡類型為 IPP 的那一個
 export function ippCoord(c) {
   if (isCoord(c?.ipp)) return { lat: c.ipp.lat, lng: c.ipp.lng };

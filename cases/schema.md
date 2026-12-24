@@ -8,6 +8,7 @@
 | `id` | 案件代號，唯一，例如 `shifanshan-2026-10`（必填） |
 | `meta.name` | 案件短名，顯示在頂部（必填） |
 | `meta.title` / `team` / `reportDate`(YYYY-MM-DD) / `location` / `commandPost` / `dailyMeeting` / `updated` | 案件基本資料 |
+| `meta.missingDate`(YYYY-MM-DD) | 失蹤日期，選填。已尋獲且 `found.time` 有年月日時，用來顯示「失蹤後第 N 天尋獲」（當天算第 1 天）；未填時改用 `reportDate`，顯示「通報後第 N 天尋獲」 |
 | `meta.assembly` | 集合與出發時間，字串陣列 |
 | `meta.status` | 搜索中／已尋獲／暫停／結案。填了發現座標（`found.lat`、`found.lng`）而狀態是「搜索中」或未填時，視為「已尋獲」；未填且沒有座標時，有 `found` 即為「已尋獲」，否則「搜索中」 |
 | `meta.notice` | 頂部提醒文字 |

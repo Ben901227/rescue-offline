@@ -25,6 +25,7 @@ const SECTIONS = [
       { path: 'meta.name', label: '案件短名', hint: '顯示在頂部，例如：示範山', required: true },
       { path: 'meta.title', label: '完整名稱', hint: '例如：2026.10 示範山失蹤案' },
       { path: 'meta.status', label: '狀態', type: 'select', hint: '填了發現座標會自動變成「已尋獲」', options: [['搜索中', '搜索中'], ['已尋獲', '已尋獲'], ['暫停', '暫停'], ['結案', '結案']] },
+      { path: 'meta.missingDate', label: '失蹤日期', type: 'date', hint: '不確定可以不填。找到人後用來算「失蹤後第幾天尋獲」' },
       { path: 'meta.reportDate', label: '通報日期', type: 'date' },
       { path: 'meta.location', label: '案件所在地' },
       { path: 'meta.commandPost', label: '前進指揮所' },
@@ -130,7 +131,7 @@ const SECTIONS = [
     title: '發現失聯者',
     found: true,
     fields: [
-      { path: 'found.time', label: '發現時間', hint: '2026-10-12 11:36' },
+      { path: 'found.time', label: '發現時間', hint: '例如：2026-10-12 11:36。要寫年月日，才能算出第幾天尋獲' },
       { path: 'found', label: '發現座標', type: 'coord' },
       { path: 'found.distanceFromIpp', label: '距 IPP 直線距離', hint: '留空會依 IPP 與發現座標自動計算' },
       { path: 'found.condition', label: '狀況（意識、傷勢）', type: 'textarea' },

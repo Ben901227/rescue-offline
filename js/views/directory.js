@@ -3,7 +3,7 @@
 import { esc, sheet, closeSheet, toast, ask, confirmBox } from '../ui.js';
 import { icon } from '../icons.js';
 import { db, kv } from '../db.js';
-import { caseStatus } from '../lib/caseSchema.js';
+import { caseStatus, foundDays } from '../lib/caseSchema.js';
 import { isLoaded } from '../lib/liveCase.js';
 import { isAdmin, deleteCase, saveAndUpload, state as cloud } from '../cloud.js';
 import { coverPhoto, photoImg, releaseUrls } from '../photos.js';
@@ -43,7 +43,7 @@ function cardHtml(c, current) {
       <span class="dir-text">
         <span class="dir-title"><b>${esc(c.meta.name)}</b> <span class="chip ${s === '已尋獲' ? 'ok' : s === '搜索中' ? '' : 'muted'}">${esc(s)}</span>${current ? ' <span class="chip muted">目前</span>' : ''}</span>
         ${c.meta.title && c.meta.title !== c.meta.name ? `<span class="small">${esc(c.meta.title)}</span>` : ''}
-        <span class="muted small">${esc([c.meta.reportDate, c.meta.location, days ? `搜索第 ${days} 天` : ''].filter(Boolean).join('・'))}</span>
+        <span class="muted small">${esc([c.meta.reportDate, c.meta.location, days ? `搜索第 ${days} 天` : foundDays(c)].filter(Boolean).join('・'))}</span>
         <span class="muted small">${c._sync?.source === 'cloud' ? `雲端・全隊共用${isLoaded(c, 'routes') ? '' : c.routes.length ? '・路線可能不是全部，打開後自動更新' : '・路線還沒下載，打開後自動下載'}` : '只在這支手機'}</span>
       </span>
     </button>
