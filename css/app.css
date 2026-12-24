@@ -289,7 +289,7 @@ textarea { min-height: 120px; font-family: ui-monospace, Menlo, monospace; font-
 .pin.wpt { background: #4b5563; width: 14px; height: 14px; border-width: 2px; }
 .me-dot { width: 18px; height: 18px; border-radius: 50%; background: #2563eb; border: 3px solid #fff; box-shadow: 0 0 0 6px rgba(37,99,235,.25); }
 .leaflet-container { font: inherit; }
-.leaflet-control-attribution { font-size: .65rem; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.leaflet-control-attribution { font-size: .65rem; max-width: 100%; }
 .leaflet-popup-content { margin: 10px 12px; font-size: .9rem; }
 .leaflet-control-layers-expanded { font-size: .95rem; }
 .leaflet-control-layers label { padding: 4px 0; }
@@ -324,7 +324,7 @@ details summary { cursor: pointer; font-weight: 600; min-height: 32px; }
 .fld .err-msg { display: block; color: var(--danger); font-size: .85rem; margin-top: 4px; font-weight: 600; }
 .check { min-height: 44px; }
 
-.route-bar { position: absolute; left: 10px; right: 10px; bottom: 34px; z-index: 900; display: flex; align-items: center; gap: 6px; padding: 8px; border-radius: 14px; background: var(--surface); border: 1px solid var(--line); box-shadow: 0 2px 10px rgba(0,0,0,.25); }
+.route-bar { position: absolute; left: 10px; right: 10px; bottom: 40px; z-index: 900; display: flex; align-items: center; gap: 6px; padding: 8px; border-radius: 14px; background: var(--surface); border: 1px solid var(--line); box-shadow: 0 2px 10px rgba(0,0,0,.25); }
 .route-bar .route-info { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; padding-left: 4px; }
 .route-bar .route-info span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .route-bar .btn { flex: none; }

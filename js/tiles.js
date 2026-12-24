@@ -8,7 +8,7 @@ export const BASEMAPS = [
     id: 'rudy',
     name: '魯地圖（登山）',
     url: 'https://tile.happyman.idv.tw/map/moi_osm/{z}/{x}/{y}.png',
-    attribution: '<a href="https://rudy.basecamp.tw/" target="_blank" rel="noopener">魯地圖 Rudy Map</a> © OpenStreetMap 貢獻者',
+    attribution: '<a href="https://rudymap.tw/" target="_blank" rel="noopener">魯地圖 Rudy Map</a> © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap 貢獻者</a>，等高線：內政部、JAXA AW3D30',
     maxNativeZoom: 18,
     avgKB: 40,
   },
