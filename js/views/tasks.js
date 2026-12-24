@@ -3,7 +3,8 @@ import { db, kv } from '../db.js';
 import { icon } from '../icons.js';
 import { routeLength } from '../lib/route.js';
 import { fmtDist } from '../markers.js';
-import { state as cloud } from '../cloud.js';
+import { state as cloud, caps } from '../cloud.js';
+import { readOnlyBanner } from './caseaccess.js';
 import { watchPhotos, PARTIAL_TEXT, personLabel, deletePhoto, photoImg, swapHtml, openLightbox, releaseUrls, pickAndUpload } from '../photos.js';
 import { trackInTeam, trackColorAt, teamDateToIso, shortDate, cleanDate } from '../lib/trackTags.js';
 import { notLoadedText } from '../lib/liveCase.js';
@@ -36,7 +37,7 @@ async function loadTeamTracks(el, c) {
 // 頁面開著時，別人上傳或刪除也會即時更新
 let routePhotos = [];
 let stopPhotos = null;
-function drawRoutePhotos(el, list, partial) {
+function drawRoutePhotos(el, list, partial, edit) {
   const box = el.querySelector('#routePhotos');
   if (!box) return;
   routePhotos = list.filter((p) => p.kind === 'route');
@@ -46,10 +47,10 @@ function drawRoutePhotos(el, list, partial) {
           (p) => `<li><button type="button" class="thumb" data-photo-view="${esc(p.id)}" aria-label="放大路線圖${p.caption ? `：${esc(p.caption)}` : ''}">${photoImg(p)}</button>
             <span style="flex:1;min-width:0">${esc(p.caption || '（沒有說明）')}
             <br><span class="muted small">${esc((p.created || '').slice(0, 10))}・${esc(personLabel(p))}</span></span>
-            <button type="button" class="btn small danger" data-photo-del="${esc(p.id)}" aria-label="刪除路線圖">${icon('x')}</button></li>`
+            ${edit ? `<button type="button" class="btn small danger" data-photo-del="${esc(p.id)}" aria-label="刪除路線圖">${icon('x')}</button>` : ''}</li>`
         )
         .join('')}</ul>`
-    : `<p class="muted small">${partial ? PARTIAL_TEXT : '還沒有路線圖。可上傳其他 App 的航跡或規劃截圖。'}</p>`);
+    : `<p class="muted small">${partial ? PARTIAL_TEXT : `還沒有路線圖。${edit ? '可上傳其他 App 的航跡或規劃截圖。' : ''}`}</p>`);
 }
 
 // 讀資料期間又重畫或換到別頁了，這一次就不畫，不要蓋掉新的頁面
@@ -79,6 +80,7 @@ export async function render(el, app) {
   const c = app.current;
   if (!c) return;
   const token = ++renderToken;
+  const { edit } = caps(c);
   // 別人分享、改標的航跡同步進來時重列（在第一個 await 之前掛上，destroy 才一定卸得掉）
   if (onTracks) window.removeEventListener('tracks-data', onTracks);
   onTracks = (e) => e.detail === c.id && loadTeamTracks(el, c);
@@ -100,6 +102,7 @@ export async function render(el, app) {
 
   el.innerHTML = `
     <div class="stack">
+      ${readOnlyBanner(c)}
       <section class="card" data-tour="radio">
         <h2>無線電</h2>
         <dl class="kv">
@@ -123,7 +126,7 @@ export async function render(el, app) {
                           ${t.area ? `<div>負責：${esc(t.area)}</div>` : ''}
                           ${t.note ? `<div class="muted small">${linkify(t.note)}</div>` : ''}
                           ${t.name ? `<div data-team-tracks="${c.teams.indexOf(t)}"></div>
-                          <div class="btn-row" style="margin-top:6px"><button type="button" class="btn small" data-attach-track="${c.teams.indexOf(t)}" aria-label="替「${esc(t.name)}」附上軌跡檔">${icon('route', { size: 18 })}附軌跡檔</button></div>` : ''}</div>`
+                          ${edit ? `<div class="btn-row" style="margin-top:6px"><button type="button" class="btn small" data-attach-track="${c.teams.indexOf(t)}" aria-label="替「${esc(t.name)}」附上軌跡檔">${icon('route', { size: 18 })}附軌跡檔</button></div>` : ''}` : ''}</div>`
                       )
                       .join('')}
                   </details>`
@@ -146,13 +149,13 @@ export async function render(el, app) {
                     ${icon('map')}</a>`
                 )
                 .join('')
-            : routesNote ? '' : '<p class="muted">尚未規劃路線。到「地圖」按路線按鈕，點地圖即可畫出搜救路線（離線也可以）。</p>'
+            : routesNote ? '' : `<p class="muted">尚未規劃路線。${edit ? '到「地圖」按路線按鈕，點地圖即可畫出搜救路線（離線也可以）。' : ''}</p>`
         }
         ${cloud.user ? `<h3 style="margin-top:12px">路線圖</h3><div id="routePhotos"><p class="muted small">讀取中…</p></div>
-          <div class="btn-row" style="margin-top:8px"><button type="button" class="btn small" id="addRoutePhoto">${icon('camera', { size: 18 })}上傳路線圖</button></div>` : ''}
+          ${edit ? `<div class="btn-row" style="margin-top:8px"><button type="button" class="btn small" id="addRoutePhoto">${icon('camera', { size: 18 })}上傳路線圖</button></div>` : ''}` : ''}
       </section>
       <div id="checklists" class="stack"></div>
-      <div class="btn-row"><a class="btn" href="#/case">編輯裝備清單</a>${has(c.checklist) ? '<button class="btn danger" id="resetBtn">重置所有勾選</button>' : ''}</div>
+      <div class="btn-row">${edit ? '<a class="btn" href="#/case">編輯裝備清單</a>' : ''}${has(c.checklist) ? '<button class="btn danger" id="resetBtn">重置所有勾選</button>' : ''}</div>
       <p class="muted small" style="text-align:center">勾選狀態只存在這支手機。</p>
     </div>`;
 
@@ -174,7 +177,7 @@ export async function render(el, app) {
   });
 
   stopPhotos?.();
-  stopPhotos = watchPhotos(c.id, (list, partial) => drawRoutePhotos(el, list, partial));
+  stopPhotos = watchPhotos(c.id, (list, partial) => drawRoutePhotos(el, list, partial, edit));
   el.querySelector('#addRoutePhoto')?.addEventListener('click', () => pickAndUpload(c.id, 'route', { caption: '', placeholder: '例如：第一組 上午' }));
   el.querySelector('#routePhotos')?.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-photo-view],[data-photo-del]');

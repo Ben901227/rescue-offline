@@ -1,6 +1,7 @@
 // 案件匯出（存檔版）的內容模型：把案件與照片整理成與格式無關的章節，
 // PDF（列印頁）與 Word（docx）都從同一份模型輸出，內容才會一致。
 // 純函式，不碰 DOM／Firebase，可在 node 下測試。
+import { ACCESS_KEYS } from './caseAccess.js';
 import { caseStatus, foundDistance, foundDays, debriefForEdit } from './caseSchema.js';
 import { wgs84ToTwd97 } from './twd97.js';
 import { routeLength } from './route.js';
@@ -23,7 +24,7 @@ const PHOTO_KINDS = [
 const MARKER_LABEL = { ipp: 'IPP 初始搜索計畫點', pls: 'PLS 最後目擊位置', lkp: 'LKP 最後已知位置', found: '發現點', camp: '營地', cp: '指揮所', poi: '地點' };
 
 // 模型有用到的欄位；其餘的一律放進附錄，避免漏資料
-const KNOWN_TOP = ['id', 'schemaVersion', '_sync', '_localEdit', '_base', 'updatedAt', 'updatedBy', 'meta', 'report', 'subject', 'reporter', 'clothing', 'gear', 'ipp', 'itinerary', 'retreatPlan', 'area', 'teams', 'routes', 'radio', 'checklist', 'log', 'found', 'debrief'];
+const KNOWN_TOP = ['id', 'schemaVersion', '_sync', '_localEdit', '_base', 'updatedAt', 'updatedBy', 'meta', 'report', 'subject', 'reporter', 'clothing', 'gear', 'ipp', 'itinerary', 'retreatPlan', 'area', 'teams', 'routes', 'radio', 'checklist', 'log', 'found', 'debrief', ...ACCESS_KEYS];
 const KNOWN_SUB = {
   meta: ['name', 'title', 'status', 'team', 'missingDate', 'reportDate', 'location', 'commandPost', 'dailyMeeting', 'assembly', 'updated', 'source', 'notice'],
   subject: ['name', 'nickname', 'gender', 'age', 'height', 'weight', 'hair', 'medical', 'phone', 'phoneOS', 'social', 'mapReading', 'styles', 'experience', 'notes'],

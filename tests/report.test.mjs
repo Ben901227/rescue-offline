@@ -404,3 +404,9 @@ test('讀不到原圖、只有縮圖的照片：存檔版與協勤紀錄都註�
   assert.match(note(buildAssistReport(fullCase(), list, opts), '現場照片'), /^有 1 張/);
   assert.equal(note(buildArchive(fullCase(), [list[1]], opts), '照片'), undefined);
 });
+
+test('參與者名單與結案時間不會當成「其他欄位」印進存檔', () => {
+  const c = { ...fullCase(), aclPeople: ['p-hidden'], aclLeaders: ['p-hidden'], aclRecorders: ['p-hidden'], aclNames: { 'p-hidden': '林大山' }, closedAtMs: 1766600000000 };
+  const text = JSON.stringify(buildArchive(c, [], opts));
+  assert.doesNotMatch(text, /p-hidden|aclPeople|closedAtMs/);
+});

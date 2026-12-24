@@ -1,0 +1,211 @@
+// 案件權限（settings/access）在 App 端的同步：只查自己的案件、清掉不能看的、修改送不出去要說清楚
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { cloud, ME, BOSS, PID, MINE, OTHER, acl, demo, wait, signIn, ids, server, online, mode, lost, edit, actAs } from './fixtures/accessEnv.mjs';
+import { remote, signInAs, queries, listening, offline, recheckRules, cachedCols, confirm } from './fixtures/fakeFirebase.mjs';
+import { check } from './fixtures/fakeMemberCheck.mjs';
+import { db, kv } from './fixtures/memoryDb.mjs';
+import { encode } from '../js/lib/fsCodec.js';
+
+test('沒有設定或是 open：和原本一樣聽全部案件', async () => {
+  await signIn(ME);
+  assert.equal(cloud.state.restricted, false);
+  assert.deepEqual(listening('cases'), [[]]);
+  assert.deepEqual(await ids(), [MINE, OTHER]);
+  await mode('open');
+  assert.deepEqual(listening('cases'), [[]]);
+  assert.equal(await cloud.syncNow(), 2);
+});
+
+test('restricted：隊員的監聽和手動同步只查自己的案件，幹部查全部', async () => {
+  await mode('restricted');
+  await signIn(ME);
+  assert.equal(cloud.state.restricted, true);
+  assert.equal(cloud.state.personId, PID);
+  assert.deepEqual(listening('cases'), [[['aclPeople', 'array-contains', PID]]]);
+  assert.deepEqual(await ids(), [MINE]);
+  assert.equal(cloud.state.status, 'synced');
+  queries.length = 0;
+  assert.equal(await cloud.syncNow(), 1);
+  assert.deepEqual(queries.find((q) => q.path === 'cases').filters, [['aclPeople', 'array-contains', PID]]);
+
+  actAs(BOSS);
+  await signIn(BOSS);
+  assert.deepEqual(listening('cases'), [[]]);
+  assert.deepEqual(await ids(), [MINE, OTHER]);
+});
+
+test('restricted：帳號還沒對應到名冊的隊員，不查案件，狀態仍是已同步', async () => {
+  remote.set(`members/${ME}`, { role: 'member' });
+  await signIn(ME);
+  assert.equal((await ids()).length, 2);
+  await mode('restricted');
+  assert.deepEqual(listening('cases'), []);
+  assert.deepEqual(await ids(), []);
+  assert.equal(cloud.state.status, 'synced');
+  assert.equal(await cloud.syncNow(), 0);
+  // 管理員補上對應之後自己出現
+  remote.set(`members/${ME}`, { role: 'member', personId: PID });
+  await wait();
+  assert.deepEqual(await ids(), [MINE]);
+});
+
+test('使用中從 open 變成 restricted：重新監聽，不是自己的案件、航跡、標記點都刪掉', async () => {
+  await signIn(ME);
+  await db.put('tracks', { id: 't1', cloudId: 't1', caseId: OTHER, name: '雲端航跡' });
+  await db.put('points', { id: 'x1', caseId: OTHER });
+  await db.put('points', { id: 'x2', caseId: MINE });
+  await kv.set(`checklist:${OTHER}`, { a: 1 });
+  await db.put('cases', { ...demo('own', '自己新增的') });
+  await mode('restricted');
+  assert.deepEqual(await ids(), [MINE, 'own']);
+  assert.deepEqual(await db.byCase('tracks', OTHER), []);
+  assert.deepEqual(await db.byCase('points', OTHER), []);
+  assert.equal((await db.byCase('points', MINE)).length, 1);
+  assert.equal(await kv.get(`checklist:${OTHER}`), undefined);
+  assert.equal(cloud.state.status, 'synced');
+  // 可以切回來
+  await mode('open');
+  assert.deepEqual(await ids(), [MINE, OTHER, 'own']);
+});
+
+test('案件清單只讀到手機快取時不刪，伺服器確認過才刪', async () => {
+  await signIn(ME);
+  cachedCols.add('cases');
+  await mode('restricted');
+  assert.deepEqual(await ids(), [MINE, OTHER]);
+  confirm('cases');
+  await wait();
+  assert.deepEqual(await ids(), [MINE]);
+});
+
+test('清單被拒、但還在名單上：不清手機，重讀設定後重新監聽一次', async () => {
+  await signIn(ME);
+  // 設定改了，監聽設定的通知還沒到，案件清單先被拒
+  remote.setQuiet('settings/access', { cases: 'restricted' });
+  const before = check.count;
+  remote.set(`cases/${MINE}`, encode(demo(MINE, '示範山', acl({ report: '新的' }))));
+  await wait();
+  assert.equal(cloud.state.restricted, true);
+  assert.deepEqual(listening('cases'), [[['aclPeople', 'array-contains', PID]]]);
+  assert.equal(cloud.state.status, 'synced');
+  assert.equal(check.count, before, '不用當成被移出名單去確認');
+  assert.deepEqual(await ids(), [MINE]);
+});
+
+test('restricted：真的被移出名單，照樣全部清掉', async () => {
+  await mode('restricted');
+  await signIn(ME);
+  remote.delete(`members/${ME}`);
+  await wait();
+  assert.equal(cloud.state.status, 'denied');
+  assert.deepEqual(await ids(), []);
+});
+
+test('離線開啟：沿用上次的設定', async () => {
+  await mode('restricted');
+  await signIn(ME);
+  assert.deepEqual(await kv.get('caseAccess'), { restricted: true });
+  cloud.state.restricted = false;
+  await signInAs(null);
+  remote.deleteQuiet('settings/access');
+  await kv.set('caseAccess', { restricted: true });
+  const p = signInAs(ME);
+  await p;
+  assert.equal(cloud.state.restricted, true);
+});
+
+test('使用中被移出案件：案件從手機移除', async () => {
+  await mode('restricted');
+  await signIn(ME);
+  await db.put('points', { id: 'x1', caseId: MINE });
+  remote.set(`cases/${MINE}`, encode(demo(MINE, '示範山', acl({ aclPeople: ['p-lead'] }))));
+  await wait();
+  assert.deepEqual(await ids(), []);
+  assert.match(lost(), /示範山/);
+  assert.match(lost(), /標記點/);
+});
+
+test('被移出案件後儲存：說清楚沒有上傳，不顯示已上傳', async () => {
+  await mode('restricted');
+  await signIn(ME);
+  remote.setQuiet(`cases/${MINE}`, encode(demo(MINE, '示範山', acl({ aclPeople: ['p-lead'] })))); // 手機還沒收到
+  const r = await edit(MINE, { report: '我改的' });
+  assert.equal(r.uploaded, false);
+  assert.equal(r.blocked, true);
+  assert.match(r.reason, /你已不在這個案件，這次修改沒有上傳/);
+  assert.equal(server().report, '原本的事由');
+  assert.deepEqual(await ids(), []);
+  assert.equal(cloud.state.user?.email, ME, '不當成被移出名單');
+});
+
+test('離線時改的、連線後才發現被移出案件：留下看得到的提醒', async () => {
+  await mode('restricted');
+  await signIn(ME);
+  online(false);
+  offline.start();
+  const r = await edit(MINE, { report: '離線改的' });
+  assert.equal(r.uploaded, false);
+  remote.setQuiet(`cases/${MINE}`, encode(demo(MINE, '示範山', acl({ aclPeople: ['p-lead'] }))));
+  online(true);
+  await offline.flush().catch(() => {});
+  recheckRules();
+  await wait();
+  assert.match(lost(), /示範山/);
+  assert.match(lost(), /通報事由/);
+  assert.match(lost(), /你已不在這個案件/);
+  assert.equal(JSON.parse(lost()).length, 1, '同一件事只提醒一次');
+  assert.ok((await kv.get('lostEdits')).length, '關掉 App 再開還看得到');
+  assert.ok(!(await db.keys('kv')).some((k) => String(k).startsWith('queued:')));
+  await cloud.clearLost();
+  assert.equal(await kv.get('lostEdits'), undefined);
+});
+
+test('上次開 App 時離線改的，這次開啟才被拒絕：也要提醒', async () => {
+  await mode('restricted');
+  await signIn(ME);
+  await signIn(null);
+  await kv.set('queued:old', { id: MINE, root: 'cases', me: ME, name: '示範山', what: ['通報事由'], stamp: '2026-03-01T00:00:00.000Z', path: null });
+  await kv.set('queued:sent', { id: MINE, root: 'cases', me: ME, name: '示範山', what: ['無線電'], stamp: '2026-01-01T00:00:00.000Z', path: null });
+  await signIn(ME);
+  assert.match(lost(), /通報事由/);
+  assert.doesNotMatch(lost(), /無線電/, '伺服器上已經是那次或更新的版本，不用提醒');
+  assert.ok(!(await db.keys('kv')).some((k) => String(k).startsWith('queued:')));
+});
+
+test('未登入時改過、登入後已經不能看的案件：刪掉但要提醒改了什麼', async () => {
+  await signIn(ME);
+  await signIn(null);
+  await edit(OTHER, { report: '未登入時寫的' });
+  await db.put('tracks', { id: 'mine', caseId: OTHER, name: '自己匯入的' });
+  await mode('restricted');
+  await signIn(ME);
+  assert.deepEqual(await ids(), [MINE]);
+  assert.deepEqual(await db.byCase('tracks', OTHER), []);
+  assert.match(lost(), /範例溪/);
+  assert.match(lost(), /通報事由/);
+  assert.match(lost(), /航跡/);
+  assert.equal(await kv.get(`stash:${OTHER}`), undefined);
+});
+
+test('另存的版本：原本的案件不能看了就一起刪並提醒，還能看的留著', async () => {
+  await signIn(ME);
+  await db.put('cases', { ...demo(`${OTHER}-phone`, '範例溪（手機上的版本）'), _sync: { source: 'phone', from: 'cloud' } });
+  await db.put('cases', { ...demo(`${MINE}-phone`, '示範山（手機上的版本）'), _sync: { source: 'phone', from: 'cloud' } });
+  await mode('restricted');
+  assert.deepEqual(await ids(), [MINE, `${MINE}-phone`]);
+  assert.match(lost(), /範例溪（手機上的版本）/);
+});
+
+test('別的帳號留下還沒上傳的修改：登出並保留資料，不清掉', async () => {
+  await signIn(ME);
+  await signIn(null);
+  await edit(OTHER, { report: '未登入時寫的' });
+  await mode('restricted');
+  remote.set('members/c@example.com', { role: 'member', personId: 'p-c' });
+  actAs('c@example.com');
+  await signIn('c@example.com');
+  assert.equal(cloud.state.user, null);
+  assert.match(cloud.loginMsg, /還沒上傳/);
+  assert.equal((await db.get('cases', OTHER)).report, '未登入時寫的');
+});

@@ -14,6 +14,7 @@ import { validateCase } from './caseSchema.js';
 import { encode } from './fsCodec.js';
 import { slimTracks, pointCount } from './gpx.js';
 import { cleanTeam, cleanDate } from './trackTags.js';
+import { ACCESS_KEYS } from './caseAccess.js';
 
 export const BACKUP_FORMAT = 'rescue-case-backup';
 export const BACKUP_VERSION = 1;
@@ -25,10 +26,12 @@ export const PRIVACY_NOTICE = '內容含失聯者與通報人個資、敏感照�
 export const NEVER_INCLUDED = [
   '各手機自己的資料：地圖上自己打的點、檢查清單的勾選、自己補的標記座標、只存在別支手機沒分享的航跡',
   '成員名單與使用記錄',
+  '案件參與者名單與結案時間（還原成新案件後要重新設定）',
   '離線地圖圖磚、計算握手範圍用的 DEM／TIFF 原始檔',
 ];
 
-const LOCAL_KEYS = ['_sync', '_pendingUpload', '_localEdit', '_base', '_backup'];
+// 參與者名單、結案時間不放進備份：還原時沿用雲端現在的，還原成新案件就重新設定
+const LOCAL_KEYS = ['_sync', '_pendingUpload', '_localEdit', '_base', '_backup', ...ACCESS_KEYS];
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
 const clean = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
 

@@ -11,6 +11,7 @@ import * as settings from './views/settings.js';
 import * as edit from './views/editor.js';
 import * as admin from './views/admin.js';
 import * as casesettings from './views/casesettings.js';
+import * as caseaccess from './views/caseaccess.js';
 import * as directory from './views/directory.js';
 import * as report from './views/report.js';
 import * as backup from './views/backup.js';
@@ -23,7 +24,7 @@ import { startTour, openTourMenu } from './tour.js';
 import { toast, confirmBox } from './ui.js';
 import { holdUrls } from './photos.js';
 
-const views = { summary, map, gps, tasks, cases, settings, edit, admin, case: casesettings, list: directory, report, backup };
+const views = { summary, map, gps, tasks, cases, settings, edit, admin, case: casesettings, access: caseaccess, list: directory, report, backup };
 const viewEl = document.getElementById('view');
 
 const app = {
@@ -90,6 +91,7 @@ function putPhotos(photos, before, src) {
 }
 
 let routeSeq = 0;
+let shownCase = null; // 目前畫面是哪個案件的
 async function route({ keepScroll = false } = {}) {
   if (gated()) return; // 測試站的擋頁還在，確認是測試人員後才畫
   const seq = ++routeSeq;
@@ -112,7 +114,8 @@ async function route({ keepScroll = false } = {}) {
   document.querySelectorAll('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tabName));
   active = views[name];
   if (!inPlace) window.scrollTo(0, 0);
-  if (!app.current && !['cases', 'gps', 'settings', 'edit', 'admin', 'list', 'report', 'backup'].includes(name)) {
+  shownCase = ['summary', 'map', 'tasks', 'case'].includes(name) ? app.current?.id : null;
+  if (!app.current && !['cases', 'gps', 'settings', 'edit', 'admin', 'list', 'report', 'backup', 'access'].includes(name)) {
     viewEl.innerHTML = `<div class="card empty"><p>尚未選擇案件</p><a class="btn primary" href="#/list">選擇案件</a></div>`;
     return;
   }
@@ -190,6 +193,14 @@ let currentTab = () => (location.hash.match(/^#\/(\w+)/) || [])[1] || 'summary';
 const SAFE_RERENDER = ['summary', 'tasks', 'cases', 'list'];
 // 背景更新時保持捲動位置，不要把正在看的人跳回頂端
 window.addEventListener('cloud-data', () => SAFE_RERENDER.includes(currentTab()) && route({ keepScroll: true }));
+// 正在看的案件因為不再參與而從手機移除：回目錄並說明，不要默默換成別的案件
+window.addEventListener('case-dropped', async (e) => {
+  if (e.detail !== shownCase) return;
+  shownCase = null;
+  await app.reload();
+  app.go('list');
+  toast('你已不在這個案件的參與名單，手機上的資料已移除', 7000);
+});
 // 換過雲端專案、還沒重新登入：上方一直提示（同步頁本身就有登入按鈕，不用再提示）
 // 離線沿用舊專案（HELD）時，等真的連得上網路才提示切換
 let cloudBarLater = false;
@@ -245,18 +256,25 @@ window.addEventListener('online', redrawSync);
 window.addEventListener('offline', redrawSync);
 let lastCloud = '';
 let lastRole = cloud.state.role;
+let lastRights = '';
+let lastLost = 0;
 cloud.onChange((s) => {
   updateGate();
   showCloudBar();
   // 練習模式（學員、或隊員打開練習模式）：上方一直顯示「練習」
   document.getElementById('practiceChip').hidden = !(s.user && s.role && cloud.inPractice());
-  const key = `${s.user?.email}|${s.role}|${s.status}|${s.practice}|${cloud.loginMsg}`;
+  const key = `${s.user?.email}|${s.role}|${s.status}|${s.practice}|${cloud.loginMsg}|${s.restricted}|${s.personId}|${s.lost.length}`;
   if (key === lastCloud) return;
   lastCloud = key;
+  // 能看、能改的範圍變了，或有沒上傳的修改要提醒：案件目錄、摘要、任務頁跟著更新（角色確定後才算，免得剛開 App 多畫一次）
+  const rights = s.role && s.restricted ? `${s.role}|${s.personId}` : '';
+  const rightsChanged = rights !== lastRights || s.lost.length !== lastLost;
+  lastRights = rights;
+  lastLost = s.lost.length;
   // 管理員頁面在角色讀到之前會先顯示沒有權限，角色確定後重畫
   const roleChanged = s.role !== lastRole;
   lastRole = s.role;
-  if (currentTab() === 'cases' || (roleChanged && ['report', 'admin', 'backup', 'settings'].includes(currentTab()))) route({ keepScroll: true });
+  if (currentTab() === 'cases' || (rightsChanged && SAFE_RERENDER.includes(currentTab())) || (roleChanged && ['report', 'admin', 'backup', 'settings'].includes(currentTab()))) route({ keepScroll: true });
 });
 updateGate();
 cloud.start(app);
