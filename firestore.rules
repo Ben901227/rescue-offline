@@ -188,7 +188,9 @@ service cloud.firestore {
             && d.by == myEmail() && d.at == request.time
             && d.byName is string && d.byName.size() <= 60
             && d.kind in ['edit', 'restore', 'access', 'close', 'reopen']
-            && d.changes is list && d.routes is list && d.get('truncated', true) == true;
+            && d.changes is list && d.routes is list && d.changes.size() + d.routes.size() > 0
+            // 內容寫得對不對規則比對不了，只能確認是誰、什麼時候；畫面會一併顯示帳號
+            && d.get('truncated', true) == true;
         }
         allow read: if canSee(root);
         allow create: if canUse(root) && root == 'cases' && okHistory(request.resource.data)

@@ -200,3 +200,155 @@ test('刪除案件：修改歷史一起清乾淨，超過一批也一樣', async
   assert.equal(history().length, 0);
   assert.equal(calls[0].path, `cases/${MINE}`, '先刪案件，歷史才刪得掉');
 });
+
+const { rules } = await import('./fixtures/fakeFirebase.mjs');
+const refuseHistory = async (fn) => {
+  const ok = rules.write;
+  rules.write = (path, ...a) => !path.includes('/history/') && ok(path, ...a);
+  try {
+    return await fn();
+  } finally {
+    rules.write = ok;
+  }
+};
+const phoneCase = async (id) => {
+  await db.put('cases', { ...demo(id, '只在手機'), updatedAt: undefined, routes: [line('r1', '手機的路線')] });
+  await db.put('tracks', { id: `t-${id}`, caseId: id, name: 'gps', data: {} });
+  return db.get('cases', id);
+};
+
+test('新案件第一次上傳被拒：手機上的案件和航跡都留著，不當成被刪除', async () => {
+  await boss();
+  const c = await phoneCase('ph');
+  const r = await refuseHistory(() => cloud.saveAndUpload(c));
+  await wait();
+  assert.match(r.reason, /還存在這支手機/);
+  const kept = await db.get('cases', 'ph');
+  assert.equal(kept.meta.name, '只在手機');
+  assert.notEqual(kept._sync?.source, 'cloud');
+  assert.equal((await db.byCase('tracks', 'ph')).length, 1);
+  assert.equal((await cloud.saveAndUpload(await db.get('cases', 'ph'))).uploaded, true, '之後可以再上傳');
+});
+
+test('新案件離線儲存兩次、連線後都被拒：最後的內容還在手機', async () => {
+  await boss();
+  online(false);
+  offline.start();
+  await cloud.saveAndUpload(demo('off', '離線新案'));
+  await edit('off', { report: '第二次寫的' });
+  online(true);
+  await refuseHistory(async () => {
+    await offline.flush().catch(() => {});
+    await wait(6);
+  });
+  const kept = await db.get('cases', 'off');
+  assert.equal(kept?.report, '第二次寫的');
+  assert.notEqual(kept._sync?.source, 'cloud');
+});
+
+test('路線超過 2000 點：先擋下並說明，不動手機的內容', async () => {
+  await boss();
+  await phoneCase('long');
+  await db.update('cases', 'long', (x) => ({ ...x, routes: [{ ...line('r1', '太長'), points: Array.from({ length: 2001 }, (_, i) => [23 + i / 1e5, 121]) }] }));
+  const c = await db.get('cases', 'long');
+  const r = await cloud.saveAndUpload(c);
+  assert.deepEqual([r.blocked, /太長.*2000/.test(r.reason), remote.get('cases/long')], [true, true, undefined]);
+  assert.ok(await db.get('cases', 'long'));
+});
+
+test('只改經度時緯度也記下來；別人後來改了緯度，還原會先問，不會拼出新的點', async () => {
+  putCase({ ipp: { lat: 23, lng: 121 } });
+  await boss();
+  await edit(MINE, { ipp: { lat: 23, lng: 121.5 } });
+  await wait();
+  const [rev] = await cloud.listHistory(MINE);
+  assert.deepEqual(rev.changes.map((x) => x.path.join('.')).sort(), ['ipp.lat', 'ipp.lng']);
+  const paths = ['ipp.lat', 'ipp.lng'];
+  await mate({ ipp: { lat: 24, lng: 121.5 } });
+  await cloud.restoreRev(MINE, rev, { paths, ask: async () => 'theirs' });
+  assert.deepEqual(server().ipp, { lat: 24, lng: 121.5 });
+  await wait();
+  await cloud.restoreRev(MINE, rev, { paths, ask: async () => 'mine' });
+  assert.deepEqual(server().ipp, { lat: 23, lng: 121 });
+});
+
+test('匯入備份：手機有同代號的只在手機版本，雲端多的路線照樣刪掉並留下內容', async () => {
+  remote.set(`cases/${MINE}/routes/extra`, encode(line('extra', '雲端多的')));
+  remote.set(`cases/${MINE}/routes/r1`, encode(line('r1', '雲端版', 1)));
+  await boss();
+  await db.put('cases', { ...demo(MINE, '手機版'), routes: [line('r1', '備份版')] });
+  const r = await importBackup({ ...demo(MINE, '示範山'), report: '備份的', routes: [line('r1', '備份版')] });
+  assert.equal(r.uploaded, true, r.reason);
+  assert.deepEqual(remote.ids(`cases/${MINE}/routes`), ['r1']);
+  assert.deepEqual(last().routes.map((x) => x.before.name).sort(), ['雲端多的', '雲端版'].sort());
+});
+
+test('匯入備份：雲端已經一模一樣就不寫', async () => {
+  remote.set(`cases/${MINE}/routes/r1`, encode(line('r1', '一樣')));
+  await boss();
+  const { routes: _r, _sync, ...body } = await db.get('cases', MINE);
+  await db.delete('cases', MINE);
+  calls.length = 0;
+  const r = await importBackup({ ...body, routes: [line('r1', '一樣')] });
+  assert.deepEqual([r.uploaded, calls], [true, []]);
+});
+
+test('匯入備份：讀不到雲端現在的內容就不蓋', async () => {
+  await boss();
+  await db.delete('cases', MINE);
+  const read = remote.read;
+  remote.read = async () => { throw new Error('weak'); };
+  try {
+    const r = await importBackup({ ...demo(MINE, '示範山'), report: '備份的', routes: [] });
+    assert.deepEqual([r.uploaded, server().report], [false, '原本的事由']);
+  } finally {
+    remote.read = read;
+  }
+});
+
+test('還原要先讀到雲端最新的內容：離線或讀不到都不做', async () => {
+  await boss();
+  await edit(MINE, { report: '寫錯的' });
+  await wait();
+  const [rev] = await cloud.listHistory(MINE);
+  online(false);
+  assert.match((await cloud.restoreRev(MINE, rev, { paths: ['report'], ask: never })).reason, /連上網路/);
+  online(true);
+  const read = remote.read;
+  let n = 0;
+  remote.read = async (...a) => { if (n++) throw new Error('weak'); return read(...a); }; // 開始時讀得到，存檔前讀不到
+  try {
+    assert.match((await cloud.restoreRev(MINE, rev, { paths: ['report'], ask: never })).reason, /連上網路/);
+  } finally {
+    remote.read = read;
+  }
+  assert.equal(server().report, '寫錯的');
+});
+
+test('整區後來被清掉：不能只還原其中一欄', async () => {
+  putCase({ found: { lat: 23, lng: 121, note: '舊' } });
+  await boss();
+  await edit(MINE, { found: { lat: 23, lng: 121, note: '新' } });
+  await wait();
+  const [rev] = await cloud.listHistory(MINE);
+  await mate({ found: null });
+  const r = await cloud.restoreRev(MINE, rev, { paths: ['found.note'], ask: never });
+  assert.match(r.reason, /整區/);
+  assert.equal(server().found, null);
+});
+
+test('格式不對的紀錄不影響其他筆', async () => {
+  await signIn(ME);
+  await edit(MINE, { report: '新的' });
+  remote.set(`cases/${MINE}/history/bad`, { by: ME, at: '2099', kind: 'edit', changes: [null, { path: 'x' }, { path: [] }], routes: [null, { id: 3 }, { id: 'r', before: 'x' }] });
+  const list = await cloud.listHistory(MINE);
+  assert.deepEqual([list[0].id, list[0].changes, list[0].routes, list.length], ['bad', [], [], 2]);
+});
+
+test('名單沒有真的改變：不送出，也不出錯', async () => {
+  await boss();
+  await cloud.setCaseAccess(MINE, { leaders: ['p-lead'], recorders: [], people: [PID] });
+  calls.length = 0;
+  await cloud.setCaseAccess(MINE, { leaders: ['p-lead'], recorders: [], people: [PID] });
+  assert.deepEqual(calls, []);
+});

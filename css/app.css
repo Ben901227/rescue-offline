@@ -635,5 +635,6 @@ input[type="search"] { -webkit-appearance: none; appearance: none; }
 .hist-what { flex-basis: 100%; font-weight: 400; overflow-wrap: anywhere; }
 .hist-item { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; }
 .hist-item h3 { font-size: 1rem; margin: 0; }
+.hist-by { margin-top: 10px; overflow-wrap: anywhere; }
 .hist-side { margin-top: 8px; }
 .hist-val { white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px 10px; border-radius: 10px; background: var(--surface-2); max-height: 50vh; overflow-y: auto; }

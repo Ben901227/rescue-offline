@@ -56,11 +56,19 @@ export async function render(el, app) {
   let revs = null; // null：讀取中
   let more = false;
   let error = '';
+  let partial = false; // 只有手機裡的紀錄，可能不完整
   let busy = false;
   const open = new Set();
   const picked = new Map(); // 紀錄 id → 勾選的項目序號
 
   const block = (title, text, empty) => `<div class="hist-side"><span class="muted small">${title}</span><div class="hist-val">${text ? esc(text) : `<span class="muted">${empty}</span>`}</div></div>`;
+  function safeHtml(rev, can, names) {
+    try {
+      return revHtml(rev, can, names);
+    } catch {
+      return `<div class="card hist"><b>${esc(String(rev.by || ''))}</b><p class="small">這筆紀錄的格式不對，沒辦法顯示。</p></div>`;
+    }
+  }
   function revHtml(rev, can, names) {
     const [kind, tone] = isCreation(rev) ? ['建立案件', 'ok'] : KIND[rev.kind] || KIND.edit;
     const items = itemsOf(rev, names);
@@ -70,6 +78,7 @@ export async function render(el, app) {
     return `<details class="card fold hist" data-rev="${esc(rev.id)}" ${open.has(rev.id) ? 'open' : ''}>
       <summary><span class="hist-head"><b>${esc(rev.byName || rev.by)}</b> <span class="chip ${tone}">${kind}</span><span class="muted small hist-time">${esc(when(rev.at))}</span>
         <span class="small hist-what">${esc([...new Set(items.map((x) => x.name))].join('、') || '沒有可以列出的內容')}</span></span></summary>
+      ${rev.byName ? `<p class="muted small hist-by">帳號：${esc(rev.by)}</p>` : ''}
       ${items.map((x, i) => `<section class="hist-item">
         ${mayRestore ? `<label class="check"><input type="checkbox" data-pick="${i}" ${chosen.has(i) ? 'checked' : ''}><span><b>${esc(x.name)}</b></span></label>` : `<h3>${esc(x.name)}</h3>`}
         ${isCreation(rev) ? block('內容', x.after, noAfter) : `${block('修改前', x.before, '（空白）')}${block('修改後', x.after, x.removed ? '（已刪除）' : noAfter)}`}
@@ -93,28 +102,30 @@ export async function render(el, app) {
       <h1 class="page-title">修改歷史</h1>
       <p class="muted">${esc(c.meta.title || c.meta.name)}</p>
       <p class="small">點一筆可以看修改前後的內容。${can.restore ? '要改回舊的內容，點開後勾選再按還原。' : ''}照片、航跡、握手範圍不在這裡。</p>
-      ${navigator.onLine ? '' : '<p class="small" role="status">現在離線，只列出這支手機以前載入過的紀錄。</p>'}
+      ${partial || !navigator.onLine ? '<p class="small" role="status">現在連不上雲端，只列出這支手機以前載入過的紀錄，可能不完整。</p>' : ''}
       ${error ? `<div class="card" role="alert"><p>${esc(error)}</p><button type="button" class="btn" style="width:100%;margin-top:10px" id="histRetry">再試一次</button></div>` : ''}
       ${revs === null && !error ? '<p class="muted" role="status">讀取中…</p>' : ''}
-      ${revs && !revs.length && !error ? '<div class="card empty"><p>還沒有修改紀錄。</p><p class="small">更新到有這個功能的版本後，之後的每次修改才會記下來。</p></div>' : ''}
-      ${(revs || []).map((r) => revHtml(r, can, names)).join('')}
+      ${revs && !revs.length && !error && !partial ? '<div class="card empty"><p>還沒有修改紀錄。</p><p class="small">更新到有這個功能的版本後，之後的每次修改才會記下來。</p></div>' : ''}
+      ${(revs || []).map((r) => safeHtml(r, can, names)).join('')}
       ${more ? `<button type="button" class="btn" style="width:100%" id="histMore" ${busy ? 'disabled' : ''}>${busy ? '讀取中…' : '載入更早的紀錄'}</button>` : ''}
       ${back}`;
   }
 
-  async function load({ fresh = false } = {}) {
+  async function load({ fresh = partial } = {}) {
     if (!cloud.role) return; // 登入確認後再讀
     busy = true;
     error = '';
     if (!fresh) draw();
     try {
-      const list = await listHistory(id, fresh ? null : revs?.at(-1));
+      const list = await listHistory(id, fresh ? null : revs?.findLast((r) => !r.pending)); // 還沒上傳的沒有伺服器時間，不能拿來接下一頁
       if (token !== renderToken) return;
       const known = new Set(fresh ? [] : (revs || []).map((r) => r.id));
       revs = [...(fresh ? [] : revs || []), ...list.filter((r) => !known.has(r.id))];
       more = list.length === PAGE;
+      partial = list.fromCache;
     } catch (e) {
       if (token !== renderToken) return;
+      if (fresh) revs = null; // 重試時從最新的一頁重讀
       error = e.code === 'permission-denied' ? '你沒有權限看這個案件的修改歷史。' : '讀不到修改歷史，請到訊號好的地方再試一次。';
     }
     busy = false;
@@ -163,9 +174,9 @@ export async function render(el, app) {
 
   // 權限或網路改變時更新；正在勾選時不重畫
   const refresh = () => {
-    if (busy || document.querySelector('.sheet')) return;
-    if (revs === null && !error) return load();
-    if (![...picked.values()].some((s) => s.size)) draw();
+    if (busy || [...picked.values()].some((x) => x.size) || document.querySelector('.sheet')) return;
+    if ((revs === null && !error) || (navigator.onLine && (partial || error))) return load({ fresh: true });
+    draw();
   };
   const off = onChange(refresh);
   const events = ['online', 'offline'];

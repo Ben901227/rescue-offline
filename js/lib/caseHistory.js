@@ -21,11 +21,22 @@ export function docSize(v) {
   return 1;
 }
 
+// 座標只改了一半（緯度或經度）時，沒變的另一半也記下來：還原才會是整個點，不會拼出沒存在過的位置
+function withPairs(before, changes) {
+  const has = new Set(changes.map((c) => key(c.path)));
+  return changes.flatMap((c) => {
+    const other = { lat: 'lng', lng: 'lat' }[c.path.at(-1)];
+    const path = other && [...c.path.slice(0, -1), other];
+    return !path || has.has(key(path)) || at(before, path) === undefined ? [c] : [c, { path, value: at(before, path) }];
+  });
+}
+
 // before：改之前的案件；changes：這次送出的欄位（見 caseDiff.js）；
 // routes：{ before: 改之前的路線, write: 要寫的, remove: 要刪的 id }
 // 太大時先不存修改後的內容（目前的案件裡就有），修改前的一定要留著才能還原；還是放不下就丟出 TooBig
 export function buildRev({ before = {}, changes = [], routes = {}, kind, by, byName = '' }) {
   const old = new Map((routes.before || []).map((r) => [r.id, r]));
+  changes = withPairs(before, changes);
   const rev = {
     by,
     byName: String(byName || '').slice(0, 60),
@@ -43,6 +54,12 @@ export function buildRev({ before = {}, changes = [], routes = {}, kind, by, byN
   return small;
 }
 
+// 從雲端讀回來的：內容規則檢查不到，格式不對的項目丟掉，免得一筆壞紀錄讓整頁打不開
+export const tidyRev = (rev) => ({
+  ...rev,
+  changes: (Array.isArray(rev.changes) ? rev.changes : []).filter((c) => Array.isArray(c?.path) && c.path.length && c.path.every((k) => typeof k === 'string' && k !== '__proto__')),
+  routes: (Array.isArray(rev.routes) ? rev.routes : []).filter((r) => typeof r?.id === 'string' && [r.before, r.after].every((x) => x === undefined || (x && Array.isArray(x.points)))),
+});
 export const isEmptyRev = (rev) => !rev.changes.length && !rev.routes.length;
 // 建立案件的那一筆：沒有「之前」可以還原
 export const isCreation = (rev) => rev.changes.some((c) => key(c.path) === 'meta' && c.before === undefined);

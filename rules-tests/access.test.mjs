@@ -30,7 +30,7 @@ const save = (n, id, data, { kind = 'edit', create = false, more } = {}) => {
   const [db, rev] = [as(n), `rev${++revs}`];
   const [b, ref] = [writeBatch(db), (...p) => doc(db, 'cases', id, ...p)];
   create ? b.set(ref(), { ...data, lastRev: rev }) : b.update(ref(), { ...data, lastRev: rev });
-  b.set(ref('history', rev), { by: mail(n), byName: '', at: serverTimestamp(), kind, changes: [], routes: [] });
+  b.set(ref('history', rev), { by: mail(n), byName: '', at: serverTimestamp(), kind, changes: [{ path: ['report'], after: 'x' }], routes: [] });
   more?.(b, ref);
   return b.commit();
 };

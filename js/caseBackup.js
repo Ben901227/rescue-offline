@@ -14,7 +14,7 @@ import {
 } from './lib/caseBackup.js';
 import { zipStore, openZip, crc32 } from './lib/zip.js';
 import { APP_VERSION } from './version.js';
-import { collection, doc, getDoc, getDocs, setDoc, deleteDoc, Bytes } from '../vendor/firebase/firebase.js';
+import { collection, doc, getDoc, getDocs, getDocsFromServer, setDoc, deleteDoc, Bytes } from '../vendor/firebase/firebase.js';
 
 const byTime = (key) => (a, b) => String(a[key] || '').localeCompare(String(b[key] || ''));
 
@@ -200,21 +200,24 @@ export async function importBackup(data, onProgress) {
   if (!HELD && state.user && here?._sync?.source === 'cloud' && !(await freshRoutes(caseData.id))) {
     return { name, uploaded: false, reason: '要先讀到這個案件在雲端的路線才能匯入，請到訊號好的地方再試一次', parts: null };
   }
-  let routes = (caseData.routes || []).map((x) => ({ ...x, id: x.id || `r${Math.random().toString(36).slice(2, 8)}` }));
-  if (!routesComplete) {
-    // 備份時路線沒讀完整：只補上、更新檔案裡有的，現有的其他路線留著不刪
-    const ids = new Set(routes.map((r) => r.id));
-    routes = [...routes, ...(((await local.get('cases', caseData.id)) || {}).routes || []).filter((r) => !ids.has(r.id))];
-  }
-  // 這支手機上沒有這個案件，雲端可能有：先讀到現有的路線，檔案裡沒有的才會一起刪掉並留下紀錄
+  // 手機上沒有這個案件（或只有只在手機的版本），雲端可能有：先讀到雲端現有的路線，才知道要刪哪些、改之前是什麼
   let cloudRoutes;
-  if (routesComplete && here?._sync?.source !== 'cloud' && state.user && navigator.onLine) {
+  if (!HELD && here?._sync?.source !== 'cloud' && state.user && navigator.onLine) {
     try {
-      cloudRoutes = (await getDocs(collection(fs, casesRoot(), caseData.id, 'routes'))).docs.map((d) => ({ ...decode(d.data()), id: d.id }));
+      const read = getDocsFromServer(collection(fs, casesRoot(), caseData.id, 'routes'));
+      const snap = await Promise.race([read, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 10000))]);
+      cloudRoutes = snap.docs.map((d) => ({ ...decode(d.data()), id: d.id }));
     } catch (e) {
       log.warn('匯入', `讀不到「${name}」在雲端的路線`, e.message);
       return { name, uploaded: false, reason: '要先讀到這個案件在雲端的路線才能匯入，請到訊號好的地方再試一次', parts: null };
     }
+  }
+  let routes = (caseData.routes || []).map((x) => ({ ...x, id: x.id || `r${Math.random().toString(36).slice(2, 8)}` }));
+  if (!routesComplete) {
+    // 備份時路線沒讀完整：只補上、更新檔案裡有的，現有的其他路線留著不刪
+    const ids = new Set(routes.map((r) => r.id));
+    const kept = new Map([...(cloudRoutes || []), ...(((await local.get('cases', caseData.id)) || {}).routes || [])].map((r) => [r.id, r]));
+    routes = [...routes, ...[...kept.values()].filter((r) => !ids.has(r.id))];
   }
   const r = await saveAndUpload({ ...caseData, routes }, 'all', { cloudRoutes });
   if (!r.uploaded && hasExtras) return { name, uploaded: false, reason: `${r.reason || '案件還沒上傳'}。航跡、握手範圍、照片還沒還原：等案件上傳後，請再匯入同一個檔補上`, parts: null };

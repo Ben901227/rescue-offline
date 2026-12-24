@@ -57,7 +57,7 @@ test('切換後：改案件要附上自己的新紀錄，幹部也一樣', async
 
 test('紀錄的內容：不能冒名、不能自己填時間、不能多塞欄位、種類要對', async () => {
   let i = 0;
-  for (const r of [{ by: mail('staff') }, { at: Timestamp.now() }, { at: 'x' }, { extra: 1 }, { kind: 'x' }, { changes: 'x' }, { routes: 'x' }, { byName: 1 }, { byName: 'x'.repeat(61) }]) {
+  for (const r of [{ by: mail('staff') }, { at: Timestamp.now() }, { at: 'x' }, { extra: 1 }, { kind: 'x' }, { changes: 'x' }, { changes: [] }, { routes: 'x' }, { byName: 1 }, { byName: 'x'.repeat(61) }]) {
     await assertFails(save('joined', `bad${i++}`, { r }));
   }
   for (const kind of ['edit', 'restore']) await assertSucceeds(save('joined', `ok${kind}`, { r: { kind } }));

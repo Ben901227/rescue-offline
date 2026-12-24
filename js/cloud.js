@@ -13,7 +13,7 @@
 import { GOOGLE_CLIENT_ID, FIREBASE, HELD, OWNER_EMAIL, TESTERS_ONLY } from './config.js';
 import { isTester } from './lib/site.js';
 import { db as local, kv } from './db.js';
-import { esc, toast, conflictBox } from './ui.js';
+import { esc, toast, conflictBox, restoreBox } from './ui.js';
 import { validateCase } from './lib/caseSchema.js';
 import { encode, decode } from './lib/fsCodec.js';
 import { hasPhoneEdits } from './lib/carry.js';
@@ -25,7 +25,7 @@ import { planImport, writeEach, MAX_BATCH } from './lib/memberImport.js';
 import { pickName } from './lib/people.js';
 import { planRoutes } from './lib/route.js';
 import { planSave, applyChanges, changedFields, sameValue, baseOf, fieldLabels } from './lib/caseDiff.js';
-import { buildRev, restoreChanges, restoreRoutes, TooBig } from './lib/caseHistory.js';
+import { buildRev, isEmptyRev, tidyRev, restoreChanges, restoreRoutes, TooBig } from './lib/caseHistory.js';
 import { caseCaps, accessPeople, omitAccess, pickAccess, isClosed } from './lib/caseAccess.js';
 import { isLiveCase, nextLoaded, mirrorRoutes, copyRoutes, phoneCopySync, freshenRoutes, ALL_LOADED } from './lib/liveCase.js';
 import { sendLog, TEXT_MAX } from './lib/logUpload.js';
@@ -843,6 +843,10 @@ function startCaseListener(root) {
       if (ch.type === 'removed') {
         stopCase(id);
         if (mineOnly(root)) continue; // 可能是被移出案件，由 purge 處理
+        if (await neverUploaded(id)) {
+          await keepOnPhone(id); // 新案件被伺服器拒絕
+          continue;
+        }
         const c = await local.get('cases', id);
         if (pendingOf(root).ids.has(id)) await release(id, root).catch((e) => log.warn('同步', '保留手機上的案件失敗，下次再試', e.message));
         else if (c?._sync?.source === 'cloud' && !(HELD && c._localEdit)) await Promise.all([local.delete('cases', id), local.deleteByCase('tracks', id)]);
@@ -1094,6 +1098,10 @@ async function checkQueued() {
           why = (await whyRefused(q.id)) || MAYBE;
         }
         if (why) await addLost({ id: q.id, name: q.name, what: q.what, why });
+      } else if (q.created) {
+        const back = await readLatest(doc(fs, 'cases', q.id));
+        if (back === undefined) continue; // 還不能確認，下次再試
+        if (back === null) await keepOnPhone(q.id);
       }
       await kv.del(k);
     }
@@ -1300,13 +1308,31 @@ async function readLatest(ref) {
     return undefined;
   }
 }
+const REFUSED = '沒有上傳成功，還存在這支手機。請聯絡管理員';
+const ROUTE_MAX = 2000; // firestore.rules 的路線點數上限
 const DELETED = '雲端已經沒有這個案件（可能被管理員刪除），這次的修改沒有上傳';
 // 送出失敗是不是因為案件已被刪除（規則先擋下，錯誤和沒有權限一樣，所以再讀一次確認）。
 // 是的話把剛存回手機的那份和航跡也拿掉，不要留下只在這支手機看得到的案件。
 // 不能刪的：還在等核對的（stash，核對時會連同航跡改成「只在這支手機」）、已經改成只在這支手機的（release），
 // 以及切換練習模式後同代號的另一份
+// 雲端從來沒有過的新案件（第一次上傳就被拒）不是被刪除：這支手機的是唯一一份，改回只存在手機
+const newCases = new Set(); // 這次開 App 送出、伺服器還沒接受的新案件
+const neverUploaded = async (id) => newCases.has(id) || (await listQueued()).some(([, q]) => q.id === id && q.created);
+async function keepOnPhone(id) {
+  const c = await local.get('cases', id);
+  if (c?._sync?.source !== 'cloud') return;
+  await local.put('cases', { ...phoneOnly(c), ...(isPractice(c) ? copySync(c) : {}) });
+  log.warn('上傳', `「${c.meta?.name || id}」沒有上傳成功，改回只存在這支手機`);
+  scheduleRefresh();
+}
 async function gone(e, ref) {
-  if (!['permission-denied', 'not-found'].includes(e.code) || (await readLatest(ref)) !== null) return false;
+  if (!['permission-denied', 'not-found'].includes(e.code)) return false;
+  const latest = await readLatest(ref);
+  if (!latest && (await neverUploaded(ref.id))) {
+    await keepOnPhone(ref.id);
+    return false;
+  }
+  if (latest !== null) return false;
   const sync = (await local.get('cases', ref.id))?._sync;
   const sameRoot = (sync?.root || 'cases') === ref.path.split('/')[0];
   if (sync?.source === 'cloud' && sameRoot && !stash.has(ref.id)) await Promise.all([local.delete('cases', ref.id), local.deleteByCase('tracks', ref.id)]);
@@ -1323,15 +1349,16 @@ async function gone(e, ref) {
 // 還沒上過雲端的案件，第一次上傳會連同路線整份寫上去。
 // 回傳 blocked: true 代表沒有存，畫面要留在原地
 // 正式案件每次送出都在同一批附上修改歷史（js/lib/caseHistory.js），一起成功或一起失敗。kind：'edit'，還原時是 'restore'
+//   mustRead：一定要讀到雲端最新的內容才存（還原用），讀不到就不存
 //   cloudRoutes：手機上沒有這個案件時，雲端現有的路線（匯入備份用），才知道要刪哪些、改之前是什麼
-export async function saveAndUpload(c, routeChange, { base, norm, ask = conflictBox, kind = 'edit', cloudRoutes } = {}) {
+export async function saveAndUpload(c, routeChange, { base, norm, ask = conflictBox, kind = 'edit', cloudRoutes, mustRead = false } = {}) {
   let prev = (await local.get('cases', c.id)) || {};
   c = { ...omitAccess(freshenRoutes(c, prev)), ...pickAccess(prev) }; // 參與者名單、結案時間不從這裡改
   // 還沒上過雲端的案件（只在這支手機、或舊版 Drive 來的）一律整份上傳
   const fromCloud = prev._sync?.source === 'cloud' && prev._sync?.updatedAt;
   const partial = fromCloud && routeChange !== 'all';
   // 路線：雲端只動 routeChange 指明的；存回本機的（包含下面只存手機的情況）以手機目前的為底，不用 c 裡開頁時的舊路線
-  const routePlan = () => planRoutes({ current: prev.id ? prev.routes || [] : cloudRoutes, next: c.routes, fromCloud, change: routeChange });
+  const routePlan = () => planRoutes({ current: routeChange === 'all' && !fromCloud ? cloudRoutes : prev.id ? prev.routes || [] : undefined, next: c.routes, fromCloud, change: routeChange });
   const was = baseOf(base === undefined ? prev : base);
   // 只存手機時：有改的欄位套到手機目前的版本上，並記下改之前的雲端版本，之後上傳才知道改了哪些
   // （手機上已經有只存手機的修改時，要和表單開啟時的那份比，改回原樣才存得進去）
@@ -1393,6 +1420,8 @@ export async function saveAndUpload(c, routeChange, { base, norm, ask = conflict
     // 整份寫入。雲端可能已經有這個案件（匯入備份、手機上不知道的）：參與者名單、結案時間沿用雲端的，
     // 所以只列出要寫的欄位，不整份蓋掉；備份裡沒有的欄位要明講刪除
     const now = prev.id || routeChange === 'all' ? await readLatest(ref) : undefined;
+    // 匯入備份會整份蓋掉：不知道雲端現在的內容就留不下「修改前」，以後救不回來
+    if (now === undefined && routeChange === 'all' && !fromCloud && root === 'cases') return { uploaded: false, blocked: true, reason: '要先確認雲端有沒有這個案件才能匯入，請到訊號好的地方再試一次' };
     body = omitAccess(body);
     const had = omitAccess(now || (fromCloud && now !== null ? stripLocal(prev) : {}));
     done.before = had;
@@ -1415,6 +1444,7 @@ export async function saveAndUpload(c, routeChange, { base, norm, ask = conflict
     while (changes.length) {
       const read = await readLatest(ref);
       if (read === null) return { uploaded: false, blocked: true, reason: DELETED };
+      if (!read && mustRead) return { uploaded: false, blocked: true, reason: RESTORE_ONLINE };
       latest = read || latest; // 這次沒讀到就用上次讀到的，不要當成對方沒改
       const plan = planSave({ base: was || (latest ? null : {}), next: c, current: latest || known, norm });
       changes = plan.changes;
@@ -1448,16 +1478,21 @@ export async function saveAndUpload(c, routeChange, { base, norm, ask = conflict
     body = stripLocal(applyChanges(newest, changes));
   }
   const plan = routePlan();
-  const changed = caseWrite || plan.write.length > 0 || plan.remove.length > 0;
+  const long = plan.write.find((r) => r.points?.length > ROUTE_MAX);
+  if (long) return { uploaded: false, blocked: true, reason: `路線「${long.name || '未命名'}」有 ${long.points.length} 個點，超過雲端上限 ${ROUTE_MAX} 個，沒有儲存。請先刪掉或縮短這條路線` };
+  let changed = caseWrite || plan.write.length > 0 || plan.remove.length > 0;
   const write = plan.write.map((r) => ({ ...r, created: r.created || new Date().toISOString(), by: r.by || email() }));
   let check = null;
   if (changed) {
     try {
-      const before = prev.id ? prev.routes : cloudRoutes;
-      check = addHistory(batch, ref, buildRev({ ...done, routes: { before, write, remove: plan.remove }, kind, by: email(), byName: myName() }), lead);
+      // 還沒上過雲端的，手機上的路線不是「修改前」；雲端有沒有要看 cloudRoutes
+      const before = fromCloud ? prev.routes : cloudRoutes;
+      const rev = buildRev({ ...done, routes: { before, write, remove: plan.remove }, kind, by: email(), byName: myName() });
+      if (isEmptyRev(rev)) changed = false; // 只有自動更新的日期不同，或重送雲端已經有的路線
+      else check = addHistory(batch, ref, rev, lead);
     } catch (e) {
       if (!(e instanceof TooBig)) throw e;
-      return { uploaded: false, blocked: true, reason: e.message };
+      return { uploaded: false, blocked: true, reason: routeChange === 'all' ? '這次匯入會換掉的內容太多，沒辦法留下修改紀錄，所以沒有匯入。請先到地圖頁把不要的路線一條一條刪掉，再匯入一次' : e.message };
     }
   }
   for (const r of write) batch.set(doc(fs, root, c.id, 'routes', r.id), encode(r));
@@ -1467,7 +1502,9 @@ export async function saveAndUpload(c, routeChange, { base, norm, ask = conflict
   const name = c.meta?.name || c.id;
   if (!changed) return { uploaded: true, keptTheirs, unchanged: true };
   if (plan.write.length || plan.remove.length) labels = [...labels, '搜救路線'];
+  if (!fromCloud) newCases.add(c.id);
   const all = batch.commit();
+  if (!fromCloud) all.then(() => newCases.delete(c.id), () => {});
   const q = trackWrite(all, { id: c.id, name, what: labels, check, created: !fromCloud });
   // 離線時 Firestore 會排隊，不等伺服器回應
   if (!navigator.onLine) {
@@ -1475,6 +1512,7 @@ export async function saveAndUpload(c, routeChange, { base, norm, ask = conflict
       const deleted = !mineOnly(root) && (await gone(e, ref)); // 只能看自己的案件時由 trackWrite 說明
       log.warn('上傳', `「${name}」上傳失敗`, deleted ? DELETED : e.message);
       if (deleted) toast(`「${name}」：${DELETED}`, 8000);
+      else if (!fromCloud && e.code === 'permission-denied') toast(`「${name}」${REFUSED}`, 8000);
     });
     log.info('上傳', `「${name}」先存在手機，連線後自動上傳`);
     return { uploaded: false, keptTheirs, reason: '目前離線，已存在手機，連線後會自動上傳' };
@@ -1498,7 +1536,7 @@ export async function saveAndUpload(c, routeChange, { base, norm, ask = conflict
     }
     const denied = e.code === 'permission-denied';
     log.warn('上傳', `「${name}」${denied ? '沒有權限上傳' : '上傳較慢，連線穩定後會自動完成'}`, e.message);
-    return { uploaded: false, keptTheirs, reason: denied ? '沒有權限上傳，請聯絡管理員' : '網路不穩，已存在手機，連線穩定後會自動上傳' };
+    return { uploaded: false, keptTheirs, reason: denied ? (fromCloud ? '沒有權限上傳，請聯絡管理員' : `這個案件${REFUSED}`) : '網路不穩，已存在手機，連線穩定後會自動上傳' };
   }
 }
 
@@ -1538,19 +1576,27 @@ function addHistory(batch, ref, rev, lead) {
 }
 const getIn = (o, path) => path.reduce((x, k) => x?.[k], o);
 
+const RESTORE_ONLINE = '要連上網路、讀到雲端最新的內容才能還原，請到訊號好的地方再試一次';
+const isPlain = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 export const HISTORY_PAGE = 20;
 // 新的在前，一次一頁。after：上一頁的最後一筆。離線時只有手機快取裡的
 export async function listHistory(id, after = null) {
   const snap = await getDocs(query(collection(fs, 'cases', id, 'history'), orderBy('at', 'desc'), ...(after ? [startAfter(after.snap)] : []), limit(HISTORY_PAGE)));
-  return snap.docs.map((d) => ({ changes: [], routes: [], ...decode(d.data({ serverTimestamps: 'estimate' })), id: d.id, pending: !!d.metadata.hasPendingWrites, snap: d }));
+  const list = snap.docs.map((d) => ({ ...tidyRev(decode(d.data({ serverTimestamps: 'estimate' }))), id: d.id, pending: !!d.metadata.hasPendingWrites, snap: d }));
+  return Object.assign(list, { fromCache: !!snap.metadata.fromCache }); // fromCache：只有手機裡的，可能不完整
 }
 
 // 還原一筆紀錄裡選的欄位（paths：'subject.age'）與路線（routeIds），走一般的存檔：後來有人又改過就先問，並留下一筆 restore 紀錄。
 // 回傳和 saveAndUpload 一樣；nothing: true 代表目前的內容已經和修改前一樣
-export async function restoreRev(id, rev, { paths = [], routeIds = [], ask = conflictBox } = {}) {
+export async function restoreRev(id, rev, { paths = [], routeIds = [], ask = restoreBox } = {}) {
   if (!(await local.get('cases', id))) return { uploaded: false, blocked: true, reason: '找不到這個案件' };
+  // 還原是寫回舊內容，一定要先知道雲端現在的樣子，才不會悄悄蓋掉別人後來的修改
+  const latest = await readLatest(doc(fs, 'cases', id));
+  if (!latest) return { uploaded: false, blocked: true, reason: latest === null ? DELETED : RESTORE_ONLINE };
+  const lost = restoreChanges(rev, paths).find((x) => x.path.length > 1 && !isPlain(getIn(latest, x.path.slice(0, -1))));
+  if (lost) return { uploaded: false, blocked: true, reason: '這個項目所在的整區資料後來被清掉了，只還原其中一欄會不完整。請先找到清掉它的那一筆紀錄還原' };
   // 手機上的路線可能是舊的，先讀到最新的才知道有沒有人又改過
-  if (routeIds.length && !(await freshRoutes(id))) return { uploaded: false, blocked: true, reason: '要先讀到最新的路線才能還原，請到訊號好的地方再試一次' };
+  if (routeIds.length && !(await freshRoutes(id))) return { uploaded: false, blocked: true, reason: RESTORE_ONLINE };
   const c = await local.get('cases', id);
   if (!caps(c).restore) return { uploaded: false, blocked: true, reason: isClosed(c) ? CLOSED : '只有帶隊官、記錄人和幹部能還原' };
   // 路線：和這筆紀錄修改後的內容不同，就是後來又改過
@@ -1570,7 +1616,7 @@ export async function restoreRev(id, rev, { paths = [], routeIds = [], ask = con
   const back = restoreChanges(rev, paths);
   const asAfter = (x) => (rev.truncated ? x : applyChanges(x, rev.changes.filter((r) => paths.includes(r.path.join('.'))).map((r) => ({ path: r.path, value: r.after }))));
   const base = c._localEdit ? { ...c, _base: c._base && asAfter(c._base) } : asAfter(c);
-  const r = await saveAndUpload(applyChanges(c, back), routes.length ? routes : undefined, { base, ask, kind: 'restore' });
+  const r = await saveAndUpload(applyChanges(c, back), routes.length ? routes : undefined, { base, ask, kind: 'restore', mustRead: true });
   return { ...r, keptTheirs: keptTheirs || !!r.keptTheirs, nothing: !!r.unchanged && !keptTheirs && !r.keptTheirs };
 }
 
@@ -1586,8 +1632,10 @@ async function changeCase(id, kind, build) {
   const may = caps({ ...latest, _sync: { source: 'cloud' } });
   const fields = build(latest, may);
   const batch = writeBatch(fs);
-  const changes = Object.entries(fields).filter(([k]) => !k.startsWith('updated')).map(([k, v]) => ({ path: k.split('.'), value: v }));
-  const rev = buildRev({ before: latest, changes: changes.filter((x) => !sameValue(getIn(latest, x.path), x.value)), kind, by: email(), byName: myName() });
+  const all = Object.entries(fields).filter(([k]) => !k.startsWith('updated')).map(([k, v]) => ({ path: k.split('.'), value: v }));
+  const changes = all.filter((x) => !sameValue(getIn(latest, x.path), x.value));
+  if (!changes.length) return; // 改了又改回來：雲端已經是這樣
+  const rev = buildRev({ before: latest, changes, kind, by: email(), byName: myName() });
   addHistory(batch, ref, rev, (extra) => batch.update(ref, ...Object.entries({ ...fields, ...extra }).flatMap(([k, v]) => [k, v === undefined ? deleteField() : v])));
   aclBusy.add(id);
   try {
