@@ -259,6 +259,8 @@ footer { margin-top: 40px; color: var(--muted); font-size: .9rem; text-align: ce
       <li><a href="#s16"><span class="n">16</span>上課用的練習模式（學員帳號）</a></li>
       <li><a href="#s17"><span class="n">17</span>我的效期與積分、人員名單</a></li>
       <li><a href="#s18"><span class="n">18</span>登記活動、結算積分（幹部、管理員）</a></li>
+      <li><a href="#s19"><span class="n">19</span>參與的人與結案（帶隊官、幹部）</a></li>
+      <li><a href="#s20"><span class="n">20</span>看修改歷史、改回舊的內容</a></li>
       <li><a href="#legend"><span class="n">?</span>按鈕圖示是什麼意思</a></li>
       <li><a href="#faq"><span class="n">?</span>遇到問題怎麼辦</a></li>
     </ol>
@@ -445,7 +447,7 @@ footer { margin-top: 40px; color: var(--muted); font-size: .9rem; text-align: ce
       <p><b>切換案件</b>：按最下面的 <b class="key">案件</b>（或點畫面最上面的案件名稱），會打開「案件目錄」，可以搜尋、篩選「搜索中／已尋獲」，點一下就切換到那個案件。</p>
       <p>按最下面的 <b class="key">摘要</b>，由上往下滑可以看到：</p>
       <ul>
-        <li><b>目前狀態</b>：搜索中、已尋獲、暫停或結案。填了發現座標就會顯示已尋獲。還在搜索時旁邊會寫「搜索第幾天」；找到人後改成<b>「失蹤後第幾天尋獲」</b>，案件目錄也看得到。</li>
+        <li><b>目前狀態</b>：搜索中、已尋獲、暫停或結案（什麼時候要改用「參與的人」頁結案，見<a href="#s19">第 19 節</a>）。填了發現座標就會顯示已尋獲。還在搜索時旁邊會寫「搜索第幾天」；找到人後改成<b>「失蹤後第幾天尋獲」</b>，案件目錄也看得到。</li>
         <li><b>當前任務</b>：最新一天的分組（組名、頻道、成員、負責區域）和路線數量。點一下會跳到 <b class="key">任務</b> 頁。</li>
         <li><b>失蹤者</b>：姓名、年齡、<b>穿著顏色</b>、背包等特徵。</li>
         <li><b>IPP、PLS、LKP 與最後目擊</b>：最後目擊的時間地點，以及 IPP、PLS、LKP 三個重要點（意思見下方）。有座標時會顯示 TWD97，按 <span class="btnlike plain">在地圖上看</span> 會直接跳到那個點。</li>
@@ -589,7 +591,7 @@ footer { margin-top: 40px; color: var(--muted); font-size: .9rem; text-align: ce
       <div class="step-head"><span class="num">11</span><h3>新增或修改案件</h3></div>
       <a class="tour-link" href="./?tour=editcase#/list"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" focusable="false"><polygon points="6 4 20 12 6 20 6 4"/></svg>在 App 裡帶我看一次</a>
       <ol class="do">
-        <li><b>新增</b>：按最下面的 <b class="key">案件</b>，在案件目錄下方按 <span class="btnlike plain">＋ 新增案件</span>。</li>
+        <li><b>新增</b>：按最下面的 <b class="key">案件</b>，在案件目錄下方按 <span class="btnlike plain">＋ 新增案件</span>。管理員改成「只有參與的人看得到」之後，只有幹部和管理員能新增（見<a href="#s19">第 19 節</a>）。</li>
         <li><b>修改</b>：在 <b class="key">摘要</b> 頁最下面按 <span class="btnlike plain">編輯案件資料</span>。</li>
         <li>每一區（基本資料、失聯者、穿著…）點標題可以打開或收起來。<b>只有「案件短名」一定要填</b>，其他知道多少填多少。</li>
         <li><b>IPP、PLS、LKP</b>：在「IPP、PLS、LKP 與最後目擊」區各填一個座標，每個欄位下面有一行說明，照說明選就不會填錯。PLS、LKP 另外有「依據」可以寫是怎麼知道的（例如目擊證詞、撿到遺留物品）。LKP 有新情資時直接改座標即可；IPP 建議保留原始的點。</li>
@@ -662,7 +664,7 @@ footer { margin-top: 40px; color: var(--muted); font-size: .9rem; text-align: ce
         <li>按 <span class="btnlike">預覽</span>，畫面會分開列出：<b>會新增</b>的、<b>已在名單內</b>的（略過）、<b>格式不對</b>的（例如少了 .com），還有<b>沒有 email 的行</b>（例如標題列）。重複的會自動合併。這時候還沒有寫入任何資料。</li>
         <li>看過沒問題，按 <span class="btnlike">加入 … 位隊員</span>（或 <span class="btnlike">加入 … 位學員</span>），這個按鈕就在統計數字下面。完成後會顯示成功幾位；人數多時一筆一筆送要花一點時間，畫面寫「正在等伺服器回應」時請不要關掉。</li>
       </ol>
-      <p><b>管理員、幹部、隊員差在哪裡</b>：三種身分都看得到案件、能編輯案件，差別如下。在名單上按 <span class="btnlike plain">設為幹部</span> 或 <span class="btnlike plain">改成隊員</span> 就能更換；如果名單上有其他管理員，按 <span class="btnlike plain">改成幹部</span>。改成較低的身分前，App 會先問一次；管理員改成幹部後，在 App 裡不能再改回來。自己那一列沒有更換身分的按鈕。</p>
+      <p><b>管理員、幹部、隊員差在哪裡</b>：三種身分都看得到案件、能編輯案件（改成「只有參與的人看得到」之後，隊員只限自己參與的案件，見<a href="#s19">第 19 節</a>），差別如下。在名單上按 <span class="btnlike plain">設為幹部</span> 或 <span class="btnlike plain">改成隊員</span> 就能更換；如果名單上有其他管理員，按 <span class="btnlike plain">改成幹部</span>。改成較低的身分前，App 會先問一次；管理員改成幹部後，在 App 裡不能再改回來。自己那一列沒有更換身分的按鈕。</p>
       <ul>
         <li><b>隊員</b>：看和編輯案件，只能刪自己上傳的照片和航跡。</li>
         <li><b>幹部</b>：再加上匯出協勤紀錄與存檔、備份與還原案件、刪除別人的照片、航跡和握手範圍。</li>
@@ -681,7 +683,7 @@ footer { margin-top: 40px; color: var(--muted); font-size: .9rem; text-align: ce
         <li><b>還原</b>：在同一頁的「匯入案件 JSON」按 <span class="btnlike plain">選擇 JSON 或 zip 檔</span>，選剛剛下載的檔（單一案件的 JSON，或全部案件的 zip 都可以），看過清單後按 <span class="btnlike">匯入</span>。還原已經在雲端的案件，要在<b>有網路</b>的地方做。</li>
       </ol>
       <p><b>備份裡有</b>：案件全部資料（失聯者、通報人、行程、分組、搜救紀錄、發現經過…）、搜救路線、航跡、握手範圍、照片。</p>
-      <p><b>備份裡沒有</b>：每個人手機上自己的東西（地圖上自己打的點、檢查清單打的勾、別人手機上還沒分享的航跡）、成員名單、人員名單與積分（管理員可另外匯出 Excel，見第 18 節）、使用記錄、離線地圖。</p>
+      <p><b>備份裡沒有</b>：每個人手機上自己的東西（地圖上自己打的點、檢查清單打的勾、別人手機上還沒分享的航跡）、案件參與者名單與結案時間（還原成新案件後要重新設定）、<a href="#s20">修改歷史</a>、成員名單、人員名單與積分（管理員可另外匯出 Excel，見第 18 節）、使用記錄、離線地圖。</p>
       <ul>
         <li>照片多的案件檔案會很大。下載前可以取消勾選 <b>包含照片</b>，檔案會小很多，但<b>還原後就沒有照片</b>，那樣不算完整備份。</li>
         <li>備份請在<b>有網路、同步完成</b>時做。離線時只拿得到手機上已有的資料，下載後畫面會用紅字寫出哪些東西<b>不完整或沒放進去</b>，請留意。看到「讀不到原圖」時，請等網路穩定後<b>再下載一次</b>。</li>
@@ -738,6 +740,43 @@ footer { margin-top: 40px; color: var(--muted); font-size: .9rem; text-align: ce
       </ul>
       <p class="muted">誰在什麼時候新增人員、改了名冊、作廢、調整效期、結算或匯出，都會留下紀錄。人員名單和第 14 節的「成員名單」不同：成員名單決定誰能登入 App，人員名單記的是期別、積分和效期。</p>
     </article>
+    <article class="step" id="s19">
+      <div class="step-head"><span class="num">19</span><h3>參與的人與結案（帶隊官、幹部）</h3></div>
+      <p>每個案件可以記下<b>有哪些人參與</b>。管理員切換成「只有參與的人看得到」之後，隊員只會看到自己參與的案件；幹部和管理員一直看得到全部。<b>還沒切換前</b>，所有隊員照舊看得到全部案件，只有幹部和管理員會看到「參與的人」。</p>
+      <ol class="do">
+        <li><b>打開名單</b>：到 <b class="key">摘要</b> 頁最下面按 <span class="btnlike plain">參與的人</span>；或到 <b class="key">案件</b>，在案件右邊按 <span class="btnlike plain">⋯</span>，再按 <span class="btnlike plain">參與的人</span>。</li>
+        <li><b>加人</b>：按 <span class="btnlike plain">加入帶隊官</span>、<span class="btnlike plain">加入記錄人</span> 或 <span class="btnlike plain">加入其他參與的人</span>，勾選名字（可以一次勾好幾位），再按 <span class="btnlike">加入</span>。至少要有一位帶隊官；第一位是「主」，其他是「副」，按 <span class="btnlike plain">改為主</span> 可以更換。</li>
+        <li><b>移除</b>：按名字右邊的 <b>✕</b>。帶隊官或記錄人按 ✕ 後，會先移到「其他參與的人」；在那裡再按一次才是整個移出。</li>
+        <li>改好後一定要按 <span class="btnlike">儲存名單</span>，要有網路才能存。</li>
+      </ol>
+      <p><b>誰可以做什麼</b>（切換之後）：</p>
+      <ul>
+        <li><b>參與的人</b>：看得到這個案件和名單，可以補資料、畫路線、傳照片。</li>
+        <li><b>記錄人</b>：再加上<a href="#s20">還原舊的內容</a>。</li>
+        <li><b>帶隊官</b>：再加上修改名單、結案。</li>
+        <li><b>幹部和管理員</b>：再加上新增案件、重新開案，結案後仍然可以修改。</li>
+      </ul>
+      <p><b>結案</b>：切換之後，編輯頁的狀態不再有「結案」，改在「參與的人」頁最下面按 <span class="btnlike plain">結案</span>。結案後大家只能看，不能再改；<b>行後檢討</b>還可以補寫 30 天。結錯了請幹部按 <span class="btnlike plain">重新開案</span>。</p>
+      <p><b>幹部找漏掉的案件</b>：在 <b>案件</b> 頁按 <span class="btnlike plain">還沒設定參與者</span>，就會只列出還沒有名單的案件。</p>
+      <p class="muted">你被移出名單後，手機連上網路時會把那個案件從手機移除，包括只存在手機上的標記點和還沒分享的航跡。如果有內容來不及上傳，案件頁會出現「有內容沒有上傳」，寫出是哪個案件、哪一類內容；請告訴那個案件的帶隊官或幹部。</p>
+    </article>
+    <article class="step" id="s20">
+      <div class="step-head"><span class="num">20</span><h3>看修改歷史、改回舊的內容</h3></div>
+      <p>每次有人儲存案件或路線，App 都會記下<b>誰、什麼時候、改了什麼</b>。寫錯或不小心刪掉時，可以改回來。</p>
+      <ol class="do">
+        <li>到 <b class="key">摘要</b> 頁最下面按 <span class="btnlike plain">案件設定</span>，往下找到「修改歷史」，點進去。</li>
+        <li>最新的在最上面，點一筆會列出<b>修改前</b>和<b>修改後</b>。一次列 20 筆，要看更早的按最下面的 <span class="btnlike plain">載入更早的紀錄</span>。</li>
+        <li><b>改回舊的內容</b>（帶隊官、記錄人、幹部和管理員才有）：點開那一筆，<b>勾選</b>要改回去的項目，再按 <span class="btnlike">還原</span>。可以只勾其中幾項。</li>
+        <li>那一項後來如果又有人改過，App 會先問你要用哪一個，不會直接蓋掉。</li>
+      </ol>
+      <ul>
+        <li>還原也會留下一筆紀錄，按錯了可以再改回來。</li>
+        <li>寫的時間是<b>上傳到雲端的時間</b>。在山上沒網路時改的，會是下山連上網路後的時間。</li>
+        <li>沒網路時，只看得到這支手機以前載入過的紀錄，也<b>不能還原</b>：要先讀到雲端最新的內容，才不會蓋掉別人後來的修改。</li>
+        <li><b>照片、航跡、握手範圍</b>的變動不會記在這裡，刪掉就沒有了。練習資料也沒有修改歷史。</li>
+        <li>更新到有這個功能的版本<b>以前</b>的修改，沒有紀錄。</li>
+      </ul>
+    </article>
   </section>
 
   <section class="part" id="legend" aria-labelledby="p4">
@@ -770,6 +809,7 @@ footer { margin-top: 40px; color: var(--muted); font-size: .9rem; text-align: ce
     <details class="faq"><summary>畫面上方出現「練習」，怎麼看不到正式案件？</summary><div><p>你的手機在<b>練習模式</b>（上課用）。到 <b>案件</b> →「同步與登入」，把 <b>練習模式</b> 取消勾選就會回來。如果你是學員帳號，就只看得到練習資料，這是正常的。</p></div></details>
     <details class="faq"><summary>學員說「學員帳號已到期」？</summary><div><p>過了管理員設定的日期。請管理員用「加一位」的方式，以同一個 Gmail 再加一次學員、選新的日期就好（批次加入會略過已在名單內的人，不會改到期日）。</p></div></details>
     <details class="faq"><summary>畫面寫「路線還沒下載」？</summary><div><p>這<b>不代表沒有路線</b>，是這支手機還沒把它下載下來。在有網路的地方打開那個案件，等一下就會自動出現。「航跡還沒下載」「握手範圍還沒下載」也一樣。</p><p>寫「路線<b>可能還沒下載完</b>」時，畫面上看到的可能不是全部，請連上網路後再確認一次。</p><p>沒有網路時也可以先畫新路線，連上網路後會自動傳給全隊，雲端上原本的路線不會不見。</p><p><b>沒登入時</b>在正式案件畫的路線只存在自己的手機。用隊員帳號登入後，App 會和雲端比對，不一樣就另存成「案件名稱（手機上的版本）」，請把要用的路線補回原本的案件。</p><p>寫「這是手機留下的版本」時，表示這份案件在下載完之前就和雲端分開了，請和原本的案件或管理員核對。</p><p class="muted">最近 30 天有更新、還沒結案的案件，有網路時會自動下載。</p></div></details>
+    <details class="faq"><summary>以前看得到的案件不見了，或只能看不能改？</summary><div><p>管理員可能已經切換成「只有參與的人看得到」。沒有參與的案件不會出現，需要時請那個案件的帶隊官或幹部把你加進去。畫面寫「你的帳號還沒有對應到人員名冊」時，請找管理員設定。寫「已結案，只能看」時，要修改請找幹部（見第 17 節）。</p></div></details>
     <details class="faq"><summary>看不到最新的案件內容？</summary><div><p>有網路時會自動更新；如果還是沒有，到 <b>案件</b> →「同步與登入」按 <b>同步最新資料</b>。正在看的案件，隊友新傳的照片也會自動出現；<b>案件目錄</b>上的小照片不會一直更新，離開再打開目錄才會換新，而且可能是 5 分鐘前的。</p></div></details>
     <details class="faq"><summary>按「儲存並上傳」後說「已存在手機」？</summary><div><p>代表現在沒網路，資料已經先存在你的手機，不會不見。回到有網路的地方會自動上傳。</p></div></details>
     <details class="faq"><summary>儲存時出現「有人也改了同樣的內容」？</summary><div><p>你編輯的時候，別人也改了同一個地方，畫面會寫出是哪裡。三個選擇：</p>

@@ -631,3 +631,28 @@ input[type="search"] { -webkit-appearance: none; appearance: none; }
 .sheet details.fold > summary { min-height: 44px; }
 #actPick { scroll-margin-top: 72px; }
 .check[hidden] { display: none; }
+
+/* 參與的人（案件權限）、沒有上傳的修改 */
+.page-title { font-size: 1.3rem; }
+.acl-list { list-style: none; margin: 8px 0 0; padding: 0; }
+.acl-list li { display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 4px 0; border-top: 1px solid var(--line); font-size: 1.05rem; }
+.acl-list li:first-child { border-top: 0; }
+.acl-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.acl-pick { max-height: 50vh; overflow-y: auto; margin-top: 8px; font-size: 1.05rem; }
+.lost-card { border-color: var(--warn); }
+.lost-card ul { margin: 0 0 8px; padding-left: 20px; }
+.lost-card li { margin-top: 6px; overflow-wrap: anywhere; }
+.acl-list .chip:not(.muted) { color: var(--text); }
+.banner.plain { color: var(--text); }
+.banner.plain .ico { flex: none; color: var(--warn); }
+
+/* 修改歷史 */
+.hist > summary { min-height: 44px; }
+.hist-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.hist-head .chip:not(.muted) { color: var(--text); }
+.hist-what { flex-basis: 100%; font-weight: 400; overflow-wrap: anywhere; }
+.hist-item { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; }
+.hist-item h3 { font-size: 1rem; margin: 0; }
+.hist-by { margin-top: 10px; overflow-wrap: anywhere; }
+.hist-side { margin-top: 8px; }
+.hist-val { white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px 10px; border-radius: 10px; background: var(--surface-2); max-height: 50vh; overflow-y: auto; }

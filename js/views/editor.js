@@ -11,7 +11,9 @@ import { parseCoordinate, wgs84ToTwd97 } from '../lib/twd97.js';
 import { pickPoint, pickBounds } from '../mapPicker.js';
 import { TYPE_LABEL } from '../markers.js';
 import { KEY_POINTS } from '../lib/mapLabels.js';
-import { saveAndUpload, state as cloud } from '../cloud.js';
+import { saveAndUpload, caps, canCreate, state as cloud } from '../cloud.js';
+import { isClosed } from '../lib/caseAccess.js';
+import { readOnlyBanner } from './caseaccess.js';
 import { watchPhotos, PARTIAL_TEXT, personLabel, deletePhoto, setSensitive, photoImg, swapHtml, sensLabel, openLightbox, releaseUrls, pickAndUpload } from '../photos.js';
 
 const MARKER_TYPES = ['ipp', 'camp', 'cp', 'poi'];
@@ -153,6 +155,29 @@ const SECTIONS = [
   },
 ];
 
+// ---- 給修改歷史用的中文名稱（js/views/history.js） ----
+const ALL_FIELDS = SECTIONS.flatMap((s) => s.fields.map((f) => ({ ...f, section: s.title })));
+const NO_LABEL = { checklist: '裝備清單', 'ipp.rings': '距離圈', schemaVersion: '資料版本', 'meta.updated': '資料更新日期', 'meta.source': '資料來源', 'subject.phoneOS': '手機系統／電信' };
+const PART = { lat: '緯度', lng: '經度', note: '依據', group: '分類', items: '項目', text: '', name: '名稱', date: '日期', source: '來源' };
+// ['subject', 'hair'] → '失聯者：髮型'；整區（['subject']）→ '失聯者'；coord：path 是座標（['ipp'] → IPP 那個點，不是整區）
+export function fieldName(path, coord = false) {
+  const p = path.join('.');
+  const f = ALL_FIELDS.find((x) => x.path === p);
+  if (!coord && path.length === 1 && !(f && f.type === 'repeat') && ALL_FIELDS.some((x) => x.path.startsWith(`${p}.`))) return SECTIONS.find((s) => s.fields.some((x) => x.path.startsWith(`${p}.`))).title;
+  if (f) return f.label === f.section || f.path === 'report' ? f.section : `${f.section}：${f.label}`;
+  return NO_LABEL[p] || (path.length > 1 ? fieldName(path.slice(0, -1)) : p);
+}
+// 一個欄位裡面的小欄位叫什麼（每日紀錄的「日期」、整區的「髮型」）。回傳函式給 valueText 用
+export function partName(path) {
+  const p = path.join('.');
+  const own = ALL_FIELDS.find((x) => x.path === p)?.fields || [];
+  const inner = ALL_FIELDS.filter((x) => x.path.startsWith(`${p}.`));
+  return (k) => {
+    const hit = own.find((x) => x.path === k) || inner.find((x) => x.path === `${p}.${k}`) || ALL_FIELDS.find((x) => x.path === k);
+    return hit ? hit.label : NO_LABEL[`${p}.${k}`] ?? PART[k] ?? inner.flatMap((x) => x.fields || []).find((x) => x.path === k)?.label ?? k;
+  };
+}
+
 function blankCase(template) {
   const today = new Date().toISOString().slice(0, 10);
   return { ...structuredClone(template), id: '', meta: { ...template.meta, name: '', reportDate: today, updated: today } };
@@ -265,13 +290,29 @@ export async function render(el, app) {
     el.innerHTML = `<div class="card empty"><p>找不到案件 ${esc(editId)}</p><a class="btn" href="#/list">回案件目錄</a></div>`;
     return;
   }
+  const can = original ? caps(original) : null;
+  if (can ? !can.edit && !can.debrief : !canCreate()) {
+    el.innerHTML = can
+      ? `<div class="stack">${readOnlyBanner(original)}<div class="btn-row"><a class="btn" href="#/summary">回案件摘要</a></div></div>`
+      : `<div class="card empty"><p>只有幹部能新增案件。需要新案件時請找幹部。</p><a class="btn" href="#/list">回案件目錄</a></div>`;
+    return;
+  }
+  // 結案後只剩行後檢討可以改
+  const debriefOnly = !!can && !can.edit;
+  // 切換成只有參與的人看得到之後，正式案件的結案改由「參與的人」頁的按鈕處理（要一起記結案時間），選單不再列「結案」；舊值照樣顯示
+  const viaButton = !!original && cloud.restricted && original._sync?.source === 'cloud' && (original._sync.root || 'cases') === 'cases';
+  const statusField = (f) => {
+    if (f.path !== 'meta.status' || !viaButton) return f;
+    if (isClosed(original)) return { ...f, hint: '這個案件已結案。要重新開案，請到「參與的人」頁', options: f.options.filter(([v]) => v === '結案') };
+    return { ...f, hint: `${f.hint}。要結案請到「參與的人」頁`, options: f.options.filter(([v]) => v !== '結案' || original.meta?.status === '結案') };
+  };
   const draftKey = editId || '__new';
   const savedDraft = await kv.get(DRAFT_KEY);
   let draft = toForm(original || blankCase(template));
   let base = original; // 這份表單是從哪一版開始改的，儲存時只送和它不同的欄位；跟著草稿一起存
   // 從摘要頁的「編輯」按鈕進來時，打開對應的區塊（?sec=subject,clothing），照片則捲到照片區
   const wanted = (params.get('sec') || '').split(',').filter(Boolean);
-  const openSections = new Set(wanted.length ? SECTIONS.map((sec, i) => (wanted.includes(sec.key) ? i : -1)).filter((i) => i >= 0) : [0]);
+  const openSections = new Set(debriefOnly ? SECTIONS.map((sec, i) => (sec.key === 'debrief' ? i : -1)).filter((i) => i >= 0) : wanted.length ? SECTIONS.map((sec, i) => (wanted.includes(sec.key) ? i : -1)).filter((i) => i >= 0) : [0]);
   let restoreOffer = savedDraft?.key === draftKey && JSON.stringify(savedDraft.data) !== JSON.stringify(draft);
 
 
@@ -296,10 +337,11 @@ export async function render(el, app) {
     root.innerHTML = `
       <div class="stack editor">
         <h1 style="font-size:1.3rem">${original ? `編輯：${esc(original.meta.name)}` : '新增案件'}</h1>
+        ${debriefOnly ? readOnlyBanner(original) : ''}
         ${original ? `<p class="muted small">案件代號：<span class="mono">${esc(original.id)}</span></p>` : ''}
         ${restoreOffer ? `<div class="banner">有上次未儲存的草稿（${new Date(savedDraft.at).toLocaleString('zh-TW', { hour12: false })}）。<div class="btn-row" style="margin-top:8px"><button class="btn small primary" id="restore">還原草稿</button><button class="btn small" id="discard">捨棄</button></div></div>` : ''}
         ${SECTIONS.map(
-          (s, si) => `<details class="card" data-sec="${si}" ${openSections.has(si) ? 'open' : ''}>
+          (s, si) => debriefOnly && s.key !== 'debrief' ? '' : `<details class="card" data-sec="${si}" ${openSections.has(si) ? 'open' : ''}>
             <summary><h2 style="display:inline">${esc(s.title)}</h2></summary>
             <div style="margin-top:10px">
               ${s.found ? `<label class="check" style="border:0"><input type="checkbox" id="foundToggle" ${draft.found ? 'checked' : ''}><span>已尋獲失聯者</span></label>` : ''}
@@ -307,16 +349,16 @@ export async function render(el, app) {
                 <ul class="photo-admin" id="subjectPhotoList"><li class="muted small">讀取中…</li></ul>
                 <button type="button" class="btn small" data-photo-add="subject" style="margin-top:6px">${icon('camera', { size: 18 })}上傳失蹤者照片</button>
                 <small>顯示在摘要「失聯者」區塊最上面。上傳前會自動壓縮。</small></div>` : ''}
-              ${s.found && !draft.found ? '' : s.fields.map((f) => fieldHtml(f, draft)).join('')}
+              ${s.found && !draft.found ? '' : s.fields.map((f) => fieldHtml(statusField(f), draft)).join('')}
             </div>
           </details>`
         ).join('')}
-        <section class="card">
+        ${debriefOnly ? '' : `<section class="card">
           <h2>裝備清單</h2>
           <p class="small">${(draft.checklist || []).map((g) => `${esc(g.group)}（${g.items.length}）`).join('、') || '無'}</p>
           <p class="muted small" style="margin-top:4px">${original ? '<a href="#/case">到「案件設定」編輯裝備清單</a>' : '新案件會套用東搜預設清單，儲存後可到「案件設定」調整。'}</p>
-        </section>
-        ${original && cloud.user ? `<section class="card" id="photoCard">
+        </section>`}
+        ${original && cloud.user && !debriefOnly ? `<section class="card" id="photoCard">
           <h2>現場照片</h2>
           <p class="muted small">顯示在摘要的「現場照片」區塊（失蹤者照片在上方「失聯者」區）。上傳前會自動壓縮，離線時先存在手機，連線後上傳。也可以在地圖上按住某個位置拍照，照片會標在那裡。</p>
           <div class="btn-row" style="margin-top:10px">
@@ -356,7 +398,7 @@ export async function render(el, app) {
   }
 
   draw();
-  if (original && token === renderToken) {
+  if (original && !debriefOnly && token === renderToken) {
     stopPhotos?.();
     stopPhotos = watchPhotos(original.id, (list, notYet) => {
       photos = list;
@@ -498,6 +540,13 @@ export async function render(el, app) {
         const keep = await draftConflictBox(fieldLabels(restored.conflicts));
         if (!keep) return;
         restored = restoreDraft({ ...from, keepPhone: keep === 'theirs' });
+      }
+      if (debriefOnly) {
+        // 只能補檢討：草稿裡其他欄位存不進去，不套用，免得整份被擋下
+        draft = { ...draft, debrief: debriefForEdit(restored.draft.debrief) };
+        base = restored.base && { ...original, debrief: restored.base.debrief };
+        restoreOffer = false;
+        return draw();
       }
       draft = restored.draft === savedDraft.data ? savedDraft.data : toForm(restored.draft);
       base = restored.base;

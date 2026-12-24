@@ -267,6 +267,15 @@ export const draftConflictBox = (labels) =>
     theirs: '留手機上的，草稿的其他欄位照樣還原',
     mine: '用草稿的，蓋掉手機上的',
   });
+// 還原舊內容時，那幾項後來又改過（可能是別人，也可能是自己）
+export const restoreBox = (labels) =>
+  keepBox({
+    title: '後來又有人改過',
+    body: `這筆紀錄之後，又有人改過：<b>${esc(labels.join('、'))}</b>。要留下哪一份？`,
+    cancel: '先不還原',
+    theirs: '保留目前的內容，其他項目照樣還原',
+    mine: '改回舊的內容，蓋掉目前的',
+  });
 function keepBox({ title, body, cancel, theirs, mine }) {
   return new Promise((resolve) => {
     const s = sheet(`

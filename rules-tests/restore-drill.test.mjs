@@ -144,6 +144,8 @@ const comparable = (cloud) => {
   const out = structuredClone(cloud);
   for (const c of Object.values(out)) {
     assert.equal(c.body.updatedBy, ADMIN);
+    assert.match(c.body.lastRev, /^[A-Za-z0-9]+$/); // 還原也會留一筆修改歷史
+    delete c.body.lastRev;
     delete c.body.updatedAt;
     delete c.body.updatedBy;
   }

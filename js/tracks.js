@@ -4,11 +4,11 @@ import { db } from './db.js';
 import { parseTrackFile, trackStartTime } from './lib/gpx.js';
 import { dateOfTime, cleanTeam, cleanDate } from './lib/trackTags.js';
 import { HELD } from './config.js';
-import { shareTrack, state as cloud } from './cloud.js';
+import { shareTrack, state as cloud, caps } from './cloud.js';
 import * as log from './log.js';
 
-// 雲端案件、已登入時，匯入的航跡會分享給全隊（離線沿用舊雲端專案時先只存手機）
-export const canShareTracks = (c) => !!cloud.user && !HELD && c?._sync?.source === 'cloud';
+// 雲端案件、已登入時，匯入的航跡會分享給全隊（離線沿用舊雲端專案時先只存手機；結案後只能看的案件不分享）
+export const canShareTracks = (c) => !!cloud.user && !HELD && c?._sync?.source === 'cloud' && caps(c).edit;
 
 export const pickTrackFiles = () => pickFiles('.gpx,.kml,application/gpx+xml,application/vnd.google-earth.kml+xml');
 

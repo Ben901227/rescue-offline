@@ -1,7 +1,7 @@
 // 照片：手機上先壓縮（長邊 1280px、約 300KB 內＋縮圖），存在 Firestore 的 cases/{id}/photos；
 // 新格式的原圖另外放在 photoFull（兩種格式見 js/lib/photoStore.js）。
 // 看過或同步過的照片留在手機的離線快取，沒網路也能看。
-import { fs, email, state, casesRoot, myName, flushCarry, onChange } from './cloud.js';
+import { fs, email, state, casesRoot, myName, flushCarry, onChange, trackWrite, deniedText } from './cloud.js';
 import { personLabel } from './lib/people.js';
 export { personLabel };
 import { esc, pickFiles, toast, ask, sheet, closeSheet } from './ui.js';
@@ -90,9 +90,13 @@ export async function addPhoto(caseId, file, { kind = 'scene', caption = '', lat
   for (const [sub, body] of Object.entries(parts)) await remember([root, caseId, sub, id], body);
   // 離線時 Firestore 會排隊，連線後送出
   const p = photoStore.put(root, caseId, id, parts);
+  const sent = trackWrite(p, { id: caseId, what: ['照片'], check: { path: `${root}/${caseId}/photos/${id}` } });
   changed(caseId);
   if (navigator.onLine && !HELD) {
-    await Promise.race([p, new Promise((r) => setTimeout(r, 20000))]).finally(() => changed(caseId));
+    await Promise.race([p, new Promise((r) => setTimeout(r, 20000))])
+      .catch(async (e) => { throw new Error(await deniedText(e, caseId), { cause: e }); })
+      .finally(() => changed(caseId));
+    sent.waiting = false; // 還沒送完、之後才被拒絕的話，另外提醒
   } else {
     p.catch((e) => log.warn('照片', '照片上傳失敗', e.message));
   }
@@ -213,9 +217,12 @@ export async function setSensitive(caseId, id, on) {
     return flushCarry();
   }
   const p = setDoc(doc(fs, casesRoot(), caseId, 'photos', id), { sensitive: !!on }, { merge: true });
+  const sent = trackWrite(p, { id: caseId, what: ['照片的敏感標記'], check: { path: `${casesRoot()}/${caseId}/photos/${id}`, fields: { sensitive: !!on } } });
   changed(caseId);
-  if (navigator.onLine && !HELD) await Promise.race([p, new Promise((r) => setTimeout(r, 20000))]).finally(() => changed(caseId));
-  else p.catch((e) => log.warn('照片', '敏感標記更新失敗', e.message));
+  if (navigator.onLine && !HELD) {
+    await Promise.race([p, new Promise((r) => setTimeout(r, 20000))]).finally(() => changed(caseId));
+    sent.waiting = false;
+  } else p.catch((e) => log.warn('照片', '敏感標記更新失敗', e.message));
   log.info('照片', on ? '標為敏感照片' : '取消敏感標記', id);
 }
 
@@ -224,6 +231,7 @@ export async function deletePhoto(caseId, photo) {
   changed(caseId);
   if (carried) flushCarry();
   if (!done) return;
+  trackWrite(done, { id: caseId, what: ['刪除照片'], check: { path: `${casesRoot()}/${caseId}/photos/${photo.id}`, gone: true } });
   if (HELD) done.catch((e) => log.warn('照片', '舊雲端沒有刪除，登入新雲端後補刪', e.message));
   else await done.finally(() => changed(caseId));
   log.info('照片', '刪除照片', photo.id);
