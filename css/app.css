@@ -66,6 +66,7 @@ html[data-font="lg"] { font-size: 18px; }
 html[data-font="xl"] { font-size: 20px; }
 html { scroll-padding-top: calc(var(--topbar-h) + 16px); scroll-padding-bottom: calc(var(--tabbar-h) + 96px); }
 body {
+  overflow-wrap: break-word; /* 很長的網址要換行，不要超出畫面 */
   background: var(--bg);
   color: var(--text);
   font: 1rem/1.55 -apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
@@ -290,6 +291,7 @@ textarea { min-height: 120px; font-family: ui-monospace, Menlo, monospace; font-
 .pin.mark { background: #0891b2; }
 .pin.gps { background: #db2777; width: 16px; height: 16px; border-width: 2px; }
 .pin.wpt { background: #4b5563; width: 14px; height: 14px; border-width: 2px; }
+.pin.wpts { width: 30px; height: 30px; background: #4b5563; border-width: 2px; display: grid; place-items: center; color: #fff; font-size: 12px; line-height: 1; }
 .me-dot { width: 18px; height: 18px; border-radius: 50%; background: #2563eb; border: 3px solid #fff; box-shadow: 0 0 0 6px rgba(37,99,235,.25); }
 .leaflet-container { font: inherit; }
 .leaflet-control-attribution { font-size: .65rem; max-width: 100%; }

@@ -74,7 +74,7 @@ function statusCard(c) {
         ${row('每日會議', c.meta.dailyMeeting)}
         ${row('資料更新', c.meta.updated)}
       </dl>
-      ${has(c.meta.assembly) ? `<h3 style="margin-top:10px">集合與出發</h3><ul style="margin:4px 0 0;padding-left:18px">${c.meta.assembly.map((a) => `<li>${esc(a)}</li>`).join('')}</ul>` : ''}`,
+      ${has(c.meta.assembly) ? `<h3 style="margin-top:10px">集合與出發</h3><ul style="margin:4px 0 0;padding-left:18px">${c.meta.assembly.map((a) => `<li>${linkify(a)}</li>`).join('')}</ul>` : ''}`,
     { cls: found ? '' : 'accent' }
   );
 }

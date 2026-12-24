@@ -5,7 +5,7 @@
 - **App 網址**：[https://eastern-rescue.github.io/rescue-offline/](https://eastern-rescue.github.io/rescue-offline/)（手機開啟後「加入主畫面」即可離線使用）
 - **使用教學**：[https://eastern-rescue.github.io/rescue-offline/guide.html](https://eastern-rescue.github.io/rescue-offline/guide.html)（圖文、大字，App 右上角「?」也能打開）
 
-## 目前功能（v0.0.81）
+## 目前功能（v0.0.82）
 
 各功能的操作步驟見[使用教學](https://eastern-rescue.github.io/rescue-offline/guide.html)；新增或改動功能時，這份清單和教學一起更新。
 
@@ -106,6 +106,7 @@ npx firebase deploy --only firestore:rules --project eastern-rescue
 
 - **匯入**：成員在地圖「航跡與標記」→「握手範圍」→「匯入 TIFF」，選 QGIS（GDAL Viewshed）算好的 GeoTIFF。必須是 TWD97 TM2（EPSG:3826）；RGBA 匯出版看 alpha > 0，單波段看值 > 0。基地台座標預填 TIFF 中心點。
 - **計算**：同一處按「計算」，輸入基地台座標（需要網路）。高程用 Mapzen Terrarium 圖磚（AWS Open Data，`elevation-tiles-prod/terrarium`，台灣是 SRTM 30 m），抓 z12、半徑 30 km 約 49–64 張 / 4 MB（失敗重試一次；海上的負高程當 0 m，基地台在海上就擋下），雙線性取樣到以基地台為中心的 TWD97 20 m 格網（[js/lib/terrarium.js](js/lib/terrarium.js)），半徑上限 40 km（50 km 計算時要約 400 MB 記憶體）。演算法照 GDAL viewshed（[js/lib/viewshed.js](js/lib/viewshed.js)），預設觀測者 1 m、目標 1 m、最大 30 km、曲率係數 0.85714。下載與計算在 [js/handshakeWorker.js](js/handshakeWorker.js) 背景執行緒。和內政部 20 m DEM 比：SRTM 平均高約 15 m、山頂稜線被磨平，山區看得到的範圍大 15–25%，重疊率（交集／聯集）約 65–76%；要精確請用 QGIS 算好匯入。
+- **顯示**：圖磚的像素在 [js/handshakeTileWorker.js](js/handshakeTileWorker.js) 背景執行緒算（[js/lib/handshakeTile.js](js/lib/handshakeTile.js)），拖曳時不卡畫面；背景執行緒不能用時改在主畫面一張一張算。
 - **儲存**：遮罩裁到最小外框後壓縮存成 Bytes（30 km 範圍約 6 KB），格式見 [js/lib/mask.js](js/lib/mask.js)。
 - **演算法和 QGIS 比對**（用內政部 DEM；DEM 與握手資料含案件位置，只放自己電腦）：
 

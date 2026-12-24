@@ -1,7 +1,7 @@
 // 底部面板裡的小地圖：點選一個座標，或取用目前畫面當作搜索範圍。
 
 import { sheet, closeSheet } from './ui.js';
-import { BASEMAPS } from './tiles.js';
+import { BASEMAPS, createBaseLayer } from './tiles.js';
 import { wgs84ToTwd97 } from './lib/twd97.js';
 import { last as lastPos } from './geo.js';
 
@@ -10,7 +10,7 @@ const TAIWAN = [23.7, 121];
 function makeMap(el, center, zoom) {
   const b = BASEMAPS[0];
   const map = L.map(el, { zoomControl: true }).setView(center, zoom);
-  L.tileLayer(b.url, { attribution: b.attribution, maxNativeZoom: b.maxNativeZoom, maxZoom: 19, crossOrigin: true }).addTo(map);
+  createBaseLayer(b).addTo(map);
   setTimeout(() => map.invalidateSize(), 50);
   return map;
 }
