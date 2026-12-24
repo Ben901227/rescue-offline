@@ -91,3 +91,37 @@ export function noticeFor({ priv, points }, now = Date.now()) {
   if (s.notice) return { key: `due:${s.expiry}`, kind: 'due', expiry: s.expiry, ...s.notice };
   return null;
 }
+
+// 匯出 Excel 的三張表。所有欄位都在，之後可以只靠這個檔還原名冊、活動和積分（tests/xlsx.test.mjs）。
+// people 的每一位附上 priv；時間是台灣時間
+export function exportSheets({ people, activities, points }) {
+  const at = (iso) => (iso ? twStamp(iso) : '');
+  const cat = (k) => CATEGORIES[k] || k;
+  const nameOf = new Map(people.map((p) => [p.id, p.name]));
+  return [
+    {
+      name: '名冊',
+      rows: [
+        ['人員編號', '姓名', '期別', '備註', '總分', '這段分數', '效期開始', '到期日', 'Gmail', '電話', '緊急聯絡人', '緊急聯絡人電話', '緊急聯絡人關係', '計分起始日', '計分到期日', '調整原因', '展延時間', '更新時間'],
+        ...people.map(({ priv, ...p }) => {
+          const { emergency: e = {}, base = {}, ...v } = priv || {};
+          return [p.id, p.name, p.cohort ?? '', p.note, p.points, p.periodPoints, v.start, v.expiry, v.email, v.phone, e.name, e.phone, e.relation, base.start, base.expiry, base.reason, at(v.extendedAt), at(p.updatedAt)];
+        }),
+      ],
+    },
+    {
+      name: '活動',
+      rows: [
+        ['活動編號', '活動名稱', '日期', '類別', '天數', '登記人', '登記時間'],
+        ...activities.map((a) => [a.id, a.name, a.date, cat(a.category), a.days, a.by, at(a.at)]),
+      ],
+    },
+    {
+      name: '積分',
+      rows: [
+        ['積分編號', '人員編號', '姓名', '活動編號', '活動名稱', '日期', '類別', '天數', '分數', '登記人', '登記時間', '異動時間', '作廢時間', '作廢人', '作廢原因'],
+        ...points.map((x) => [x.id, x.personId, nameOf.get(x.personId), x.activityId, x.name, x.date, cat(x.category), x.days, x.points, x.by, at(x.at), at(x.changedAt), at(x.voidedAt), x.voidedBy, x.voidReason]),
+      ],
+    },
+  ].map((s) => ({ ...s, rows: s.rows.map((r) => r.map((v) => v ?? '')) }));
+}

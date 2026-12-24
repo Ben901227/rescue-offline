@@ -1,11 +1,11 @@
 // 人員：名單（#/people）、一個人的資料（#/person?id=，沒帶 id 是自己）、登記活動（#/activity）。
 // 真正的權限在 firestore.rules；這裡只是不讓沒有權限的人看到操作按鈕。
 // 寫入都要連線：按鈕標 data-net，離線時停用。
-import { esc, toast, ask, sheet, closeSheet, confirmBox, fmtTime } from '../ui.js';
+import { esc, toast, ask, sheet, closeSheet, confirmBox, fmtTime, downloadFile } from '../ui.js';
 import { icon } from '../icons.js';
 import { kv } from '../db.js';
 import { state as cloud, isAdmin, isStaff, isTrainee, email, myName } from '../cloud.js';
-import { listPeople, listActivities, getPerson, myPid, staleSince, saveMyContact, savePerson, resetValidity, addActivity, newActivityId, voidPoint, settleAll } from '../people.js';
+import { listPeople, listActivities, getPerson, myPid, staleSince, saveMyContact, savePerson, resetValidity, addActivity, newActivityId, voidPoint, settleAll, exportPeople } from '../people.js';
 import { RATES, addYears, settle } from '../lib/points.js';
 import { CATEGORIES, MAX_DAYS, NEED, cohortText, peopleRows, contactErrors, activityErrors, myStatus, noticeFor, todayTW } from '../lib/roster.js';
 
@@ -146,10 +146,11 @@ export const list = {
     if (!allowed(root)) return;
     root.innerHTML = `<h1 ${H1}>人員名單</h1>${OFFLINE}
       <div class="btn-row"><a class="btn" href="#/person">我的資料</a>${isStaff() ? `<a class="btn" href="#/activity">${icon('plus', { size: 18 })}登記活動</a>` : ''}</div>
-      ${isAdmin() ? '<div class="btn-row" id="pplAdmin"><button type="button" class="btn" id="pplSettle" data-net>結算積分與效期</button></div>' : ''}
+      ${isAdmin() ? '<div class="btn-row" id="pplAdmin"><button type="button" class="btn" id="pplSettle" data-net>結算積分與效期</button><button type="button" class="btn" id="pplExport" data-net>匯出 Excel</button></div>' : ''}
       <div id="pplBody"><p class="muted">讀取中…</p></div>`;
     refresh();
     root.querySelector('#pplSettle')?.addEventListener('click', () => settleSheet(() => alive() && draw()));
+    root.querySelector('#pplExport')?.addEventListener('click', (e) => exportExcel(e.currentTarget));
     const body = root.querySelector('#pplBody');
 
     async function draw() {
@@ -205,6 +206,18 @@ export const list = {
   },
   destroy: leave,
 };
+
+// 匯出名冊、活動、積分。先提醒檔案裡有個資
+async function exportExcel(btn) {
+  if (!(await confirmBox('匯出的 Excel 有每個人的電話、Gmail 和緊急聯絡人。請只存在自己的電腦或手機，不要轉傳。這次匯出會留下紀錄。', { ok: '下載 Excel' }))) return;
+  try {
+    const file = await busy(btn, '準備中…', exportPeople);
+    downloadFile(`人員資料_${todayTW().replaceAll('-', '')}.xlsx`, file, file.type);
+    toast('已下載');
+  } catch (e) {
+    toast(`沒有匯出：${e.message}`, 8000);
+  }
+}
 
 // 結算：先算出誰會改變給管理員看，按下確定才寫入
 async function settleSheet(onDone) {

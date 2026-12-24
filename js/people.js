@@ -8,7 +8,8 @@ import { kv, db as local } from './db.js';
 import * as log from './log.js';
 import { OWNER_EMAIL } from './config.js';
 import { RATES, settle } from './lib/points.js';
-import { byCohort, contactErrors, activityErrors, validUntilOf } from './lib/roster.js';
+import { byCohort, contactErrors, activityErrors, validUntilOf, exportSheets } from './lib/roster.js';
+import { buildXlsx } from './lib/xlsx.js';
 import {
   doc, collection, query, where, getDoc, getDocs, getDocFromServer, getDocsFromServer, updateDoc, writeBatch, serverTimestamp, deleteField,
 } from '../vendor/firebase/firebase.js';
@@ -73,6 +74,7 @@ const pointOf = (d) => {
   for (const k of ['at', 'changedAt', 'voidedAt']) if (p[k]) p[k] = iso(p[k]);
   return p;
 };
+const activityOf = (d) => ({ id: d.id, ...d.data(), at: iso(d.data().at) });
 const privOf = (d) => {
   const p = { ...d.data() };
   if (p.extendedAt) p.extendedAt = iso(p.extendedAt);
@@ -94,7 +96,7 @@ export const listActivities = () =>
   reading(async () => {
     const snap = await getDocs(col('activities'));
     await noteRead('activities', [snap]);
-    return snap.docs.map((d) => ({ id: d.id, ...d.data(), at: iso(d.data().at) })).sort(byDateDesc);
+    return snap.docs.map(activityOf).sort(byDateDesc);
   });
 
 // 自己的人員編號；帳號還沒連到名冊就是 null
@@ -333,6 +335,28 @@ export async function settleAll({ write }) {
   }
   return rows;
 }
+
+// ---------- 匯出 Excel（管理員） ----------
+// 名冊、活動、積分三張表。先記下誰匯出過，記不進去就不給檔案。生日等保險資料不在裡面
+export async function exportPeople() {
+  if (!isAdmin()) throw fail('只有管理員可以匯出人員資料', 'permission-denied');
+  const [ppl, privs, acts, pts] = await fresh(() => Promise.all(['people', 'peoplePrivate', 'activities', 'points'].map((c) => getDocsFromServer(col(c)))));
+  const privBy = new Map(privs.docs.map((d) => [d.id, privOf(d)]));
+  const data = {
+    people: ppl.docs.map((d) => ({ ...personOf(d), priv: privBy.get(d.id) || null })).sort(byCohort),
+    activities: acts.docs.map(activityOf).sort(byDateDesc),
+    points: pts.docs.map(pointOf).sort(byDateDesc),
+  };
+  const file = buildXlsx(exportSheets(data));
+  try {
+    await sendOps([audit('people.export', 'people', { people: data.people.length, activities: data.activities.length, points: data.points.length })], '匯出人員資料');
+  } catch (e) {
+    const why = { timeout: '訊號太弱。請到訊號好的地方再試一次。', 'permission-denied': '沒有權限。你的身分可能已經改變，請重新打開 App 再試。' }[e.code];
+    throw why ? fail(why, e.code) : e;
+  }
+  return file;
+}
+
 function group(list, keyOf) {
   const m = new Map();
   for (const x of list) m.has(keyOf(x)) ? m.get(keyOf(x)).push(x) : m.set(keyOf(x), [x]);
