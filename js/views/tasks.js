@@ -32,7 +32,7 @@ async function loadTeamTracks(el, c) {
   }
 }
 
-// 路線圖：別的 App 截的航跡／規劃圖，存成 kind=route 的照片。每張列出說明，上傳者或管理員可刪。
+// 路線圖：別的 App 截的航跡／規劃圖，存成 kind=route 的照片。每張列出說明，上傳者或幹部以上可刪。
 // 頁面開著時，別人上傳或刪除也會即時更新
 let routePhotos = [];
 let stopPhotos = null;
@@ -185,7 +185,7 @@ export async function render(el, app) {
     try {
       await deletePhoto(c.id, photo);
     } catch (err) {
-      return toast(err.code === 'permission-denied' ? '只能刪除自己上傳的路線圖（管理員可刪全部）' : `刪除失敗：${err.message}`, 5000);
+      return toast(err.code === 'permission-denied' ? '只能刪除自己上傳的路線圖（幹部和管理員可刪全部）' : `刪除失敗：${err.message}`, 5000);
     }
   });
 

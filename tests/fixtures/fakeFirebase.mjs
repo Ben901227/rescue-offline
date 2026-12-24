@@ -73,8 +73,20 @@ export const getDocFromCache = async (ref) => {
 export const getDocs = async (ref) => colSnap(ref.path);
 export const getDocsFromServer = getDocs;
 export async function setDoc(ref, data, { merge = false } = {}) {
-  calls.push({ op: 'set', path: ref.path, data: structuredClone(data) });
-  write(ref.path, merge ? { ...store.get(ref.path), ...data } : data);
+  // 和真的一樣：沒有 merge 時不能用 deleteField；merge 時巢狀物件逐欄合併，陣列整個換掉
+  if (!merge && Object.values(data).includes(DELETE)) throw Object.assign(new Error('deleteField() 只能搭配 merge'), { code: 'invalid-argument' });
+  const kept = Object.fromEntries(Object.entries(data).filter(([, v]) => v !== DELETE));
+  calls.push({ op: 'set', path: ref.path, data: structuredClone(kept) });
+  write(ref.path, merge ? mergeInto(store.get(ref.path), data) : data);
+}
+const isMap = (v) => !!v && Object.getPrototypeOf(v) === Object.prototype;
+function mergeInto(old, data) {
+  const next = { ...(isMap(old) ? old : {}) };
+  for (const [k, v] of Object.entries(data)) {
+    if (v === DELETE) delete next[k];
+    else next[k] = isMap(v) && Object.keys(v).length ? mergeInto(next[k], v) : v;
+  }
+  return next;
 }
 const DELETE = Symbol('deleteField');
 export const deleteField = () => DELETE;

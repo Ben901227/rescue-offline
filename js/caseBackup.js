@@ -1,6 +1,6 @@
 // 案件備份：把案件連同雲端的航跡、握手範圍、照片讀出來組成備份檔，以及把備份檔還原回雲端。
 // 檔案格式與組裝在 js/lib/caseBackup.js（純函式，有測試）；這裡只負責讀寫 Firestore 與本機資料。
-// 入口：js/views/backup.js（只有管理員）。
+// 入口：js/views/backup.js（幹部以上）。
 import { db as local } from './db.js';
 import { fs, state, email, saveAndUpload, casesRoot, freshRoutes } from './cloud.js';
 import { withCarried } from './carry.js';

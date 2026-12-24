@@ -396,7 +396,7 @@ export async function render(el, app) {
       try {
         await deletePhoto(original.id, p);
       } catch (err) {
-        return toast(err.code === 'permission-denied' ? '只能刪除自己上傳的照片（管理員可刪全部）' : `刪除失敗：${err.message}`, 5000);
+        return toast(err.code === 'permission-denied' ? '只能刪除自己上傳的照片（幹部和管理員可刪全部）' : `刪除失敗：${err.message}`, 5000);
       }
       return;
     }

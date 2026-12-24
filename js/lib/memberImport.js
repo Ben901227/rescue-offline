@@ -9,7 +9,7 @@ const EMAIL_G = /(?<![!#$%&*+\-./=?^_`~\\A-Za-z0-9@])(?<![A-Za-z0-9.]')[A-Za-z0-
 // 名字欄位：雙引號包住的整格（裡面可以有逗號），或一段沒有分隔符號的文字
 const CELL_G = /"([^"]*)"|([^\t,;|<>()[\]{}"「」：:、]+)/g;
 // 不是名字的字：欄位標題、角色、mailto
-const NOT_NAME = new Set(['姓名', '名字', '名稱', '信箱', '電子郵件', '電子信箱', '隊員', '管理員', '成員', '學員', 'email', 'e-mail', 'mail', 'gmail', 'mailto', 'name', 'member', 'admin', 'trainee']);
+const NOT_NAME = new Set(['姓名', '名字', '名稱', '信箱', '電子郵件', '電子信箱', '隊員', '管理員', '幹部', '成員', '學員', 'email', 'e-mail', 'mail', 'gmail', 'mailto', 'name', 'member', 'admin', 'staff', 'trainee']);
 const MAX_NAME = 30;
 // 一次最多加入幾位（協會幾十人；超過多半是選錯檔案）
 export const MAX_BATCH = 500;

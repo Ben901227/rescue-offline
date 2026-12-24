@@ -62,9 +62,13 @@ const setState = (patch) => {
 };
 export const email = () => state.user?.email?.toLowerCase() || null;
 export const isAdmin = () => state.role === 'admin';
+// 幹部以上：匯出、備份與還原、刪除別人的照片／航跡／握手範圍。名單、刪除案件、使用記錄只有管理員
+export const isStaff = () => isAdmin() || state.role === 'staff';
 // 自己的名字（存在上傳的照片上，給別人看）：名單上的名字 > Google 名字
 let myMember = null;
 export const myName = () => pickName(myMember, state.user?.displayName);
+// 保險承辦人：管理員在名單上標記（之後的保險資料用）；學員不算
+export const isInsurer = () => !!state.role && !isTrainee() && (email() === OWNER_EMAIL || myMember?.insurer === true);
 export const isTrainee = () => state.role === 'trainee';
 // 現在讀寫哪一份案件：學員一定是練習資料；隊員、管理員在這支手機打開練習模式時也是
 export const PRACTICE_ROOT = 'trainingCases';
@@ -996,7 +1000,7 @@ export async function deleteTrack(t) {
   const r = await settle(write, `刪除航跡「${t.name}」`);
   if (r.denied) {
     await local.put('tracks', t);
-    throw new Error('只有上傳者或管理員能刪除這份航跡');
+    throw new Error('只有上傳者、幹部或管理員能刪除這份航跡');
   }
 }
 
@@ -1072,23 +1076,26 @@ export async function newerLogs(since) {
 export const logText = (l, listCached) => openLog(l, { listCached, read: () => getDoc(doc(fs, 'logTexts', l.id)) });
 
 // ---------- 成員名單（管理員） ----------
+// 名單順序：管理員、幹部、隊員、學員
+const ROLE_RANK = (m) => ['admin', 'staff', 'member', 'trainee'].indexOf(m.role) + 1 || 9;
 // fresh：一定向伺服器要最新名單（離線會丟錯），批次加入前用來避免蓋掉既有成員
 export async function listMembers({ fresh = false } = {}) {
   const snap = await (fresh ? getDocsFromServer : getDocs)(collection(fs, 'members'));
   const list = snap.docs.map((d) => ({ email: d.id, ...d.data() }));
   if (!list.some((m) => m.email === OWNER_EMAIL)) list.unshift({ email: OWNER_EMAIL, role: 'admin', name: '第一位管理員', owner: true });
-  return list.map((m) => ({ ...m, owner: m.email === OWNER_EMAIL })).sort((a, b) => (a.role === b.role ? a.email.localeCompare(b.email) : a.role === 'admin' ? -1 : 1));
+  return list.map((m) => ({ ...m, owner: m.email === OWNER_EMAIL })).sort((a, b) => ROLE_RANK(a) - ROLE_RANK(b) || a.email.localeCompare(b.email));
 }
 
-// data.expiresAt：學員的到期時間（Date），其他角色不帶
+// 加入成員或改角色。只動這裡列出的欄位：名單上其他欄位（人員編號、效期、保險承辦人、測試人員、Google 名字）都保留。
+// data.name：有填才寫；data.expiresAt：學員的到期時間（Date），沒給就清掉（不會到期）
 export async function setMember(mail, data) {
   const id = mail.trim().toLowerCase();
-  const body = { role: data.role, name: data.name || '', addedBy: email(), addedAt: new Date().toISOString() };
-  if (data.role === 'trainee' && data.expiresAt) body.expiresAt = data.expiresAt;
-  if (data.tester) body.tester = true; // 測試人員標記（舊網址用），改角色時保留
-  if (data.googleName) body.googleName = data.googleName; // 改角色時保留對方登入時記下的 Google 名字
-  await setDoc(doc(fs, 'members', id), body);
-  log.info('成員', `${{ admin: '設為管理員', member: '加入成員', trainee: '加入學員' }[data.role] || '更新成員'}：${id}`);
+  const body = { role: data.role, addedBy: email(), addedAt: new Date().toISOString() };
+  if (data.name) body.name = data.name;
+  body.expiresAt = data.role === 'trainee' && data.expiresAt ? data.expiresAt : deleteField();
+  body.via = deleteField(); // 批次加入的標記還在的話，規則不讓改（見 firestore.rules）
+  await setDoc(doc(fs, 'members', id), body, { merge: true });
+  log.info('成員', `${{ admin: '設為管理員', staff: '設為幹部', member: '設為隊員', trainee: '加入學員' }[data.role] || '更新成員'}：${id}`);
 }
 
 // 批次加入：角色是隊員或學員（opts.role，學員可帶 opts.expiresAt）；只寫入伺服器上還不在名單內的帳號（不會改到既有成員的角色與名字），
@@ -1146,9 +1153,9 @@ export async function clearPractice(onProgress) {
 }
 
 // ---------- 畫面：案件頁的雲端卡片 ----------
-const ROLE_LABEL = { admin: '管理員', member: '隊員', trainee: '學員' };
-const ROLE_CHIP = { admin: 'warn', trainee: 'practice' };
-// 角色標籤（雲端卡片、設定頁共用），新增角色時只要改上面兩行
+export const ROLE_LABEL = { admin: '管理員', staff: '幹部', member: '隊員', trainee: '學員' };
+const ROLE_CHIP = { admin: 'warn', staff: 'warn', trainee: 'practice' };
+// 角色標籤（雲端卡片、設定頁共用），新增角色時改上面兩行
 export const roleChipHtml = (role) => (role ? ` <span class="chip ${ROLE_CHIP[role] || 'muted'}">${ROLE_LABEL[role] || esc(role)}</span>` : '');
 
 export function cloudCardHtml() {

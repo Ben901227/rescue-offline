@@ -5,7 +5,7 @@ import { wgs84ToTwd97, parseCoordinate } from '../lib/twd97.js';
 import { toGpx, mergeTracks } from '../lib/gpx.js';
 import { routeLength, ROUTE_COLORS, applyRouteChange } from '../lib/route.js';
 import { validateCase, caseStatus } from '../lib/caseSchema.js';
-import { saveAndUpload, shareTrack, deleteTrack, setTrackColor, setTrackTags, email, isAdmin, state as cloud, onChange as onCloudChange } from '../cloud.js';
+import { saveAndUpload, shareTrack, deleteTrack, setTrackColor, setTrackTags, email, isStaff, state as cloud, onChange as onCloudChange } from '../cloud.js';
 import { watchPhotos, personLabel, photoImg, sensLabel, openLightbox, releaseUrls, pickAndUpload } from '../photos.js';
 import * as log from '../log.js';
 import { subscribe } from '../geo.js';
@@ -696,7 +696,7 @@ export async function render(el, app) {
     const canShare = canShareTracks(c);
     const trackInfo = (t) => (t.cloudId ? `已分享・${esc((t.by || '').split('@')[0])}` : '只在這支手機');
     const trackColor = (t) => trackColorAt(t, tracks.indexOf(t));
-    const canDelete = (t) => !t.cloudId || (!HELD && (t.by === email() || isAdmin()));
+    const canDelete = (t) => !t.cloudId || (!HELD && (t.by === email() || isStaff()));
     const s = sheet(`
       <h2>航跡與標記</h2>
       <p class="small" id="trackNote" role="note"></p>
@@ -736,7 +736,7 @@ export async function render(el, app) {
         <p class="muted small">勾選要合併的航跡（至少兩份），會照清單順序併成一份新的航跡檔。</p>
         <div id="mergeList" style="margin-top:6px">${tracks.map((t) => `<label class="check"><input type="checkbox" data-merge="${esc(t.id)}"><span style="flex:1"><b style="color:${esc(trackColor(t))}">━</b> ${esc(t.name)}<br><span class="muted small">${tagLine(t) ? `${esc(tagLine(t))}・` : ''}${trackInfo(t)}</span></span></label>`).join('')}</div>
         <label style="display:block;margin-top:10px">新航跡名稱<input type="text" id="mergeName" autocomplete="off" placeholder="例如：第一組 全天"></label>
-        <label class="check" style="border:0;margin-top:6px"><input type="checkbox" id="mergeDel"><span>合併後刪除原本的航跡<br><span class="muted small">別人分享的航跡不會被刪（管理員除外）</span></span></label>
+        <label class="check" style="border:0;margin-top:6px"><input type="checkbox" id="mergeDel"><span>合併後刪除原本的航跡<br><span class="muted small">別人分享的航跡不會被刪（幹部和管理員除外）</span></span></label>
         <div class="btn-row" style="margin-top:12px"><button class="btn primary" id="mergeOk" disabled>合併</button><button class="btn" id="mergeCancel">取消</button></div>
         ${canShare ? '<p class="muted small" style="margin-top:6px">合併後的航跡會分享給全隊（點數太多時會精簡）。</p>' : ''}`);
       const picked = () => tracks.filter((t) => m.querySelector(`[data-merge="${CSS.escape(String(t.id))}"]`).checked);
@@ -989,12 +989,12 @@ export async function render(el, app) {
     };
   }
 
-  // 握手範圍：依時序的清單、每筆開關、聯集檢視；成員可匯入 TIFF、計算、補連線時間，管理員可刪除
+  // 握手範圍：依時序的清單、每筆開關、聯集檢視；成員可匯入 TIFF、計算、補連線時間，幹部以上可刪除
   function handshakeSection() {
     if (!cloudCase()) return '<p class="muted small">上傳到雲端後才能使用握手範圍</p>';
-    const admin = isAdmin();
+    const canDel = isStaff();
     const hidden = hsHidden();
-    const row = (h, i) => `<label class="check"><input type="checkbox" data-hsvis="${esc(h.id)}" ${hidden.has(h.id) ? '' : 'checked'} aria-label="顯示第 ${i + 1} 筆 ${esc(h.name)}"><span class="hs-chip" style="background:${handshakeColor(i)}">${i + 1}</span><span style="flex:1;min-width:0;overflow-wrap:anywhere">${esc(h.name)}<br><span class="muted small">${esc(hsWhen(h))}・${h.source === 'compute' ? '計算' : '匯入'}・${esc((h.by || '').split('@')[0])}</span></span><button type="button" class="btn small" data-hsedit="${esc(h.id)}" aria-label="修改「${esc(h.name)}」的連線時間">時間</button>${admin ? `<button type="button" class="btn small danger" data-hsdel="${esc(h.id)}">刪除</button>` : ''}</label>`;
+    const row = (h, i) => `<label class="check"><input type="checkbox" data-hsvis="${esc(h.id)}" ${hidden.has(h.id) ? '' : 'checked'} aria-label="顯示第 ${i + 1} 筆 ${esc(h.name)}"><span class="hs-chip" style="background:${handshakeColor(i)}">${i + 1}</span><span style="flex:1;min-width:0;overflow-wrap:anywhere">${esc(h.name)}<br><span class="muted small">${esc(hsWhen(h))}・${h.source === 'compute' ? '計算' : '匯入'}・${esc((h.by || '').split('@')[0])}</span></span><button type="button" class="btn small" data-hsedit="${esc(h.id)}" aria-label="修改「${esc(h.name)}」的連線時間">時間</button>${canDel ? `<button type="button" class="btn small danger" data-hsdel="${esc(h.id)}">刪除</button>` : ''}</label>`;
     return `
       <label class="check"><input type="checkbox" id="hsShow" ${pref.get('handshake') !== '0' ? 'checked' : ''}><span>顯示握手範圍</span></label>
       <label class="check"><input type="checkbox" id="hsUnion" ${hsUnion() ? 'checked' : ''}><span>全部聯集（合成一個紅色範圍）</span></label>

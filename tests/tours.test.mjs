@@ -56,6 +56,9 @@ test('menuGroups：只列目前可以用的，照目錄分組', () => {
   const member = ids({ hasCase: true, signedIn: true, role: 'member' });
   assert.ok(!member.includes('members') && !member.includes('export') && !member.includes('backup'));
   assert.ok(member.includes('practice') && member.includes('route'));
+  // 幹部、有案件：可以匯出和備份，不能管理名單
+  const staff = ids({ hasCase: true, signedIn: true, role: 'staff' });
+  assert.ok(staff.includes('export') && staff.includes('backup') && !staff.includes('members'));
   // 管理員、有案件：全部
   assert.equal(ids({ hasCase: true, signedIn: true, role: 'admin' }).length, TOURS.length);
   // 學員：沒有練習模式（本來就在裡面）
@@ -78,6 +81,9 @@ test('tourById', () => {
 test('blockedReason：前提不符時用白話說原因', () => {
   assert.match(blockedReason(tourById('map'), { hasCase: false }), /案件/);
   assert.match(blockedReason(tourById('export'), { hasCase: true, signedIn: true, role: 'member' }), /管理員/);
+  assert.equal(blockedReason(tourById('export'), { hasCase: true, signedIn: true, role: 'staff' }), null);
+  assert.match(blockedReason(tourById('export'), { hasCase: true, signedIn: false }), /幹部.*登入/);
+  assert.match(blockedReason(tourById('members'), { signedIn: true, role: 'staff' }), /管理員/);
   assert.equal(blockedReason(tourById('map'), { hasCase: true }), null);
   assert.match(blockedReason(tourById('members'), { signedIn: true, role: 'member' }), /管理員/);
   assert.equal(blockedReason(tourById('members'), { signedIn: true, role: 'admin' }), null);

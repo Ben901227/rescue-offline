@@ -5,7 +5,7 @@ import { icon } from '../icons.js';
 import { db, kv } from '../db.js';
 import { caseStatus, foundDays } from '../lib/caseSchema.js';
 import { isLoaded } from '../lib/liveCase.js';
-import { isAdmin, deleteCase, saveAndUpload, state as cloud } from '../cloud.js';
+import { isAdmin, isStaff, deleteCase, saveAndUpload, state as cloud } from '../cloud.js';
 import { coverPhoto, photoImg, releaseUrls } from '../photos.js';
 
 const FILTERS = [
@@ -136,7 +136,7 @@ export async function render(el, app) {
       <div class="stack">
         <a class="btn" style="width:100%" href="#/edit?id=${encodeURIComponent(c.id)}">編輯案件資料</a>
         <a class="btn" style="width:100%" href="#/case?id=${encodeURIComponent(c.id)}">案件設定（裝備清單、無線電）</a>
-        ${isAdmin() ? `<a class="btn" style="width:100%" href="#/report?id=${encodeURIComponent(c.id)}">${icon('download', { size: 18 })}匯出（協勤紀錄／存檔）</a>
+        ${isStaff() ? `<a class="btn" style="width:100%" href="#/report?id=${encodeURIComponent(c.id)}">${icon('download', { size: 18 })}匯出（協勤紀錄／存檔）</a>
         <a class="btn" style="width:100%" href="#/backup?id=${encodeURIComponent(c.id)}">${icon('download', { size: 18 })}匯出備份檔（可匯回的 JSON）</a>` : ''}
         ${c._sync?.source !== 'cloud' && cloud.user ? '<button class="btn primary" style="width:100%" id="up">上傳到雲端，給全隊使用</button>' : ''}
         ${c._sync?.source === 'cloud' ? (isAdmin() ? '<button class="btn danger" style="width:100%" id="delCloud">從雲端刪除（全隊都會移除）</button>' : '') : '<button class="btn danger" style="width:100%" id="del">從這支手機刪除</button>'}

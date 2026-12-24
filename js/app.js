@@ -253,7 +253,7 @@ cloud.onChange((s) => {
   const key = `${s.user?.email}|${s.role}|${s.status}|${s.practice}|${cloud.loginMsg}`;
   if (key === lastCloud) return;
   lastCloud = key;
-  // 管理員頁面在角色讀到之前會先顯示「只有管理員」，角色確定後重畫
+  // 管理員頁面在角色讀到之前會先顯示沒有權限，角色確定後重畫
   const roleChanged = s.role !== lastRole;
   lastRole = s.role;
   if (currentTab() === 'cases' || (roleChanged && ['report', 'admin', 'backup', 'settings'].includes(currentTab()))) route({ keepScroll: true });

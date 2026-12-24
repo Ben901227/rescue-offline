@@ -1,7 +1,8 @@
 rules_version = '2';
 
 // 搜救資訊 App 的資料權限。
-// 只有 members 名單裡的 Google 帳號能讀寫案件；管理員管理名單、看全部使用記錄。
+// 只有 members 名單裡的 Google 帳號能讀寫案件；管理員管理名單、刪除案件、看全部使用記錄。
+// 幹部（role == 'staff'）和隊員一樣讀寫案件，另外可以刪除別人的照片、航跡、握手範圍。
 // 第一位管理員寫死在 OWNER，避免名單是空的時候沒人能進來。
 // 上課用的「學員」（role == 'trainee'）只能讀寫練習資料 trainingCases，永遠碰不到正式案件 cases；
 // 名單上可以設到期時間 expiresAt，過期後學員什麼都讀不到。
@@ -18,13 +19,28 @@ service cloud.firestore {
     function memberDoc() { return /databases/$(database)/documents/members/$(myEmail()); }
     function isOwner() { return signedIn() && myEmail() == OWNER(); }
     function myRole() { return get(memberDoc()).data.role; }
-    // 正式隊員（隊員或管理員）。學員雖然在名單上，但不算
-    function isMember() { return isOwner() || (signedIn() && exists(memberDoc()) && myRole() in ['admin', 'member']); }
+    // 正式隊員（隊員、幹部或管理員）。學員雖然在名單上，但不算
+    function isMember() { return isOwner() || (signedIn() && exists(memberDoc()) && myRole() in ['admin', 'staff', 'member']); }
     function isAdmin() { return isOwner() || (signedIn() && exists(memberDoc()) && myRole() == 'admin'); }
+    // 幹部以上
+    function isStaff() { return isOwner() || (signedIn() && exists(memberDoc()) && myRole() in ['admin', 'staff']); }
     function isTrainee() {
       return signedIn() && exists(memberDoc()) && myRole() == 'trainee'
         && (get(memberDoc()).data.get('expiresAt', null) == null || request.time < get(memberDoc()).data.expiresAt);
     }
+    // 以下四個給之後的人員資料與案件權限用，現在還沒有規則使用（測試在 rules-tests/roles.test.mjs）。
+    // 保險承辦人：管理員在名單上標記；學員不算
+    function isInsurer() { return isOwner() || (isMember() && get(memberDoc()).data.get('insurer', false) == true); }
+    // 自己的人員編號；沒有綁定就是 null
+    function myPid() { return signedIn() && exists(memberDoc()) ? get(memberDoc()).data.get('personId', null) : null; }
+    // 有效搜救員：幹部以上，或還在效期內的隊員。validUntil 是到期日隔天 00:00；沒有這一欄就不算
+    function isValid() {
+      return isStaff() || (signedIn() && exists(memberDoc()) && myRole() == 'member'
+        && get(memberDoc()).data.get('validUntil', null) != null && request.time < get(memberDoc()).data.validUntil);
+    }
+    // 案件是否已改成「只有參與的人看得到」。設定不存在就是還沒切換
+    function accessDoc() { return /databases/$(database)/documents/settings/access; }
+    function restricted() { return exists(accessDoc()) && get(accessDoc()).data.get('cases', 'open') == 'restricted'; }
     // 能用案件資料的人：正式案件只有隊員；練習資料隊員和學員都能用。其他集合一律不在這裡開放
     function canUse(root) {
       return (root == 'cases' && isMember())
@@ -35,10 +51,10 @@ service cloud.firestore {
     match /members/{email} {
       allow read: if isAdmin() || (signedIn() && email == myEmail());
       // 批次加入（via == 'batch'）只能建立、不能修改：既有成員的角色與名字不會被批次蓋掉；
-      // 批次只能加隊員或學員，不能直接加管理員
+      // 批次只能加隊員或學員，不能直接加管理員或幹部
       function validMember(email) {
         return isAdmin()
-          && request.resource.data.role in ['admin', 'member', 'trainee']
+          && request.resource.data.role in ['admin', 'staff', 'member', 'trainee']
           && (request.resource.data.get('expiresAt', null) == null || request.resource.data.expiresAt is timestamp)
           && email == email.lower()
           && email != OWNER();
@@ -101,14 +117,14 @@ service cloud.firestore {
           && request.resource.data.thumb.size() <= 80 * 1024
           && request.resource.data.by == myEmail()
           && okPhotoName();
-        // 上傳者（by）與上傳者名字（byName）只有管理員能改（補舊照片的名字），其他人只能改說明、敏感標記等
+        // 上傳者（by）與上傳者名字（byName）只有幹部以上能改（補舊照片的名字），其他人只能改說明、敏感標記等
         allow update: if canUse(root)
           && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['image', 'thumb', 'split'])
           && okPhotoName()
-          && (isAdmin() || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['by', 'byName']));
-        allow delete: if canUse(root) && (isAdmin() || resource.data.by == myEmail());
+          && (isStaff() || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['by', 'byName']));
+        allow delete: if canUse(root) && (isStaff() || resource.data.by == myEmail());
       }
-      // 新格式照片的原圖：建立後不能改。管理員還原備份補原圖時，上傳者可以是原本那位（之後本人才刪得掉）。
+      // 新格式照片的原圖：建立後不能改。幹部以上還原備份補原圖時，上傳者可以是原本那位（之後本人才刪得掉）。
       // 別人的照片缺原圖時，隊員不能自己放一張進去（同 ID 的 photos 是別人的就拒絕；補傳時會先送原圖，所以允許 photos 還不在）。
       // 刪照片時兩份一起刪，原圖本來就不在也要能刪（resource == null），不然整批會被拒絕
       match /photoFull/{photoId} {
@@ -120,11 +136,11 @@ service cloud.firestore {
         allow create: if canUse(root)
           && request.resource.data.keys().hasOnly(['image', 'by'])
           && okImage(request.resource.data)
-          && ((request.resource.data.by == myEmail() && minePhoto()) || (isAdmin() && request.resource.data.by is string));
-        allow delete: if canUse(root) && (isAdmin() || resource == null || resource.data.by == myEmail());
+          && ((request.resource.data.by == myEmail() && minePhoto()) || (isStaff() && request.resource.data.by is string));
+        allow delete: if canUse(root) && (isStaff() || resource == null || resource.data.by == myEmail());
       }
 
-      // 握手範圍（基地台視域）：遮罩壓縮後存在文件裡；成員可新增，只有管理員能刪除。
+      // 握手範圍（基地台視域）：遮罩壓縮後存在文件裡；成員可新增，只有幹部以上能刪除。
       // 建立後只能改連線時間 at（手機實際握手的時間，事後常要補填）；名稱、遮罩、格網、基地台、上傳者都不能動
       match /handshakes/{handshakeId} {
         function validAt(d) {
@@ -141,10 +157,10 @@ service cloud.firestore {
         allow update: if canUse(root)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['at'])
           && validAt(request.resource.data);
-        allow delete: if canUse(root) && isAdmin();
+        allow delete: if canUse(root) && isStaff();
       }
 
-      // 匯入的航跡：上傳前已精簡到 1 萬點內；只能改顏色、隊伍、日期，只有上傳者或管理員能刪
+      // 匯入的航跡：上傳前已精簡到 1 萬點內；只能改顏色、隊伍、日期，只有上傳者或幹部以上能刪
       match /tracks/{trackId} {
         // 顏色（#rrggbb）、隊伍（任務分組的隊名）、日期（YYYY-MM-DD）都可以不填；隊伍與日期可以留空
         function trackTagsOk(d) {
@@ -163,7 +179,7 @@ service cloud.firestore {
         allow update: if canUse(root)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['color', 'team', 'date'])
           && trackTagsOk(request.resource.data);
-        allow delete: if canUse(root) && (isAdmin() || resource.data.by == myEmail());
+        allow delete: if canUse(root) && (isStaff() || resource.data.by == myEmail());
       }
     }
 

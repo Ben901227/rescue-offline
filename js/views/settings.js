@@ -3,7 +3,7 @@ import { reportText } from '../log.js';
 import { icon } from '../icons.js';
 import { APP_VERSION, APP_CHANNEL, APP_DATE } from '../version.js';
 import { checkUpdate, applyUpdate } from '../update.js';
-import { state as cloud, signOut, isAdmin, roleChipHtml } from '../cloud.js';
+import { state as cloud, signOut, isAdmin, isStaff, roleChipHtml } from '../cloud.js';
 
 
 export async function render(el, app) {
@@ -18,7 +18,7 @@ export async function render(el, app) {
         <p>${cloud.user ? `目前登入：<b>${esc(cloud.user.email)}</b>${roleChipHtml(cloud.role)}` : '尚未登入（到「案件」→「同步與登入」登入）'}</p>
         <p class="muted small" style="margin-top:4px">登入時只分享 email，App 不會存取你的 Google 雲端硬碟。</p>
         <div class="btn-row" style="margin-top:10px">
-          ${isAdmin() ? `<a class="btn" href="#/admin">${icon('settings')}管理成員與使用記錄</a>` : ''}
+          ${isStaff() ? `<a class="btn" href="#/admin">${icon('settings')}${isAdmin() ? '管理成員與使用記錄' : '匯出與匯入案件'}</a>` : ''}
           <button class="btn danger" id="signOutBtn" ${cloud.user ? '' : 'disabled'}>登出</button>
         </div>
       </section>

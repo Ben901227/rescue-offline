@@ -168,17 +168,17 @@ export const TOURS = [
       { el: '#hsShow', title: '顯示或隱藏', text: '勾選就會在地圖上畫出範圍。下面每一筆也可以各自勾選，例如只留第 1、2 筆來比較。' },
       { el: '#hsUnion', title: '合在一起看', text: '勾選「全部聯集」，勾選中的各筆會合成同一種紅色，任何一座基地台看得到的地方都算。這些勾選只影響你自己的手機。' },
       { el: '#hsCompute', title: '加入新的握手範圍', text: '已經用 QGIS 算好就按<b>匯入 TIFF</b>；沒有 GIS 軟體，在有網路的地方按<b>計算</b>，輸入基地台座標，App 會幫你算。' },
-      { open: 'closeSheet', title: '算好會自動傳給全隊', text: '加入的握手範圍全隊會自動收到，同步過一次之後沒有網路也看得到。要刪除某一筆請找管理員。' },
+      { open: 'closeSheet', title: '算好會自動傳給全隊', text: '加入的握手範圍全隊會自動收到，同步過一次之後沒有網路也看得到。要刪除某一筆請找幹部或管理員。' },
     ],
   },
   {
     id: 'export',
     group: '其他',
-    title: '匯出協勤紀錄或存檔（管理員）',
+    title: '匯出協勤紀錄或存檔（幹部、管理員）',
     desc: '把案件存成 Word 或 PDF',
     page: 'report?id={case}',
     guide: 's13',
-    needs: ['admin', 'case'],
+    needs: ['staff', 'case'],
     steps: [
       { page: 'report?id={case}', el: '.seg[aria-label="匯出種類"]', title: '選要哪一種', text: '<b>協勤紀錄</b>是給總會申請補助用的草稿，不含失聯者個資；<b>存檔版</b>是整個案件留底。', side: 'bottom' },
       { el: '#saveDocx', title: '下載 Word', text: '檔案會直接下載，可以用 Word、Google 文件或 Pages 打開修改。', side: 'bottom' },
@@ -196,7 +196,7 @@ export const TOURS = [
     needs: ['admin'],
     cleanup: ['closeSheet'],
     steps: [
-      { page: 'admin', el: '#addForm', title: '加一位成員', text: '填 Gmail，選<b>隊員</b>、<b>管理員</b>或<b>學員</b>（學員要再選可以用到哪一天），按「加入成員」。只有名單上的帳號能登入看到案件。' },
+      { page: 'admin', el: '#addForm', title: '加一位成員', text: '填 Gmail，選<b>隊員</b>、<b>幹部</b>或<b>學員</b>（學員要再選可以用到哪一天），按「加入成員」。只有名單上的帳號能登入看到案件。' },
       { el: '#batchBtn', title: '一次加很多位', text: '整班學員或一批新隊員，按這顆可以一次加入。', side: 'bottom' },
       { open: 'batch', el: '#bText', title: '把名冊貼上', text: '一行一位，可以直接從 Excel 或 Google 試算表複製整欄貼上。' },
       { el: '#bPreview', title: '先預覽，再加入', text: '按「預覽」會分開列出會新增的、已經在名單內的、格式不對的。<b>這時候還沒有寫入任何資料</b>，看過沒問題再按加入。' },
@@ -207,15 +207,15 @@ export const TOURS = [
   {
     id: 'backup',
     group: '其他',
-    title: '備份案件資料、之後還原（管理員）',
+    title: '備份案件資料、之後還原（幹部、管理員）',
     desc: '把案件整份帶走，之後原樣放回雲端',
     page: 'backup?id={case}',
     guide: 's15',
-    needs: ['admin', 'case'],
+    needs: ['staff', 'case'],
     steps: [
       { page: 'backup?id={case}', el: 'label:has(#bkPhotos)', title: '要不要包含照片', text: '不勾檔案會小很多，但<b>還原後就沒有照片</b>，那樣不算完整備份。', side: 'bottom' },
       { el: '#bkGo', title: '下載備份檔', text: '按這顆下載這個案件的備份檔（JSON）。請在<b>有網路、同步完成</b>時做。', side: 'bottom' },
-      { page: 'admin', el: 'a[href="#/backup"]', title: '一次備份全部案件', text: '在管理頁按「匯出全部案件」，會下載一個 zip，每個案件一個檔。', side: 'top' },
+      { page: 'admin', el: 'a[href="#/backup"]', title: '一次備份全部案件', text: '在管理頁（⚙︎ 設定進入）按「匯出全部案件」，會下載一個 zip，每個案件一個檔。', side: 'top' },
       { el: '#importBtn', title: '還原', text: '在「匯入案件 JSON」選剛剛下載的檔（JSON 或 zip 都可以），看過清單後按「匯入」。<b>備份檔含個資，不要外傳。</b>', side: 'top' },
     ],
   },
@@ -238,7 +238,7 @@ export const TOURS = [
 
 export const OPEN_ACTIONS = ['layers', 'route', 'batch', 'closeSheet'];
 export const CLEANUPS = ['closeSheet', 'cancelRoute'];
-export const NEEDS = ['case', 'signedIn', 'admin', 'notTrainee'];
+export const NEEDS = ['case', 'signedIn', 'staff', 'admin', 'notTrainee'];
 
 export const tourById = (id) => TOURS.find((t) => t.id === id) || null;
 
@@ -248,6 +248,8 @@ export const pageName = (page) => String(page || '').split('?')[0];
 // 不能開始這段導覽的原因（白話）；可以開始就回 null
 export function blockedReason(tour, { hasCase = false, signedIn = false, role = null } = {}) {
   for (const n of tour.needs || []) {
+    if (n === 'staff' && !signedIn) return '這一段只有幹部和管理員用得到，要先用幹部或管理員的 Google 帳號登入。';
+    if (n === 'staff' && !['admin', 'staff'].includes(role)) return '這一段只有幹部和管理員用得到。';
     if (n === 'admin' && !signedIn) return '這一段只有管理員用得到，要先用管理員的 Google 帳號登入。';
     if (n === 'admin' && role !== 'admin') return '這一段只有管理員用得到。';
     if (n === 'case' && !hasCase) return '要先選一個案件（在「案件」頁點一下案件），再開始這段導覽。';
