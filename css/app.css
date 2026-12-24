@@ -630,4 +630,4 @@ input[type="search"] { -webkit-appearance: none; appearance: none; }
 .banner.note { color: var(--text); }
 .sheet details.fold > summary { min-height: 44px; }
 #actPick { scroll-margin-top: 72px; }
-.btn.danger-fill.void-go { color: var(--card); } /* 深色模式的紅底是淺紅，白字看不清楚 */
+.btn.danger-fill.void-go { color: var(--accent-ink); } /* 深色模式的紅底是淺紅，白字看不清楚 */

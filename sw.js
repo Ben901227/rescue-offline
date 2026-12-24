@@ -113,7 +113,7 @@ const HASHES = {
   'index.html': '3e656ae4dfd61792',
   'guide.html': 'fe940c8e64dc9616',
   'manifest.webmanifest': '226050f8eb992580',
-  'css/app.css': '16eaba02307ce85b',
+  'css/app.css': 'a6a964856a58ed7f',
   'js/boot.js': '214e5945dff582ca',
   'js/app.js': '529dcd0e7ab0535a',
   'js/db.js': 'dab5adc144fc7f41',
