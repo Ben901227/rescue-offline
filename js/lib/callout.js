@@ -1,0 +1,175 @@
+// 召集與報名的判斷、通知文字。純函式，App 和後端共用，測試在 tests/callout.test.mjs。
+// 日期是 YYYY-MM-DD、集合時間是 YYYY-MM-DDTHH:mm 的台灣時間字串，不轉成手機的時區。
+// 會和後端程式合成同一份，所以不 import 其他檔案，頂層名稱也不能和 points.js、bindMatch.js 重複。
+
+export const GROUPS = { field: '現場', support: '後勤', drone: '空拍' };
+
+const CALLOUT_DAYS = 30; // 召集期間最多幾天
+const TEXT_LIMITS = { title: 60, area: 60, meetPlace: 100 };
+const NOTE_LIMIT = 200;
+
+const isCount = (n) => Number.isInteger(n) && n >= 0;
+// 去掉換行與多餘空白；不是文字就當成空的
+const oneLine = (s) => (typeof s === 'string' ? s.replace(/\s+/g, ' ').trim() : '');
+const cutText = (s, max) => [...oneLine(s)].slice(0, max).join('');
+
+// 日期轉成從 1970 起算的天數；格式不對或沒有這一天是 null
+export function dayIndex(ymd) {
+  const m = typeof ymd === 'string' && /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd);
+  const t = m && new Date(Date.UTC(m[1], m[2] - 1, m[3]));
+  return t && t.toISOString().slice(0, 10) === ymd ? t.getTime() / 86400000 : null;
+}
+
+// 從開始到結束的每一天，含頭尾。日期不對、順序相反、超過 30 天都丟錯
+export function dateRange(startDate, endDate) {
+  const from = dayIndex(startDate);
+  const to = dayIndex(endDate);
+  if (from === null || to === null) throw new Error('日期不正確');
+  if (to < from) throw new Error('結束日期不能早於開始日期');
+  if (to - from >= CALLOUT_DAYS) throw new Error(`召集期間最多 ${CALLOUT_DAYS} 天`);
+  return Array.from({ length: to - from + 1 }, (_, i) => new Date((from + i) * 86400000).toISOString().slice(0, 10));
+}
+
+function groupsError(groups) {
+  const list = Object.entries(groups || {});
+  if (list.some(([g, v]) => !Object.hasOwn(GROUPS, g) || !isCount(v?.need))) return '名額要填 0 以上的整數';
+  if (list.some(([, v]) => oneLine(v.note).length > NOTE_LIMIT)) return `工作說明最多 ${NOTE_LIMIT} 字`;
+  return list.some(([, v]) => v.need > 0) ? '' : '至少一組要有名額';
+}
+
+// 發送前的檢查：{ 欄位: 錯誤 }，空物件就是可以發送
+export function noticeErrors(notice) {
+  const n = notice || {};
+  const errors = {};
+  const label = { title: '案名', area: '大概地區', meetPlace: '集合地點' };
+  for (const [k, max] of Object.entries(TEXT_LIMITS)) {
+    const s = oneLine(n[k]);
+    if (!s) errors[k] = `請填${label[k]}`;
+    else if (s.length > max) errors[k] = `${label[k]}最多 ${max} 字`;
+  }
+  if (dayIndex(n.startDate) === null) errors.startDate = '請選開始日期';
+  if (dayIndex(n.endDate) === null) errors.endDate = '請選結束日期';
+  if (!errors.startDate && !errors.endDate) {
+    try {
+      dateRange(n.startDate, n.endDate);
+    } catch (e) {
+      errors.endDate = e.message;
+    }
+  }
+  const [, meetDay] = /^(.{10})T(?:[01]\d|2[0-3]):[0-5]\d$/.exec(n.meetAt) || [];
+  if (dayIndex(meetDay) === null) errors.meetAt = '請填集合時間';
+  else if (!errors.endDate && meetDay > n.endDate) errors.meetAt = '集合時間不能晚於結束日期';
+  if (!['mission', 'official'].includes(n.category)) errors.category = '請選搜救任務或公務協勤';
+  const groups = groupsError(n.groups);
+  if (groups) errors.groups = groups;
+  if (!isCount(n.capDays)) errors.capDays = '請填補貼天數上限（0 以上的整數）';
+  if (!Array.isArray(n.leaderNames) || !n.leaderNames.some(oneLine)) errors.leaderNames = '至少要有一位帶隊官';
+  const to = Array.isArray(n.audience) ? n.audience : [];
+  if (n.drill ? !to.length || to.includes('all') : to.length !== 1 || to[0] !== 'all') errors.audience = n.drill ? '演練要指定收到的人' : '正式召集要通知全隊';
+  return errors;
+}
+
+// 要不要重新簽名：第一次報名、取消或移除後再報、增加了上次沒簽到的日期
+export function needsNewSignature(prev, dates) {
+  if (!prev || !['pending', 'approved'].includes(prev.status)) return true;
+  const signed = prev.signedDates || [];
+  return dates.some((d) => !signed.includes(d));
+}
+
+// 報名送出前的檢查：{ 欄位: 錯誤 }，空物件就是可以送出。
+//   valid：效期內；insured：已填保險資料，沒填時畫面帶到 #/insurance；prev：上次的報名，修改報名時傳入，減少日期就不用再簽
+export function signupErrors({ group, dates, signature }, notice, { valid, insured, prev = null } = {}) {
+  const errors = {};
+  if (notice.status !== 'open') errors.notice = '這次召集目前不能報名';
+  if (!valid) errors.valid = '效期已過，不能自行報名，請聯絡帶隊官';
+  if (!insured) errors.insured = '先填保險資料';
+  if (!Object.hasOwn(GROUPS, group ?? '')) errors.group = '請選組別';
+  else if (!seat(notice, group).need) errors.group = `這次不需要${GROUPS[group]}組`;
+  const list = Array.isArray(dates) ? dates : [];
+  const open = dateRange(notice.startDate, notice.endDate);
+  if (!list.length) errors.dates = '請選可以出勤的日期';
+  else if (list.some((d) => !open.includes(d)) || new Set(list).size !== list.length) errors.dates = '日期不在這次召集的期間內';
+  if (!signature && needsNewSignature(prev, list)) errors.signature = '請簽名';
+  return errors;
+}
+
+// 某一組的名額。full：再核准就會超額；over：已經超額
+export function seat(notice, group) {
+  const need = notice?.groups?.[group]?.need || 0;
+  const approved = notice?.approved?.[group] || 0;
+  return { need, approved, full: approved >= need, over: approved > need };
+}
+
+const STATUS_TEXT = { pending: '等待審核', approved: '已核准', cancelled: '已取消', removed: '已移除' };
+// 畫面上的報名狀態。候補不另外存：還在等、而該組已滿，就是候補
+export function shownStatus(signup, notice) {
+  if (!Object.hasOwn(STATUS_TEXT, signup.status)) throw new Error('報名狀態不正確');
+  return signup.status === 'pending' && seat(notice, signup.group).full ? '候補' : STATUS_TEXT[signup.status];
+}
+
+// 本人能不能自己取消：還沒核准隨時可以；核准後只到第一個核准日的前一天
+export function canSelfCancel(signup, today) {
+  if (dayIndex(today) === null) throw new Error('日期不正確');
+  if (!['pending', 'approved'].includes(signup.status)) return false;
+  const approved = signup.approvedDates || [];
+  if (!approved.length) return signup.status === 'pending';
+  return approved.every((d) => today < d);
+}
+
+// ---- 通知文字 ----
+// 只取用下面寫明的欄位，不展開整個物件：召集資訊以外的內容（失蹤者、電話、座標、金額）不能帶出去
+
+const drillMark = (n) => (n.drill ? '【演練】' : '');
+const meetText = (n) => oneLine(n.meetAt).replace('T', ' ');
+
+// 貼到 LINE 的通知。url 是報名連結的完整網址
+export function lineText(notice, url) {
+  const needs = Object.keys(GROUPS)
+    .filter((g) => seat(notice, g).need > 0)
+    .map((g) => {
+      const note = oneLine(notice.groups[g].note);
+      return `・${GROUPS[g]} ${notice.groups[g].need} 人${note ? `：${note}` : ''}`;
+    });
+  const period = [notice.startDate, notice.endDate].map(oneLine).filter(Boolean);
+  const rows = [
+    ['地區', oneLine(notice.area)],
+    ['集合', [meetText(notice), oneLine(notice.meetPlace)].filter(Boolean).join(' ')],
+    ['期間', period[0] === period[1] ? period[0] : period.join('～')],
+    ['帶隊官', (notice.leaderNames || []).map(oneLine).filter(Boolean).join('、')],
+  ];
+  return [
+    `${drillMark(notice)}【任務召集】${oneLine(notice.title)}`,
+    ...rows.filter(([, v]) => v).map(([k, v]) => `${k}：${v}`),
+    ...(needs.length ? ['需要：', ...needs] : []),
+    `報名：${url}`,
+  ].join('\n');
+}
+
+// 手機推播。notice 要帶 id（案件編號）；bind、extend、expiring 和召集無關，傳 null。
+// url 是 App 內的位置，由 sw.js 接在網站網址後面
+export function pushText(type, notice) {
+  const n = notice || {};
+  const about = cutText(n.title, 60) || '任務';
+  const meet = ['集合', cutText(meetText(n), 20), cutText(n.meetPlace, 60)].filter(Boolean).join(' ');
+  const place = [cutText(n.area, 60), meet].filter(Boolean).join('，');
+  const messages = {
+    call: ['任務召集', place],
+    change: ['集合時間或地點有變更', meet],
+    cancel: ['任務召集已取消', '這次召集已取消，請不要前往集合'],
+    result: ['報名結果有更新', '打開 App 查看你的報名結果'],
+    signup: ['有人報名', '打開 App 審核報名'],
+    withdraw: ['有人取消報名', '打開 App 查看名單與候補'],
+  };
+  const personal = {
+    bind: ['帳號綁定有新進度', '打開 App 查看綁定申請', '#/admin'],
+    extend: ['效期已展延', '打開 App 查看新的效期', '#/settings'],
+    expiring: ['效期快到了', '積分還不夠展延，打開 App 查看', '#/settings'],
+  };
+  if (Object.hasOwn(personal, type)) {
+    const [title, body, url] = personal[type];
+    return { title, body, url };
+  }
+  if (!Object.hasOwn(messages, type)) throw new Error('沒有這種通知');
+  const [title, body] = messages[type];
+  return { title: `${drillMark(n)}${title}：${about}`, body, url: `#/callout?id=${encodeURIComponent(oneLine(n.id))}` };
+}
