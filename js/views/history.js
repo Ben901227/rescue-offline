@@ -92,6 +92,10 @@ export async function render(el, app) {
   function draw() {
     const c = find();
     const back = `<div class="btn-row"><a class="btn" href="${c && app.current?.id === c.id ? '#/case' : `#/case?id=${encodeURIComponent(id || '')}`}">回案件設定</a></div>`;
+    if (cloud.authKnown && !cloud.user) {
+      root.innerHTML = '<h1 class="page-title">修改歷史</h1><div class="card empty"><p>登入後才能看修改歷史。</p><a class="btn" href="#/cases">去登入</a></div>';
+      return;
+    }
     if (!c || !hasHistory(c) || !caps(c).read) {
       root.innerHTML = `<h1 class="page-title">修改歷史</h1><div class="card empty"><p>${!c ? '找不到這個案件，或你不在參與名單裡。' : !hasHistory(c) ? '練習資料和只在這支手機的案件沒有修改歷史。' : '你不在這個案件的參與名單，看不到修改歷史。'}</p><a class="btn" href="#/list">回案件目錄</a></div>`;
       return;

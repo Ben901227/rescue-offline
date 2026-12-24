@@ -90,6 +90,19 @@ test('withFull：補上原圖、順序不變，讀不到的標 imageMissing', as
   assert.deepEqual(out, [{ id: 'o', image: 'O' }, { id: 'n1', split: true, image: 'N1' }, { id: 'n2', split: true, thumb: 'T', imageMissing: true }]);
 });
 
+test('清掉離線快取後 fs 會換新：之後的讀寫都用新的那一個', async () => {
+  const f = fake();
+  const used = [];
+  let fs = 'old';
+  const store = createPhotoStore({ fb: { ...f.fb, doc: (base, ...segs) => (used.push(base), f.fb.doc(base, ...segs)) }, fs: () => fs });
+  await store.put('cases', 'c', 'p', toParts(photo, true));
+  fs = 'new';
+  await store.put('cases', 'c', 'q', toParts(photo, true));
+  await store.full('cases', 'c', { id: 'q', split: true });
+  assert.deepEqual([...new Set(used.slice(0, 2))], ['old']);
+  assert.deepEqual([...new Set(used.slice(2))], ['new']);
+});
+
 test('刪除：換雲端時留在手機上的那份改記在手機，其餘直接送', async () => {
   const f = fake({ server: { 'cases/c/photos/p': {}, 'cases/c/photoFull/p': {} } });
   const store = createPhotoStore({ fb: f.fb, remember: async ([, , sub]) => sub === 'photos' });

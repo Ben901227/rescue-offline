@@ -17,6 +17,7 @@ import * as directory from './views/directory.js';
 import * as report from './views/report.js';
 import * as backup from './views/backup.js';
 import * as people from './views/people.js';
+import * as bind from './views/bind.js';
 import { checkUpdate, applyUpdate } from './update.js';
 import * as cloud from './cloud.js';
 import { HELD } from './config.js';
@@ -26,7 +27,7 @@ import { startTour, openTourMenu } from './tour.js';
 import { toast, confirmBox } from './ui.js';
 import { holdUrls } from './photos.js';
 
-const views = { summary, map, gps, tasks, cases, settings, edit, admin, case: casesettings, list: directory, report, backup, access: caseaccess, history: caseHistory, people: people.list, person: people.person, activity: people.activity };
+const views = { summary, map, gps, tasks, cases, settings, edit, admin, case: casesettings, list: directory, report, backup, access: caseaccess, history: caseHistory, people: people.list, person: people.person, activity: people.activity, bind };
 const viewEl = document.getElementById('view');
 
 const app = {
@@ -117,7 +118,7 @@ async function route({ keepScroll = false } = {}) {
   active = views[name];
   if (!inPlace) window.scrollTo(0, 0);
   shownCase = ['summary', 'map', 'tasks', 'case'].includes(name) ? app.current?.id : null;
-  if (!app.current && !['cases', 'gps', 'settings', 'edit', 'admin', 'list', 'report', 'backup', 'access', 'history', 'people', 'person', 'activity'].includes(name)) {
+  if (!app.current && !['cases', 'gps', 'settings', 'edit', 'admin', 'list', 'report', 'backup', 'access', 'history', 'people', 'person', 'activity', 'bind'].includes(name)) {
     viewEl.innerHTML = `<div class="card empty"><p>尚未選擇案件</p><a class="btn primary" href="#/list">選擇案件</a></div>`;
     return;
   }

@@ -4,10 +4,12 @@ import { siteFor, PROD_PROJECT, LEGACY_PROJECT } from './lib/site.js';
 
 // clientId：Google 登入用的 OAuth 用戶端 ID（只要求 email 與基本資料）
 // firebase：網頁應用程式設定（Firebase 主控台 → 專案設定 → 你的應用程式）
+// backend：後端（gas/後端.js）部署後的網址，用來請它馬上處理。留空就不呼叫，後端仍會定時執行
 const PROJECTS = {
   // 正式資料
   [PROD_PROJECT]: {
     clientId: '457847199728-f7o49d49kkrh1h9cpclamjbg0gnposbd.apps.googleusercontent.com',
+    backend: '',
     firebase: {
       apiKey: 'AIzaSyDq3CZ7DfU1gykLfEWCEvJu31eMiv-Qm6Q',
       authDomain: 'eastern-rescue.firebaseapp.com',
@@ -20,6 +22,7 @@ const PROJECTS = {
   // 舊專案：備份＋測試站
   [LEGACY_PROJECT]: {
     clientId: '654601285785-9fop2ge46r1uisumpa2grbupsu2d30is.apps.googleusercontent.com',
+    backend: '',
     firebase: {
       apiKey: 'AIzaSyBGXLZgs5dZ7BKYkF1dGrBDcToD50TGi5k',
       authDomain: 'escue-offline-test.firebaseapp.com',
@@ -36,11 +39,13 @@ export const settingsFor = (hostname) => PROJECTS[siteFor(hostname).project];
 const host = globalThis.location?.hostname;
 export let GOOGLE_CLIENT_ID = settingsFor(host).clientId;
 export let FIREBASE = settingsFor(host).firebase;
+export let BACKEND_URL = settingsFor(host).backend;
 // 專案已更換、使用者還沒按「切換」，這次先沿用上一個專案（js/projectSwitch.js）
 export let HELD = false;
 export function useProject(project, held) {
   GOOGLE_CLIENT_ID = PROJECTS[project].clientId;
   FIREBASE = PROJECTS[project].firebase;
+  BACKEND_URL = PROJECTS[project].backend;
   HELD = held;
 }
 // 照片用哪一種格式寫入（兩種格式見 js/lib/photoStore.js）。讀取一律兩種都支援。
