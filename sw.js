@@ -198,7 +198,7 @@ const HASHES = {
   'js/views/settings.js': 'db916d303b392b5b',
   'js/views/casesettings.js': 'af70ddb5fc43c7fc',
   'js/views/caseaccess.js': '6922e138684e05ae',
-  'js/views/history.js': '87c8e963101e5303',
+  'js/views/history.js': '1b4e96ba30c310dd',
   'js/views/directory.js': 'ed42e2b1ce8ebca0',
   'js/views/editor.js': '3389af4236c075b9',
   'js/views/report.js': 'd191de1897061bf7',
