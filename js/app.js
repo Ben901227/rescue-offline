@@ -195,7 +195,7 @@ window.addEventListener('cloud-data', () => SAFE_RERENDER.includes(currentTab())
 let cloudBarLater = false;
 let canSwitch = false;
 async function showCloudBar() {
-  const relogin = !!(await kv.get('needRelogin').catch(() => false)) && cloud.state.authKnown && !cloud.state.user && currentTab() !== 'cases';
+  const relogin = (await kv.get('needRelogin').catch(() => false)) === true && cloud.state.authKnown && !cloud.state.user && currentTab() !== 'cases';
   const show = !cloudBarLater && (HELD ? canSwitch : relogin);
   document.getElementById('cloudText').textContent = HELD ? '雲端已更換，請切換後重新登入' : '雲端已更換，請先重新登入再編輯';
   document.getElementById('cloudGo').textContent = HELD ? '切換' : '去登入';

@@ -4,6 +4,7 @@ import { registerHooks } from 'node:module';
 
 const swap = [
   [/\/vendor\/firebase\/firebase\.js$/, new URL('./fakeFirebase.mjs', import.meta.url).href],
+  [/\/js\/memberCheck\.js$/, new URL('./fakeMemberCheck.mjs', import.meta.url).href],
   [/\/js\/db\.js$/, new URL('./memoryDb.mjs', import.meta.url).href],
 ];
 registerHooks({

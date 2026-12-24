@@ -12,7 +12,7 @@ let shown = null;
 export function renderGate({ onOpen, onClose }) {
   if (!TESTERS_ONLY) return;
   const v = view();
-  const key = `${v}|${cloud.state.user?.email}|${cloud.loginMsg}|${cloud.gateMsg}|${navigator.onLine}`;
+  const key = `${v}|${cloud.state.user?.email}|${cloud.loginMsg}|${cloud.gateMsg}|${cloud.state.status === 'error'}|${navigator.onLine}`;
   if (key === shown) return;
   const wasOpen = shown?.startsWith('open|');
   shown = key;
@@ -27,7 +27,8 @@ export function renderGate({ onOpen, onClose }) {
   if (wasOpen) onClose();
   const mail = esc(cloud.state.user?.email || '');
   const tester = {
-    checking: `<p class="muted small">${navigator.onLine ? '正在確認是不是測試人員…' : '目前離線，要連上網路才能確認是不是測試人員'}</p>`,
+    checking: cloud.state.status === 'error' ? `<p class="small" style="color:var(--danger)">${esc(cloud.state.error)}</p>
+      <div class="btn-row" style="margin-top:10px"><button class="btn" type="button" id="gateRetry">重新確認</button></div>` : `<p class="muted small">${navigator.onLine ? '正在確認是不是測試人員…' : '目前離線，要連上網路才能確認是不是測試人員'}</p>`,
     blocked: `<p class="small">目前登入 <b>${mail}</b>，這個帳號不是測試人員。</p>
       <div class="btn-row" style="margin-top:10px"><button class="btn" type="button" id="cloudLogin">換測試人員帳號登入</button></div>`,
     'signed-out': '<div class="btn-row"><button class="btn" type="button" id="cloudLogin">測試人員登入</button></div>',
@@ -45,5 +46,6 @@ export function renderGate({ onOpen, onClose }) {
       <p class="small" id="cloudMsg" style="margin-top:8px;color:var(--danger)">${esc(cloud.loginMsg)}</p>
     </section>
   </div>`;
+  el.querySelector('#gateRetry')?.addEventListener('click', () => location.reload());
   cloud.bindCloudCard(el);
 }

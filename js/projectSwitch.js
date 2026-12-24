@@ -64,7 +64,7 @@ async function savePending(project) {
       const lost = pendingCase(rows, id);
       if (!lost || (await kv.get(STASH + id))) continue;
       const data = decode(lost);
-      await kv.set(STASH + id, { ...data, meta: { ...data.meta, name: data.meta?.name || id }, _localEdit: true, _sync: { source: 'cloud', root: 'cases', updatedAt: null } });
+      await kv.set(STASH + id, { ...data, meta: { ...data.meta, name: data.meta?.name || id }, _localEdit: true, _sync: { source: 'cloud', root: 'cases', updatedAt: null, from: 'cloud' } });
     }
     // 航跡只救回一次：待送內容會一直在舊快取裡，使用者刪掉後不要又跑出來
     const restored = new Set((await kv.get('restored')) || []);
