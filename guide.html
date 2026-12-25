@@ -265,6 +265,7 @@ footer { margin-top: 40px; color: var(--muted); font-size: .9rem; text-align: ce
       <li><a href="#s22"><span class="n">22</span>看召集、報名任務</a></li>
       <li><a href="#s23"><span class="n">23</span>發送召集、審核報名（帶隊官）</a></li>
       <li><a href="#s24"><span class="n">24</span>開啟手機通知</a></li>
+      <li><a href="#s25"><span class="n">25</span>確認出勤、核定積分與補貼</a></li>
       <li><a href="#legend"><span class="n">?</span>按鈕圖示是什麼意思</a></li>
       <li><a href="#faq"><span class="n">?</span>遇到問題怎麼辦</a></li>
     </ol>
@@ -896,6 +897,27 @@ footer { margin-top: 40px; color: var(--muted); font-size: .9rem; text-align: ce
         <li>設定裡沒有「手機通知」這一區，表示搜救隊還沒啟用，或你還沒登入。</li>
       </ul>
       <p><b>帶隊官</b>：發送召集後會看到「已通知幾支手機」。如果寫「通知可能沒有發出」，請改用 LINE 通知。</p>
+    </article>
+
+    <article class="step" id="s25">
+      <div class="step-head"><span class="num">25</span><h3>確認出勤、核定積分與補貼</h3></div>
+      <p>任務結束後，由<b>記錄人</b>確認每個人實際到了哪幾天，再由<b>帶隊官</b>核定。任務中就先記的話，後面幾天要再打開補上；還沒補的，卡片上會寫是哪幾天。核定後 App 會自動加積分、算出補貼，不用另外登記。</p>
+      <ol class="do">
+        <li>到 <b class="key">摘要</b> 頁最下面按 <span class="btnlike plain">案件設定</span>，找到「出勤」，點進去。已經結案的案件，「摘要」頁最下面會直接有 <span class="btnlike plain">出勤</span>。只有這個案件的帶隊官、記錄人和幹部看得到。</li>
+        <li>每個人一張卡片。還沒記過的人，會先帶入<b>核准的日子</b>；還沒到的日子不會列出來。</li>
+        <li>日子不對時，點 <span class="btnlike plain">哪幾天到、在哪一組</span>，每一天選 <b>沒到</b>、<b>現場</b>、<b>後勤</b>或<b>空拍</b>。有人在召集日期以外出勤，在最下面按 <span class="btnlike plain">加這一天</span>。</li>
+        <li>按 <span class="btnlike">確認出勤</span>。大家都照核准的日子到，可以在最上面按 <span class="btnlike plain">確認全部出勤</span> 一次記好。</li>
+        <li><b>帶隊官</b>再按 <span class="btnlike">核定</span>，或在最上面按 <span class="btnlike">核定全部</span>。有人沒核定成功時，原因會寫在他的卡片上，其他人不受影響。</li>
+      </ol>
+      <ul>
+        <li><b>沒有網路</b>也可以先記出勤，卡片會寫「尚未送達」，連上網路後自動送出。還沒送達前<b>不要登出</b>，不然會不見；兩個人都離線記同一個人，會以最後送達的為準。<b>核定一定要有網路</b>。</li>
+        <li><b>核定後發現記錯</b>：改好日子、儲存，再按 <span class="btnlike">重新核定</span>。App 會重算積分和補貼，不會重複加分。</li>
+        <li><b>補貼</b>只有帶隊官、幹部和管理員看得到，而且只在這一頁、要有網路才會顯示。還沒核定的寫「預估」，核定後寫「已核定」。後勤的日子不算補貼。</li>
+        <li>寫著「<b>補貼要重算</b>」，是核定之後效期、單價或補貼天數上限改了，請再核定一次。效期改了通常只有幹部看得到提示，由幹部重新核定。</li>
+        <li><b>非搜救員</b>只記出勤，沒有積分和補貼。<b>演練</b>可以練習記出勤，不能核定。</li>
+        <li>積分已經自動加好，<b>不要再到「登記活動」登記同一次任務</b>，不然會加兩次。</li>
+      </ul>
+      <p><b>補貼單價（管理員）</b>：到「管理」頁的「補貼單價」，填第一天和之後每天的金額，按 <span class="btnlike">儲存單價</span>。幹部開案時會抄一份到案件，所以之後改單價，<b>不會影響已經開的案件</b>。案件開好時還沒設定單價，出勤頁會寫「尚未設定單價」，幹部按 <span class="btnlike plain">套用目前的單價</span> 就可以。</p>
     </article>
   </section>
 

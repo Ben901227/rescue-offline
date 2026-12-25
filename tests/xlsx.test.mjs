@@ -72,7 +72,7 @@ const SRC = {
     p5: P('張美玲', 9, '', 3, 3),
   },
   peoplePrivate: {
-    p1: V('ming@example.com', '0912345678', '2026-01-01', '2029-01-01', { base: { start: '2023-01-01', expiry: '2026-01-01', reason: '匯入' }, extendedAt: AT, emergency: { name: '王太太', phone: '0223456789', relation: '配偶' } }),
+    p1: V('ming@example.com', '0912345678', '2026-01-01', '2029-01-01', { validFrom: '2023-01-01', base: { start: '2023-01-01', expiry: '2026-01-01', reason: '匯入' }, extendedAt: AT, emergency: { name: '王太太', phone: '0223456789', relation: '配偶' } }),
     p2: V('', '', '2025-03-01', '2028-03-01'),
     p3: V('shan@example.com', '+886912000111', '2024-05-01', '2027-05-01'),
     p4: V('', '0900000000', '2025-01-01', '2028-01-01'),
@@ -85,6 +85,9 @@ for (const [aid, pid, points] of [['a1', 'p1', 1], ['a1', 'p2', 1], ['a1', 'p5',
   SRC.points[`${aid}_${pid}`] = { personId: pid, activityId: aid, ...SRC.activities[aid], points, changedAt: AT };
 Object.assign(SRC.points.a2_p4, { voidedAt: '2026-10-12T00:00:00.000Z', voidedBy: 'staff@example.com', voidReason: '登記錯人', changedAt: '2026-10-12T00:00:00.000Z' });
 
+// 核定出勤的任務積分：沒有對應的活動，多一欄案件編號
+SRC.points['mission~c1~2026-03-01~1_p2'] = { personId: 'p2', activityId: 'mission~c1~2026-03-01~1', caseId: 'c1', ...A('示範山', '2026-03-01', 'mission', 1), points: 2, changedAt: AT };
+
 // 只用 Excel 裡的內容重建四個集合
 function rebuild(book) {
   const table = (name) => book[name].slice(1).map((r) => Object.fromEntries(book[name][0].map((h, i) => [h, r[i] ?? ''])));
@@ -95,13 +98,14 @@ function rebuild(book) {
     out.people[r.人員編號] = { name: r.姓名, cohort: r.期別 === '' ? null : r.期別, note: r.備註, points: r.總分, periodPoints: r.這段分數, updatedAt: time(r.更新時間) };
     out.peoplePrivate[r.人員編號] = {
       email: r.Gmail, phone: r.電話, emergency: { name: r.緊急聯絡人, phone: r.緊急聯絡人電話, relation: r.緊急聯絡人關係 },
-      base: { start: r.計分起始日, expiry: r.計分到期日, reason: r.調整原因 }, start: r.效期開始, expiry: r.到期日, ...(r.展延時間 ? { extendedAt: time(r.展延時間) } : {}),
+      base: { start: r.計分起始日, expiry: r.計分到期日, reason: r.調整原因 }, start: r.效期開始, expiry: r.到期日, ...(r.展延時間 ? { extendedAt: time(r.展延時間) } : {}), ...(r.恢復資格日 ? { validFrom: r.恢復資格日 } : {}),
     };
   }
   for (const r of table('活動')) out.activities[r.活動編號] = { name: r.活動名稱, date: r.日期, category: cat(r.類別), days: r.天數, by: r.登記人, at: time(r.登記時間) };
   for (const r of table('積分'))
     out.points[r.積分編號] = {
       personId: r.人員編號, activityId: r.活動編號, name: r.活動名稱, date: r.日期, category: cat(r.類別), days: r.天數, points: r.分數, by: r.登記人, at: time(r.登記時間), changedAt: time(r.異動時間),
+      ...(r.案件編號 ? { caseId: r.案件編號 } : {}),
       ...(r.作廢時間 ? { voidedAt: time(r.作廢時間), voidedBy: r.作廢人, voidReason: r.作廢原因 } : {}),
     };
   return out;
@@ -128,7 +132,7 @@ test('exportPeople：只用匯出的 Excel 就能重建名冊、活動、積分�
   await signIn(OWNER_EMAIL);
   const book = await readXlsx(await people.exportPeople());
   assert.deepEqual(Object.keys(book), ['名冊', '活動', '積分']);
-  assert.deepEqual([book.名冊.length, book.活動.length, book.積分.length], [6, 5, 10]);
+  assert.deepEqual([book.名冊.length, book.活動.length, book.積分.length], [6, 5, 11]);
   assert.deepEqual(rebuild(book), SRC);
   assert.ok(book.積分.some((r) => r.includes('王小明')), '積分表要有姓名，方便人看');
 });
@@ -138,7 +142,7 @@ test('exportPeople：留下操作紀錄，只記筆數不記個資', async () =>
   await people.exportPeople();
   assert.equal(audits().length, 1);
   const [a] = audits();
-  assert.deepEqual([a.action, a.by, a.detail], ['people.export', OWNER_EMAIL, { people: 5, activities: 4, points: 9 }]);
+  assert.deepEqual([a.action, a.by, a.detail], ['people.export', OWNER_EMAIL, { people: 5, activities: 4, points: 10 }]);
 });
 
 test('exportPeople：不是管理員、離線、操作紀錄寫不進去時，都不給檔案', async () => {

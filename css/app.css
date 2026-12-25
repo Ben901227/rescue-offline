@@ -703,3 +703,11 @@ fieldset.fld { border: 0; padding: 0; margin-inline: 0; min-width: 0; }
 .push-steps { margin: 6px 0 0; padding-left: 1.4em; }
 .push-guide { display: inline-flex; align-items: center; min-height: 44px; }
 .push-steps li { margin-top: 4px; }
+/* 出勤 */
+.att details.fold { margin-top: 8px; }
+.att details.fold > summary { min-height: 44px; }
+.att > .btn-row:not(:empty) { margin-top: 10px; }
+.att-head h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-bottom: 4px; overflow-wrap: anywhere; }
+.att .chip.warn, #attSum .chip.warn { color: var(--text); }
+.att-days { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(9rem, 100%), 1fr)); gap: 10px; }
+.att-day label { display: block; font-size: .9rem; font-weight: 600; margin-bottom: 4px; }
