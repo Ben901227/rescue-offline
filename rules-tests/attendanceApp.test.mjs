@@ -50,8 +50,8 @@ const finalize = async (opt) => {
   for (const id of remote.ids('points')) remote.delete(`points/${id}`);
   await t.seed(async (db) => {
     for (const d of (await getDocs(collection(db, 'points'))).docs) {
-      const { personId, date, category, voidedAt } = d.data();
-      remote.set(`points/${d.id}`, { personId, date, category, ...(voidedAt ? { voidedAt: 'x' } : {}) });
+      const { personId, date, category, voidedAt, voidReason } = d.data();
+      remote.set(`points/${d.id}`, { personId, date, category, ...(voidedAt ? { voidedAt: 'x', voidReason } : {}) });
     }
   });
   const r = await att.finalizeAttendance('c1', ['p4'], opt);
@@ -123,10 +123,10 @@ test('一次補 30 天、補抄聯絡資料、寫補貼：不超過規則的讀�
 test('單價：管理員設定，幹部抄到案件；帶隊官抄不了', async () => {
   await t.seed(async (db) => { const { deleteDoc, doc } = await import('firebase/firestore'); await deleteDoc(doc(db, 'cases/c1/finance/rate')); });
   await signIn('admin');
-  await att.setAllowanceRate({ first: 800, next: 400 });
+  await att.setAllowanceRate({ first: 300, next: 700 });
   await signIn('leader');
   await assert.rejects(att.copyRate('c1'), /請找幹部/);
   await signIn('staff');
   assert.equal(await att.copyRate('c1'), 'copied');
-  assert.equal((await t.read('cases/c1/finance/rate')).first, 800);
+  assert.equal((await t.read('cases/c1/finance/rate')).first, 300);
 });

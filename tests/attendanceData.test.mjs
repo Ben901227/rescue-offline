@@ -2,7 +2,7 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { settle as wait } from './fixtures/cloudEnv.mjs';
-import { remote, signInAs, calls } from './fixtures/fakeFirebase.mjs';
+import { remote, signInAs, calls, rules } from './fixtures/fakeFirebase.mjs';
 import { net, resetNet } from './fixtures/peopleFirebase.mjs';
 import { rest, resetRest } from './fixtures/restFirestore.mjs';
 import { db as local, resetDb } from './fixtures/memoryDb.mjs';
@@ -46,6 +46,7 @@ beforeEach(async () => {
   resetDb();
   resetNet();
   resetRest();
+  rules.read = null;
   rest.now = () => AT;
   remote.set(`members/${STAFF}`, { role: 'staff', personId: 'p-staff' });
   remote.set(`members/${LEADER}`, { role: 'member', personId: 'p9' });
@@ -264,7 +265,7 @@ test('複製單價：之後改單價，舊案件不變；還沒設定時不寫',
   assert.equal(await att.copyRate('c1'), 'none');
   remote.set('settings/allowance', { ...RATE });
   assert.equal(await att.copyRate('c1'), 'copied');
-  remote.set('settings/allowance', { first: 800, next: 400 });
+  remote.set('settings/allowance', { first: 300, next: 700 });
   assert.equal(await att.copyRate('c1'), 'exists');
   assert.equal(remote.get('cases/c1/finance/rate').first, 700);
 });
@@ -272,7 +273,7 @@ test('複製單價：之後改單價，舊案件不變；還沒設定時不寫',
 test('實際出勤：只送改過的那幾天，別人同時改的其他天不會被蓋掉', async () => {
   const was = on('field', D1, D2);
   signup('p1', { ...was, [D3]: 'drone' }); // 別人剛加了第三天
-  assert.equal(await att.setActual('c1', 'p1', { [D1]: 'support' }, { was }), 'sent');
+  assert.equal(await att.setActual('c1', 'p1', { [D1]: 'support' }, { was, recorded: true }), 'sent');
   const s = remote.get('cases/c1/signups/p1');
   assert.deepEqual([s.actual, s.actualBy], [{ [D1]: 'support', [D3]: 'drone' }, LEADER]);
   assert.deepEqual(calls[0].fields, [`actual.${D1}`, `actual.${D2}`, 'actualBy', 'updatedAt']);
@@ -331,4 +332,81 @@ test('出勤履歷：可以只看一個人，新的在前面，沒有金額', as
   assert.deepEqual(list.map((a) => [a.title, a.days]), [['虛構溪', 1], ['示範山', 3]]);
   assert.equal((await att.listAttendance()).length, 3);
   assert.ok(net);
+});
+
+test('核定後改了類別：帶隊官要請幹部核定，說明寫出原因；幹部核定後每天仍只有一筆有效', async () => {
+  await ok();
+  notice({ category: 'official' });
+  const r = await att.finalizeAttendance('c1', ['p1']);
+  assert.deepEqual(r.failed, ['p1']);
+  assert.match(r.reasons.p1, /改過類別.*請幹部核定/);
+  assert.deepEqual([live().length, attendance().rev], [3, 1]);
+  await signIn(STAFF);
+  await ok();
+  assert.deepEqual(live().map((p) => [p.date, p.category]), [D1, D2, D3].map((d) => [d, 'official']));
+  assert.deepEqual([attendance().rev, allowance().rev], [2, 2]);
+});
+
+const CASE = { id: 'c1', aclLeaders: ['p9'], aclRecorders: [] };
+
+test('幹部因為效期改了而把補貼更正成 0：帶隊官看到的也是 0，不會把舊金額核定回來', async () => {
+  await ok();
+  priv('p1', { expiry: '2026-10-01' });
+  await signIn(STAFF);
+  await ok();
+  assert.equal(allowance().amount, 0);
+  await signIn(LEADER);
+  const [row] = (await att.loadAttendance(CASE)).rows;
+  assert.deepEqual([row.state, row.pay.amount], ['final', 0]);
+  await ok();
+  assert.equal(allowance().amount, 0);
+});
+
+test('別人剛記過或改過同一天：不蓋掉，請他重新確認；內容一樣就算送達', async () => {
+  signup('p1', on('field', D1)); // 打開畫面時還沒記錄，之後別人記了只到一天
+  await assert.rejects(att.setActual('c1', 'p1', on('field', D1, D2, D3), { was: {}, recorded: false }), /別人/);
+  assert.deepEqual(remote.get('cases/c1/signups/p1').actual, on('field', D1));
+  await assert.rejects(att.setActual('c1', 'p1', on('support', D1), { was: on('drone', D1), recorded: true }), /別人/);
+  assert.equal(await att.setActual('c1', 'p1', on('field', D1), { was: {}, recorded: false }), 'sent');
+});
+
+test('讀不到召集和沒有召集要分開', async () => {
+  rules.read = (r) => !r.path.startsWith('notices');
+  assert.deepEqual((({ notice, unreadable }) => [notice, unreadable])(await att.loadAttendance(CASE)), [null, true]);
+  rules.read = null;
+  remote.delete('notices/c1');
+  assert.deepEqual((({ notice, unreadable }) => [notice, unreadable])(await att.loadAttendance(CASE)), [null, false]);
+});
+
+test('幹部手動作廢過的日子，拿掉再加回來也不會恢復積分', async () => {
+  await signIn(STAFF);
+  await ok();
+  const id = `points/mission~c1~${D1}~1_p1`;
+  remote.set(id, { ...remote.get(id), voidedAt: AT, voidReason: '重複登記' });
+  signup('p1', on('field', D2, D3));
+  await ok();
+  signup('p1', on('field', D1, D2, D3));
+  await ok();
+  assert.deepEqual(live().map((p) => p.date), [D2, D3]);
+});
+
+test('補貼暫時讀不到：出勤照樣能看、能記', async () => {
+  rest.mode = 'busy';
+  const r = await att.loadAttendance(CASE);
+  assert.deepEqual([r.rows.length, r.money, r.moneyError, 'pay' in r.rows[0]], [1, false, true, false]);
+});
+
+test('記過之後，核准而且已經到的日子還沒記，要列出來', () => {
+  const s = { id: 'p1', name: '虛構', group: 'field', kind: 'self', status: 'approved', approvedDates: [D1, D2, D3], actual: on('field', D1), actualBy: 'x' };
+  assert.deepEqual(att.rowOf({ signup: s, notice: { category: 'mission' }, today: D2 }).missing, [D2]);
+  assert.deepEqual(att.rowOf({ signup: { ...s, actualBy: undefined, actual: {} }, notice: { category: 'mission' }, today: D2 }).missing, []);
+});
+
+test('補貼超過 30 天：整個人不核定，原因要寫清楚', async () => {
+  const days = Array.from({ length: 31 }, (_, i) => new Date(Date.UTC(2026, 9, 1 + i)).toISOString().slice(0, 10));
+  notice({ capDays: 40 });
+  signup('p1', on('field', ...days));
+  const r = await att.finalizeAttendance('c1', ['p1']);
+  assert.match(r.reasons.p1, /超過 30 天/);
+  assert.equal(points().length, 0);
 });

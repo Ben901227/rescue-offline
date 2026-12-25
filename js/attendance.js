@@ -41,7 +41,7 @@ export function rowOf({ signup: s, notice, attendance: a = null, points = null, 
   // 還沒記錄時先帶入核准的日子，還沒到的不帶
   const actual = recorded ? Object.fromEntries(servedDays(s.actual)) : Object.fromEntries(listOf(s, 'approvedDates').filter((d) => d <= today).map((d) => [d, s.group]));
   const days = attendanceDays(actual);
-  const row = { id: s.id, name: s.name, group: s.group, status: s.status, guest, recorded, actual, was: Object.fromEntries(servedDays(s.actual)), days, pending: !!s.pending, points: guest ? 0 : days * RATES.mission };
+  const row = { id: s.id, name: s.name, group: s.group, status: s.status, guest, recorded, actual, was: Object.fromEntries(servedDays(s.actual)), days, pending: !!s.pending, missing: recorded && s.status === 'approved' ? listOf(s, 'approvedDates').filter((d) => d <= today && !actual[d]).sort() : [], points: guest ? 0 : days * RATES.mission };
   if (guest) return { ...row, state: 'guest' };
   if (!recorded) row.state = 'new';
   else if (!a) row.state = 'open';
@@ -75,13 +75,13 @@ const orNull = (p) => p.catch((e) => {
   throw e;
 });
 
-// 出勤頁要的全部內容：{ rights, notice, rows, rate: 有沒有單價（帶隊官以上才有）, money: 讀到金額了沒 }。
-// notice 是 null：沒有召集。金額要連線才讀，不留在手機
+// 出勤頁要的全部內容：{ rights, notice, rows, rate: 有沒有單價（帶隊官以上才有）, money: 讀到金額了沒, moneyError: 有連線但讀不到金額 }。
+// notice 是 null：沒有召集；unreadable 是 true 時是讀不到，不知道有沒有。金額要連線才讀，不留在手機
 export async function loadAttendance(c, today = todayTW()) {
   const rights = attendanceRights(c);
   if (!rights.record) throw fail('只有這個案件的帶隊官、記錄人和幹部可以看。', 'permission-denied');
   const n = await orNull(getDoc(ref('notices', c.id)));
-  if (!n?.exists() || n.data().status === 'draft') return { rights, notice: null, rows: [], money: false };
+  if (!n?.exists() || n.data().status === 'draft') return { rights, notice: null, unreadable: !n, rows: [], money: false };
   const notice = n.data();
   const signups = await getDocs(collection(fs, 'cases', c.id, 'signups')).catch((e) => {
     throw e.code === 'permission-denied' ? fail('沒有權限讀取。', e.code) : fail('這一頁還沒有下載過，請連上網路再打開。', 'offline');
@@ -94,9 +94,17 @@ export async function loadAttendance(c, today = todayTW()) {
   const pointsOf = (pid) => pts && rows(pts).filter((p) => p.personId === pid && !p.voidedAt);
 
   let money = null;
-  if (rights.lead && navigator.onLine) money = await readMoney(c.id, people, attBy, rights.staff);
+  let moneyError = false;
+  if (rights.lead && navigator.onLine) {
+    money = await readMoney(c.id, people, attBy, rights.staff).catch((e) => {
+      // 出勤還是要能看、能記，不因為補貼讀不到就整頁打不開
+      moneyError = e.kind !== 'offline';
+      if (moneyError) log.warn('出勤', '讀不到補貼', e.kind || e.name);
+      return null;
+    });
+  }
   return {
-    rights, notice, rate: !!money?.rate, money: !!money, unread: !att,
+    rights, notice, rate: !!money?.rate, money: !!money, moneyError, unread: !att,
     rows: people.map((s) => rowOf({ signup: s, notice, today, attendance: attBy.get(s.id), points: pointsOf(s.id), money: money && { rate: money.rate, ...money.by.get(s.id) } }))
       .sort((a, b) => a.guest - b.guest || a.name.localeCompare(b.name, 'zh-Hant')),
   };
@@ -104,22 +112,17 @@ export async function loadAttendance(c, today = todayTW()) {
 async function readMoney(caseId, people, attBy, staff) {
   const uid = auth.currentUser?.uid;
   const read = (path) => readSensitive(path, { uid });
-  try {
-    const rate = await read(`cases/${caseId}/finance/rate`);
-    const by = new Map(await Promise.all(people.filter((s) => s.kind !== 'guest').map(async (s) => {
-      const [allowance, contact, now] = await Promise.all([
-        attBy.has(s.id) ? read(`cases/${caseId}/allowances/${s.id}`) : null,
-        read(`cases/${caseId}/contacts/${s.id}`),
-        staff ? read(`peoplePrivate/${s.id}`) : null, // 幹部看得到最新的效期：核定後改過就會提示重算
-      ]);
-      const c = now || contact;
-      return [s.id, { allowance, contact: c && { expiry: c.expiry ?? null, validFrom: c.validFrom ?? null } }];
-    })));
-    return { rate, by };
-  } catch (e) {
-    if (e.kind === 'offline') return null;
-    throw explain(e);
-  }
+  const rate = await read(`cases/${caseId}/finance/rate`);
+  const by = new Map(await Promise.all(people.filter((s) => s.kind !== 'guest').map(async (s) => {
+    const [allowance, contact, now] = await Promise.all([
+      attBy.has(s.id) ? read(`cases/${caseId}/allowances/${s.id}`) : null,
+      read(`cases/${caseId}/contacts/${s.id}`),
+      staff ? read(`peoplePrivate/${s.id}`) : null, // 幹部看得到最新的效期：核定後改過就會提示重算
+    ]);
+    const c = now || contact;
+    return [s.id, { allowance, contact: c && { expiry: c.expiry ?? null, validFrom: c.validFrom ?? null } }];
+  })));
+  return { rate, by };
 }
 
 // 出勤履歷，新的在前面；更正成 0 天的不列。沒帶 pid 是全部人。沒有金額
@@ -137,6 +140,12 @@ export async function listAttendance(pid = null) {
 
 // 這支手機排隊中的寫入都有結果之後
 export const whenSent = () => waitForPendingWrites(fs).catch(() => {});
+
+// 幾秒內讀不到就算了，是 null
+const soon = (p, ms = 4000) => {
+  let timer;
+  return Promise.race([p.catch(() => null), new Promise((res) => (timer = setTimeout(res, ms, null)))]).finally(() => clearTimeout(timer));
+};
 
 // ---------- 記錄實際出勤 ----------
 // 記錄人、帶隊官。actual 是 { 日期: 組別 }，都沒到就是 {}。離線可以先記，連上網路會自動送出。
@@ -157,6 +166,13 @@ export async function setActual(caseId, pid, actual, { was, recorded = false } =
   const old = Object.fromEntries(servedDays(was));
   const changed = [...new Set([...Object.keys(old), ...Object.keys(next)])].sort().filter((d) => old[d] !== next[d]);
   if (!changed.length && recorded) return 'sent';
+  // 有連線時先看雲端現在的內容：別人剛記過或改過同一天就不蓋掉。讀不到（訊號差、離線）就照舊排隊，之後以最後送達的為準
+  const now = navigator.onLine && (await soon(getDocFromServer(target)));
+  if (now && now.exists()) {
+    const cloudDays = now.data().actual || {};
+    const taken = !recorded && now.data().actualBy && !sameActual(cloudDays, next);
+    if (taken || changed.some((d) => cloudDays[d] !== old[d] && cloudDays[d] !== next[d])) throw fail('別人剛記過這個人的出勤，你的沒有存進去。現在是最新的內容，請確認後再改。', 'changed');
+  }
   const sent = updateDoc(target, ...changed.flatMap((d) => [new FieldPath('actual', d), next[d] || deleteField()]), 'actualBy', email(), 'updatedAt', serverTimestamp());
   let late = false;
   const done = sent.then(() => 'sent', async (e) => {
@@ -176,6 +192,7 @@ export async function setActual(caseId, pid, actual, { was, recorded = false } =
 }
 
 // ---------- 核定 ----------
+const FIXED = '更正出勤'; // 重新核定時作廢積分的原因；其他原因都是幹部另外作廢的
 const KIND = {
   offline: '目前連不上網路，沒有核定。請到訊號好的地方再試。',
   denied: '沒有權限，或剛才有人改過。請重新打開這一頁再試。',
@@ -220,14 +237,16 @@ async function plan(caseId, pid, { uid, seen }) {
   if (redo) {
     writes.push({ path: `attendance/${caseId}_${pid}`, set: { personId: pid, caseId, title: notice.title, category: notice.category, actual, days: served.length, rev, by }, serverTime: ['at'] });
     // 上次核定過、積分卻已經作廢的日子，是幹部另外作廢的，不能因為重新核定又加回來
-    const live = new Set(existing.filter((p) => !p.voidedAt && p.id.startsWith(`mission~${caseId}~`)).map((p) => p.date));
-    const voided = new Set(servedDays(was?.actual).map(([d]) => d).filter((d) => !live.has(d)));
+    const ofCase = existing.filter((p) => p.id.startsWith(`mission~${caseId}~`));
+    const live = new Set(ofCase.filter((p) => !p.voidedAt).map((p) => p.date));
+    const byHand = ofCase.filter((p) => p.voidedAt && p.voidReason !== FIXED).map((p) => p.date);
+    const voided = new Set([...servedDays(was?.actual).map(([d]) => d), ...byHand].filter((d) => !live.has(d)));
     const { create, voidIds, needsStaff } = pointChanges({
       caseId, personId: pid, title: notice.title, category: notice.category, rev, existing, actual: Object.fromEntries(served.filter(([d]) => !voided.has(d))),
     });
-    if (needsStaff && !isStaff()) throw fail('有作廢過的積分要補回來，請幹部核定這個人');
+    if (needsStaff && !isStaff()) throw fail('這個人的積分作廢過，或案件改過類別，要請幹部核定');
     for (const { id, ...p } of create) writes.push({ path: `points/${id}`, set: { ...p, by }, serverTime: ['at', 'changedAt'], create: true });
-    for (const id of voidIds) writes.push({ path: `points/${id}`, set: { voidedBy: by, voidReason: '更正出勤' }, serverTime: ['voidedAt', 'changedAt'] });
+    for (const id of voidIds) writes.push({ path: `points/${id}`, set: { voidedBy: by, voidReason: FIXED }, serverTime: ['voidedAt', 'changedAt'] });
   }
   writes.push(...(await payWrites({ caseId, pid, read, notice, actual, rev, redo, by })));
   return writes;
@@ -243,10 +262,12 @@ async function payWrites({ caseId, pid, read, notice, actual, rev, redo, by }) {
   if (!contact && paidDays(actual).length) throw fail('還沒有這個人的效期資料，不能算補貼。請稍後再試，或請幹部核定。');
   const pay = calcAllowance({ actual, capDays: notice.capDays, rate, expiry: contact?.expiry ?? null, validFrom: contact?.validFrom ?? null });
   if (!pay) return [];
+  if (pay.days > 30) throw fail('一個人的補貼超過 30 天，App 沒辦法記錄，請把補貼天數上限改到 30 天以內');
   if (was && !redo && samePay(was, pay)) return [];
   const writes = [];
   const period = (c) => [c?.expiry ?? null, c?.validFrom ?? null];
-  if (now && pay.days && !(saved && same(period(saved), period(now)))) {
+  // 有現場或空拍的日子就抄，就算補貼變成 0 也要抄，不然帶隊官會用舊的效期把補貼算回來
+  if (now && paidDays(actual).length && !(saved && same(period(saved), period(now)))) {
     const keys = ['phone', 'emergency', 'expiry', 'validFrom'];
     const has = keys.filter((k) => now[k] != null);
     writes.push({ path: `cases/${caseId}/contacts/${pid}`, set: Object.fromEntries(has.map((k) => [k, now[k]])), remove: keys.filter((k) => !has.includes(k)) });

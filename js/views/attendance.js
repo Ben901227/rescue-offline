@@ -20,7 +20,6 @@ const chip = (text, kind) => `<span class="chip ${kind}">${text}</span>`;
 const money = (n) => `${n.toLocaleString('en-US')} 元`;
 const week = (d) => '日一二三四五六'[new Date(`${d}T00:00:00Z`).getUTCDay()];
 const dayText = (d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8))}（${week(d)}）`;
-const sameDays = (a, b) => JSON.stringify(servedDays(a)) === JSON.stringify(servedDays(b));
 // 例如「現場 2 天、後勤 1 天」
 const byGroup = (actual) => ORDER.map((g) => [g, servedDays(actual).filter(([, x]) => x === g).length]).filter(([, n]) => n).map(([g, n]) => `${GROUPS[g]} ${n} 天`).join('、');
 
@@ -35,19 +34,28 @@ export function dayColumns(notice, rows, extra = [], today = todayTW()) {
 }
 // 現在可不可以核定這個人
 export const ready = (r, v) => v.rights.lead && !v.notice.drill && !v.unread && !r.guest && r.recorded && !r.dirty && !r.pending && !r.pay?.error && ['open', 'changed', 'pay'].includes(r.state);
+// 把還沒儲存的修改疊上去。edits 只有自己改過的那幾天 { 日期: 組別，沒到是空字串 }，別人後來記的其他天才會留著
+export function overlay(r, edits = {}) {
+  const mine = Object.entries(edits).filter(([d, g]) => (r.actual[d] || '') !== g);
+  if (!mine.length) return r;
+  const actual = Object.fromEntries(servedDays({ ...r.actual, ...Object.fromEntries(mine) }));
+  const days = attendanceDays(actual);
+  return { ...r, actual, days, points: r.guest ? 0 : days * RATES.mission, missing: r.missing?.filter((d) => !actual[d]), dirty: true };
+}
 const unsaved = (r) => r.dirty || !r.recorded;
 
 // ---------- 一個人一張卡 ----------
 function payHtml(r, v) {
   if (!v.rights.lead || r.guest || v.notice.drill) return '';
   if (r.dirty) return '<p class="muted small">補貼儲存後重新計算</p>';
+  if (v.moneyError) return '<p class="muted small">補貼暫時讀不到，請稍後再打開這一頁</p>';
   if (!v.money) return '<p class="muted small">連上網路才看得到補貼</p>';
   if (!r.pay) return '<p class="small">補貼：尚未設定單價</p>';
   if (r.pay.error) return `<p class="small">補貼：${esc(r.pay.error)}，請稍後再打開，或請幹部核定</p>`;
   return `<p>補貼 ${r.pay.days} 天 <b>${money(r.pay.amount)}</b> ${r.pay.final ? chip('已核定', 'ok') : chip('預估', 'muted')}</p>`;
 }
 const headHtml = (r, v) => `<h2>${esc(r.name)} ${r.dirty ? chip('還沒儲存', 'warn') : r.pending ? chip('尚未送達', 'warn') : v.notice.drill && !r.guest && r.recorded ? chip('已記錄', 'ok') : chip(...STATE[r.state])}${r.status !== 'approved' ? ` ${chip('已離開', 'muted')}` : ''}</h2>
-  <p>${r.recorded || r.dirty ? '實際出勤' : '核准的日子'} <b>${r.days} 天</b>${r.days ? `（${byGroup(r.actual)}）` : ''}${r.guest || v.notice.drill ? '' : `・積分 <b>${r.points} 分</b>`}</p>${payHtml(r, v)}`;
+  <p>${r.recorded || r.dirty ? '實際出勤' : '核准的日子'} <b>${r.days} 天</b>${r.days ? `（${byGroup(r.actual)}）` : ''}${r.guest || v.notice.drill ? '' : `・積分 <b>${r.points} 分</b>`}</p>${payHtml(r, v)}${r.missing?.length ? `<p class="small">核准的 ${r.missing.map(dayText).join('、')} 沒有記到場。有到的話，請補上</p>` : ''}`;
 const actHtml = (r, v) => `${unsaved(r) ? `<button type="button" class="btn ${v.rights.lead ? '' : 'primary'}" data-save>${r.recorded ? '儲存修改' : '確認出勤'}</button>` : ''}${ready(r, v) ? `<button type="button" class="btn primary" data-final data-net>${r.state === 'open' ? '核定' : '重新核定'}</button>` : ''}`;
 
 export function cardHtml(r, v) {
@@ -65,16 +73,17 @@ export function summaryHtml(rows, v) {
   const members = rows.filter((r) => !r.guest);
   const save = rows.filter(unsaved).length;
   const final = rows.filter((r) => ready(r, v)).length;
-  const paid = v.rights.lead && v.money && v.rate && !v.notice.drill ? members.filter((r) => r.pay && !r.pay.error) : null;
-  const sure = paid?.filter((r) => r.pay.final).length;
+  const paid = v.rights.lead && v.money && v.rate && !v.notice.drill ? members.filter((r) => !r.dirty && r.pay && !r.pay.error) : null;
+  const guess = paid?.filter((r) => !r.pay.final).length;
+  const out = members.length - (paid?.length || 0);
   return `<h2>${esc(v.notice.title || '')}</h2>
     <p>${rows.length} 人，已記錄 ${rows.filter((r) => r.recorded).length} 人${v.notice.drill ? '' : `，已核定 ${members.filter((r) => r.state === 'final' && !r.dirty).length} 人`}</p>
-    ${paid?.length ? `<p style="margin-top:4px">補貼合計 <b>${money(paid.reduce((n, r) => n + r.pay.amount, 0))}</b>${sure === members.length ? '' : `（其中 ${members.length - sure} 人還沒核定，是預估）`}</p>` : ''}
+    ${paid?.length ? `<p style="margin-top:4px">補貼合計 <b>${money(paid.reduce((n, r) => n + r.pay.amount, 0))}</b>${guess ? `（其中 ${guess} 人是預估）` : ''}${out ? `。另外 ${out} 人還沒儲存或算不出來，沒有算進去` : ''}</p>` : ''}
     ${save || final ? `<div class="btn-row" style="margin-top:12px">${save ? `<button type="button" class="btn" id="attSaveAll">確認全部出勤（${save} 人）</button>` : ''}${final ? `<button type="button" class="btn primary" id="attFinalAll" data-net>核定全部（${final} 人）</button>` : ''}</div>` : ''}`;
 }
 
 // ---------- 整頁 ----------
-const drafts = new Map(); // 改到一半離開，回來接著改：帳號|案件 → { 人員編號: { 日期: 組別 } }
+const drafts = new Map(); // 改到一半離開，回來接著改：帳號|案件 → { 人員編號: { 改過的日期: 組別 } }
 window.addEventListener('cloud-signout', () => drafts.clear());
 let stop = () => {};
 export function destroy() {
@@ -105,7 +114,21 @@ export async function render(el, app) {
   let v = null;
   let turn = 0;
   let working = false;
+  // 看頁面時被移除或換了職務：馬上換掉畫面，不留著補貼
+  const onRights = () => {
+    const now = app.cases.find((x) => x.id === id);
+    if (alive() && !working && (!now || JSON.stringify(attendanceRights(now)) !== JSON.stringify(attendanceRights(c)))) render(el, app);
+  };
+  const onDropped = (e) => {
+    if (e.detail !== id || !alive()) return;
+    turn++;
+    say('你已不在這個案件的參與名單。', '<a class="btn" href="#/list">回案件目錄</a>');
+  };
+  window.addEventListener('cloud-data', onRights);
+  window.addEventListener('case-dropped', onDropped);
   stop = () => {
+    window.removeEventListener('cloud-data', onRights);
+    window.removeEventListener('case-dropped', onDropped);
     window.removeEventListener('online', onNet);
     window.removeEventListener('offline', onNet);
     if (drafts.get(key) === draft && Object.keys(draft).length) toast('出勤還沒儲存。回到這一頁可以接著改', 5000);
@@ -121,11 +144,9 @@ export async function render(el, app) {
 
   // 把還沒儲存的修改疊上去
   const view = (r) => {
-    const d = draft[r.id];
-    if (d && r.recorded && sameDays(d, r.was)) delete draft[r.id];
-    const mine = draft[r.id];
-    const days = mine && attendanceDays(mine);
-    return { ...r, open: opened.has(r.id), error: errors[r.id], ...(mine ? { actual: mine, days, points: r.guest ? 0 : days * RATES.mission, dirty: true } : {}) };
+    const now = overlay(r, draft[r.id]);
+    if (!now.dirty) delete draft[r.id];
+    return { ...now, open: opened.has(r.id), error: errors[r.id] };
   };
   const list = () => v.rows.map(view);
 
@@ -140,19 +161,23 @@ export async function render(el, app) {
       root.querySelector('#attRetry').onclick = load;
       return;
     }
-    if (!alive() || mine !== turn) return;
+    if (!alive() || mine !== turn || working) return; // 送出中不重畫，送完會再讀一次
     v = got;
     draw();
   }
 
   function draw() {
+    if (v.unreadable) {
+      say(navigator.onLine ? '讀不到這個案件的召集，所以不能記出勤。你的效期可能過了，或你不在這次的召集名單裡，請找幹部。' : '這支手機還沒有下載過這個案件的召集。請連上網路再打開。', back);
+      return;
+    }
     if (!v.notice) return say('這個案件還沒有發送召集，沒有出勤要記錄。', back);
     const rows = list();
     v.dates = dayColumns(v.notice, rows, [...extra]);
     const lead = v.rights.lead;
     root.innerHTML = `${TITLE}
       <p class="muted">${v.notice.drill ? '確認每個人實際到了哪幾天。' : lead ? '先確認每個人實際到了哪幾天，再核定。核定後會自動加積分、算出補貼；之後改了出勤，要再核定一次。' : '確認每個人實際到了哪幾天。記好之後，由帶隊官核定。'}</p>
-      <p class="banner note" role="status" data-offline hidden>目前離線。可以先記出勤，連上網路後會自動送出；核定要有網路。</p>
+      <p class="banner note" role="status" data-offline hidden>目前離線。可以先記出勤，連上網路後會自動送出；核定要有網路。離線時名單可能不完整。</p>
       ${v.notice.drill ? `<p class="banner plain" role="note">${icon('alert')}<span><b>這是演練</b>，可以練習記出勤，不能核定，也沒有積分和補貼。</span></p>` : ''}
       ${v.unread && lead ? `<p class="banner plain" role="note">${icon('alert')}<span>讀不到以前核定的紀錄，暫時不能核定。可能是還沒連上網路，或你的效期已經過了。</span></p>` : ''}
       ${lead && v.money && !v.rate && !v.notice.drill ? `<div class="card"><p><b>尚未設定單價</b>，所以算不出補貼。出勤和積分還是可以核定。</p>${v.rights.staff ? '<div class="btn-row" style="margin-top:10px"><button type="button" class="btn" id="attRate" data-net>套用目前的單價</button></div>' : '<p class="muted small" style="margin-top:4px">請幹部打開這一頁，把單價套用到這個案件。</p>'}</div>` : ''}
@@ -181,10 +206,7 @@ export async function render(el, app) {
     const day = e.target.dataset.day;
     if (!day || working) return;
     const pid = e.target.closest('.att').dataset.pid;
-    const d = { ...view(v.rows.find((r) => r.id === pid)).actual };
-    if (e.target.value) d[day] = e.target.value;
-    else delete d[day];
-    draft[pid] = d;
+    draft[pid] = { ...draft[pid], [day]: e.target.value };
     touch(pid);
   });
   root.addEventListener('submit', (e) => {
@@ -257,7 +279,8 @@ export async function render(el, app) {
     }
     if (b.id === 'attFinalAll') {
       const todo = list().filter((x) => ready(x, v));
-      if (await confirmBox(`核定這 ${todo.length} 人的出勤？核定後會加積分。之後改了出勤，可以再核定一次。`, { ok: '核定' }) && alive()) await finalize(b, todo);
+      const gap = todo.filter((x) => x.missing?.length).length;
+      if (await confirmBox(`核定這 ${todo.length} 人的出勤？${gap ? `其中 ${gap} 人有核准的日子沒有記到場，請先確認他們真的沒到。` : ''}核定後會加積分。之後改了出勤，可以再核定一次。`, { ok: '核定' }) && alive()) await finalize(b, todo);
       return;
     }
     if (b.id === 'attRate') {
