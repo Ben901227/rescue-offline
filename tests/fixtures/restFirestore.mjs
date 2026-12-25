@@ -38,7 +38,14 @@ globalThis.fetch = async (url, { body } = {}) => {
     const data = remote.get(path);
     return data ? reply(200, { fields: encodeFields(data) }) : reply(404);
   }
-  const { writes } = JSON.parse(body);
+  const { writes, structuredQuery: q } = JSON.parse(body);
+  if (q) {
+    const { collectionId } = q.from[0];
+    rest.reads.push(collectionId);
+    if (rest.deny(collectionId)) return refused();
+    const pick = (data) => Object.fromEntries(q.select.fields.map((f) => [f.fieldPath, data[f.fieldPath]]));
+    return reply(200, [{ readTime: rest.now() }, ...remote.ids(collectionId).map((id) => ({ document: { name: `x/documents/${collectionId}/${id}`, fields: encodeFields(pick(remote.get(`${collectionId}/${id}`))) } }))]);
+  }
   rest.commits.push(writes);
   if (rest.mode === 'server') return reply(400, { error: { status: 'INVALID_ARGUMENT' } });
   if (rest.mode === 'dropped') throw new TypeError('Failed to fetch');

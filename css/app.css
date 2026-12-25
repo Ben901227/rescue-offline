@@ -697,3 +697,9 @@ fieldset.fld { border: 0; padding: 0; margin-inline: 0; min-width: 0; }
 .review dd a { display: inline-flex; align-items: center; min-height: 44px; }
 .pick-row { display: flex; justify-content: space-between; align-items: center; width: 100%; min-height: 48px; padding: 8px 4px; border: 0; border-top: 1px solid var(--line); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .pick-row:first-child { border-top: 0; }
+/* 手機通知（js/views/push.js） */
+.push-state { display: flex; align-items: center; gap: 6px; }
+.push-state .ico { flex: none; color: var(--ok); }
+.push-steps { margin: 6px 0 0; padding-left: 1.4em; }
+.push-guide { display: inline-flex; align-items: center; min-height: 44px; }
+.push-steps li { margin-top: 4px; }

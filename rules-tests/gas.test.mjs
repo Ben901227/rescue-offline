@@ -209,8 +209,9 @@ test('連續執行兩次：第二次只有查詢和更新執行時間，資料�
   g.calls.length = 0;
   assert.deepEqual(run(g), { bound: 0, settled: 0, failed: 0 });
   assert.deepEqual(await snapshot(), first);
-  assert.deepEqual(g.calls.map((c) => c.kind), ['runQuery', 'runQuery', 'commit']);
-  assert.deepEqual(g.calls[2].body.writes.map((w) => w.update.name.split('/documents/')[1]), ['settings/backend']);
+  const writes = g.calls.filter((c) => c.kind !== 'runQuery');
+  assert.deepEqual(writes.map((c) => c.kind), ['commit']);
+  assert.deepEqual(writes[0].body.writes.map((w) => w.update.name.split('/documents/')[1]), ['settings/backend']);
 });
 
 test('滿 12 分展延，同時更新名單的效期；作廢後縮回來', async () => {

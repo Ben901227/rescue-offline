@@ -41,6 +41,11 @@ const SHELL = [
   'js/sensitive.js',
   'js/insurance.js',
   'js/callout.js',
+  'js/push.js',
+  'js/lib/pushView.js',
+  'js/views/push.js',
+  'js/signatureCleanup.js',
+  'vendor/firebase/messaging.js',
   'js/signaturePad.js',
   'js/views/insurance.js',
   'js/views/callout.js',
@@ -134,9 +139,9 @@ const SHELL = [
 const HASHES = {
   './': '3e656ae4dfd61792',
   'index.html': '3e656ae4dfd61792',
-  'guide.html': '82aaee1ca89f090f',
+  'guide.html': '6ce067e2472f94bb',
   'manifest.webmanifest': '226050f8eb992580',
-  'css/app.css': 'e753a9e4610fa88d',
+  'css/app.css': '44036766e10fdbd0',
   'js/boot.js': '214e5945dff582ca',
   'js/app.js': 'a0ae307eea8736fc',
   'js/db.js': 'dab5adc144fc7f41',
@@ -165,9 +170,14 @@ const HASHES = {
   'js/lib/insurance.js': '25602b6617f74886',
   'js/lib/calloutView.js': 'ff66ff1dda32d3e9',
   'js/lib/restValue.js': '9883437187c2acb1',
-  'js/sensitive.js': '091c611cfcffb240',
+  'js/sensitive.js': '7fd41570ce174ac8',
   'js/insurance.js': '7918fbf62cea9c18',
   'js/callout.js': 'a78db859ed8e7bdf',
+  'js/push.js': '2db294b5269e2823',
+  'js/lib/pushView.js': '0398dd535a2052cc',
+  'js/views/push.js': '44d1193e1e777279',
+  'js/signatureCleanup.js': '8cc9adbf0ae25d79',
+  'vendor/firebase/messaging.js': '40c72b873e097409',
   'js/signaturePad.js': 'f4e58cee60a52604',
   'js/views/insurance.js': 'f7645c5478b1cb4d',
   'js/views/callout.js': '000afd09f358cae2',
@@ -180,7 +190,7 @@ const HASHES = {
   'js/lib/path.js': '55395d8ca5eed3c0',
   'js/lib/route.js': '76b49ce81d99679a',
   'js/lib/liveCase.js': '451ca3637469055a',
-  'js/config.js': '60c0130906b328fc',
+  'js/config.js': '766d1210ee785344',
   'js/lib/site.js': '0f493051d33bcaa3',
   'js/projectSwitch.js': '4884da8ba7f30036',
   'js/carry.js': '7165e9edc35b7636',
@@ -221,7 +231,7 @@ const HASHES = {
   'js/views/gps.js': '152fe80fe51890a5',
   'js/views/tasks.js': '6cdfe25c369752dc',
   'js/views/cases.js': 'f8e0df09aa5a6a19',
-  'js/views/settings.js': 'bdd58e49facc2536',
+  'js/views/settings.js': '2dcaf9915732deec',
   'js/views/casesettings.js': 'af70ddb5fc43c7fc',
   'js/views/caseaccess.js': '158f853f2e97c831',
   'js/views/history.js': '1b4e96ba30c310dd',
@@ -320,4 +330,51 @@ self.addEventListener('fetch', (e) => {
   // App 本身的網址（/、index.html、#/…）一律回 index.html；其他頁面（例如 guide.html）照常回應
   const isApp = req.mode === 'navigate' && !/\.html?$/.test(url.pathname.replace(/index\.html?$/, ''));
   return e.respondWith(shell(isApp ? new Request('index.html') : req));
+});
+
+// ---------- 推播 ----------
+// 後端（gas/推播.js）送來 { data: { title, body, url, tag } }。收到就一定要顯示：iPhone 收到卻沒顯示會被停掉通知。
+const appUrl = (url) => new URL(typeof url === 'string' && url.startsWith('#/') ? url : '#/', self.registration.scope).href;
+self.addEventListener('push', (e) => {
+  let d = {};
+  try {
+    d = e.data.json().data || {};
+  } catch {
+    // 內容讀不到也要顯示
+  }
+  const text = (v, other) => (typeof v === 'string' && v ? v : other);
+  const tag = text(d.tag, '');
+  e.waitUntil(self.registration.showNotification(text(d.title, '有新的通知'), {
+    body: text(d.body, '打開 App 查看'),
+    icon: 'icons/icon-192.png',
+    data: { url: text(d.url, '#/') },
+    ...(tag ? { tag, renotify: true } : {}), // 同一件事重複送到時只留一則
+  }));
+});
+
+// 請已經開著的 App 自己切頁，不重新載入，沒存的內容才不會不見。沒有回應（還在載入）回傳 false
+const askToOpen = (client, url) => new Promise((resolve) => {
+  const { port1, port2 } = new MessageChannel();
+  const done = (ok) => {
+    clearTimeout(timer);
+    port1.close();
+    resolve(ok);
+  };
+  const timer = setTimeout(() => done(false), 1500);
+  port1.onmessage = () => done(true);
+  client.postMessage({ type: 'open', url }, [port2]);
+});
+
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const href = appUrl(e.notification.data?.url);
+  const page = (u) => u.split(/[?#]/)[0].replace(/index\.html$/, '');
+  e.waitUntil((async () => {
+    const open = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true })).filter((c) => page(c.url) === page(href));
+    const app = open.find((c) => c.focused) || open[0];
+    if (!app) return self.clients.openWindow(href);
+    await app.focus().catch(() => {});
+    if (await askToOpen(app, new URL(href).hash)) return;
+    await app.navigate(href).catch(() => self.clients.openWindow(href));
+  })());
 });

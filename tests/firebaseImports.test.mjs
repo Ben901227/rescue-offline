@@ -21,3 +21,11 @@ test('App 從 firebase.js 匯入的名稱都存在', () => {
   assert.ok(seen.has('cloud.js') && seen.has('photos.js'));
   assert.deepEqual(lacking, []);
 });
+
+test('js/push.js 用到的名稱，推播套件裡都有', () => {
+  const bundle = readFileSync(new URL('../vendor/firebase/messaging.js', import.meta.url), 'utf8');
+  const exported = new Set([...bundle.matchAll(/export\s*\{([^}]+)\}/g)].flatMap((m) => m[1].split(',').map((s) => s.trim().split(/\s+as\s+/).pop())));
+  const used = readFileSync(new URL('../js/push.js', import.meta.url), 'utf8').match(/const \{([^}]+)\} = await import\('\.\.\/vendor\/firebase\/messaging\.js'\)/)[1].split(',').map((s) => s.trim());
+  assert.ok(used.length >= 4);
+  assert.deepEqual(used.filter((n) => !exported.has(n)), []);
+});

@@ -168,7 +168,7 @@ test('pushText：太長的欄位會截短，推播才不會超過大小上限', 
 });
 
 test('合成後端時，共用檔案的頂層名稱不會互相覆蓋', () => {
-  const files = ['js/lib/points.js', 'js/lib/bindMatch.js', 'js/lib/callout.js', 'gas/後端.js'];
+  const files = ['js/lib/points.js', 'js/lib/bindMatch.js', 'js/lib/callout.js', 'js/lib/restValue.js', 'gas/後端.js', 'gas/推播.js'];
   const names = files.flatMap((f) => [...toScript(readFileSync(new URL(`../${f}`, import.meta.url), 'utf8')).matchAll(/^(?:const|let|function|async function|class) (\w+)/gm)].map((m) => m[1]));
   assert.deepEqual(names.filter((n, i) => names.indexOf(n) !== i), []);
 });

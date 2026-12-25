@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const root = new URL('../', import.meta.url);
-const SOURCES = ['js/lib/points.js', 'js/lib/bindMatch.js', 'gas/後端.js'];
+export const SOURCES = ['js/lib/points.js', 'js/lib/bindMatch.js', 'js/lib/callout.js', 'js/lib/restValue.js', 'gas/後端.js', 'gas/推播.js'];
 
 // Apps Script 沒有 import／export：拿掉宣告前面的 export；其他寫法無法直接合成，停下來
 export function toScript(source) {

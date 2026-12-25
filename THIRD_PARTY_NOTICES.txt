@@ -559,7 +559,7 @@ OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
 firebase 13.1.0
-位置 / Used in: vendor/firebase/firebase.js（app, auth, firestore）
+位置 / Used in: vendor/firebase/firebase.js（app, auth, firestore）, vendor/firebase/messaging.js（app, installations, messaging）
 來源 / Source: https://www.npmjs.com/package/firebase
 授權 / License: Apache License 2.0（全文見 LICENSE / full text in LICENSE）
 ==============================================================================
@@ -591,7 +591,7 @@ PERFORMANCE OF THIS SOFTWARE.
 
 ==============================================================================
 idb 7.1.1
-位置 / Used in: vendor/firebase/firebase.js
+位置 / Used in: vendor/firebase/firebase.js, vendor/firebase/messaging.js
 來源 / Source: https://www.npmjs.com/package/idb
 授權 / License: ISC
 ==============================================================================
