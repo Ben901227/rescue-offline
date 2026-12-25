@@ -1922,24 +1922,32 @@ export async function deleteCase(id, root = casesRoot()) {
     });
     for (const d of snap.docs) await deleteDoc(d.ref);
   }
-  // 修改歷史只能和案件一起刪，或案件刪掉之後再刪：一批最多 500 筆，其餘分批清
-  const history = root === 'cases' ? query(collection(fs, root, id, 'history'), limit(499)) : null;
-  const noRules = (e) => { // 有修改歷史的規則還沒部署，不會有資料
+  // 修改歷史、報名只能和案件一起刪，或案件刪掉之後再刪：一批最多 500 筆，其餘分批清。
+  // 召集和報名底下的聯絡資料、名單、補貼也一起刪；出勤、積分、簽名是另外的集合，保留
+  const subs = root === 'cases' ? ['history', 'signups', 'contacts', 'team', 'allowances', 'finance'].map((sub) => query(collection(fs, root, id, sub), limit(499))) : [];
+  const noRules = (e) => { // 有這些資料的規則還沒部署，不會有資料
     if (e.code === 'permission-denied') return { docs: [] };
     throw e;
   };
+  const rest = async (max) => {
+    const refs = [];
+    for (const q of subs) if (refs.length < max) refs.push(...(await getDocs(q).catch(noRules)).docs.map((d) => d.ref));
+    return refs.slice(0, max);
+  };
   const first = writeBatch(fs).delete(doc(fs, root, id));
-  if (history) for (const d of (await getDocs(history).catch(noRules)).docs) first.delete(d.ref);
+  const notice = root === 'cases' && (await getDoc(doc(fs, 'notices', id)).catch(() => null));
+  if (notice?.exists()) first.delete(notice.ref);
+  for (const r of await rest(498)) first.delete(r);
   await first.commit();
   try {
-    for (let left = history && (await getDocs(history).catch(noRules)).docs; left?.length; left = (await getDocs(history)).docs) {
+    for (let left = await rest(499); left.length; left = await rest(499)) {
       const batch = writeBatch(fs);
-      left.forEach((d) => batch.delete(d.ref));
+      left.forEach((r) => batch.delete(r));
       await batch.commit();
     }
   } catch (e) {
-    log.warn('案件', '案件已刪除，但修改歷史沒有清完', `${id}・${e.message}`);
-    toast('案件已刪除，但部分修改歷史還留在雲端，請告訴管理員這個案件代號：' + id, 10000);
+    log.warn('案件', '案件已刪除，但底下的資料沒有清完', `${id}・${e.message}`);
+    toast('案件已刪除，但部分報名或修改歷史還留在雲端，請告訴管理員這個案件代號：' + id, 10000);
   }
   log.info('案件', `刪除雲端${root === PRACTICE_ROOT ? '練習' : ''}案件：${id}`);
 }

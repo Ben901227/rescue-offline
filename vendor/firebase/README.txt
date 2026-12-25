@@ -5,6 +5,6 @@
 //   npx esbuild@0.28.2 --bundle --minify --format=esm --target=es2020 --outfile=vendor/firebase/firebase.js <<'EOF'
 //   export { initializeApp } from 'firebase/app';
 //   export { initializeAuth, indexedDBLocalPersistence, GoogleAuthProvider, signInWithCredential, onAuthStateChanged, signOut } from 'firebase/auth';
-//   export { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, CACHE_SIZE_UNLIMITED, doc, collection, getDoc, getDocs, getDocsFromServer, getDocFromServer, getDocFromCache, setDoc, updateDoc, deleteDoc, writeBatch, onSnapshot, serverTimestamp, deleteField, FieldPath, query, where, orderBy, limit, startAfter, terminate, clearIndexedDbPersistence, waitForPendingWrites, Bytes } from 'firebase/firestore';
+//   export { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, CACHE_SIZE_UNLIMITED, doc, collection, getDoc, getDocs, getDocsFromServer, getDocFromServer, getDocFromCache, setDoc, updateDoc, deleteDoc, writeBatch, onSnapshot, serverTimestamp, deleteField, FieldPath, query, where, orderBy, limit, startAfter, terminate, clearIndexedDbPersistence, waitForPendingWrites, Bytes, runTransaction, increment } from 'firebase/firestore';
 //   EOF
 // 打包完執行 npm run hashes。同樣的指令會產生完全相同的檔案；換 SDK 版本時要一併檢查 THIRD_PARTY_NOTICES.txt。

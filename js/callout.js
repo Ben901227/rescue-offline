@@ -1,0 +1,377 @@
+// 召集、報名審核的雲端讀寫。寫入格式與誰能寫見 firestore.rules，判斷在 js/lib/callout.js。
+// 報名與簽名的送出在 js/insurance.js（簽名不能進 Firestore 的離線快取）。
+//
+// 寫入一律要連線，而且用交易：先讀召集的 rev 再加一，兩個人同時核准時後到的會重讀再做，人數才會正確。
+// 交易不會在離線時排隊，沒有成功就是沒有寫（逾時除外，會說「不確定」）。
+import { fs, state, email, isStaff, myName, listMembers } from './cloud.js';
+import { db as local } from './db.js';
+import * as log from './log.js';
+import { fail, fresh, iso, ref, sendOps, saveMyContact, myPid } from './people.js';
+import { submitSignup, isInsured } from './insurance.js';
+import { pokeBackend } from './backend.js';
+import { contactErrors, todayTW } from './lib/roster.js';
+import { GROUPS, noticeErrors, canSelfCancel, seat } from './lib/callout.js';
+import { extraDates, isActive } from './lib/calloutView.js';
+import { buildRev } from './lib/caseHistory.js';
+import { sameValue } from './lib/caseDiff.js';
+import { encode } from './lib/fsCodec.js';
+import { doc, collection, query, where, onSnapshot, runTransaction, increment, serverTimestamp, getDocFromServer, getDocsFromServer } from '../vendor/firebase/firebase.js';
+
+const WAIT = 20000;
+const TRIES = 4; // 別人搶先寫入時最多重做幾次
+const REASON_MAX = 200; // 和 firestore.rules 相同
+const SENT = ['open', 'cancelled', 'ended'];
+const line = (s) => (typeof s === 'string' ? s.replace(/\s+/g, ' ').trim() : '');
+const first = (errors) => Object.values(errors)[0];
+const stamp = () => ({ updatedAt: serverTimestamp(), by: email() });
+const needReason = (s) => {
+  const why = line(s);
+  if (!why) throw fail('請填原因');
+  if (why.length > REASON_MAX) throw fail(`原因最多 ${REASON_MAX} 字`);
+  return why;
+};
+
+// ---------- 監聽 ----------
+// 每一個都回傳停止監聽的函式。cb(內容, 錯誤)：讀不到時內容是 null
+const watch = (target, cb, map) => onSnapshot(target, (snap) => cb(map(snap), null), (e) => cb(null, e));
+const at = (...path) => doc(fs, ...path);
+const noticeOf = (d) => (d.exists() ? { ...d.data(), id: d.id, updatedAt: iso(d.data().updatedAt) } : null);
+const rowOf = (d) => ({ ...d.data(), id: d.id, ...(d.data().at ? { at: iso(d.data().at) } : {}) });
+
+// 自己看得到的召集，開始日期新的在前。草稿不列；幹部看得到全部，隊員只看給全隊或指定自己的
+export function watchNotices(cb) {
+  const all = collection(fs, 'notices');
+  const mine = query(all, where('audience', 'array-contains-any', ['all', ...(state.personId ? [state.personId] : [])]), where('status', 'in', SENT));
+  return watch(isStaff() ? all : mine, cb, (snap) => snap.docs.map(noticeOf).filter((n) => SENT.includes(n.status)).sort((a, b) => b.startDate.localeCompare(a.startDate) || a.id.localeCompare(b.id)));
+}
+export const watchNotice = (caseId, cb) => watch(at('notices', caseId), cb, noticeOf);
+export const watchMySignup = (caseId, pid, cb) => watch(at('cases', caseId, 'signups', pid), cb, (d) => (d.exists() ? rowOf(d) : null));
+export const watchSignups = (caseId, cb) => watch(collection(fs, 'cases', caseId, 'signups'), cb, (snap) => snap.docs.map(rowOf));
+// 同案的人看得到的名單：[{ id, name, group, dates }]
+export const watchTeam = (caseId, cb) => watch(collection(fs, 'cases', caseId, 'team'), cb, (snap) => snap.docs.map(rowOf));
+// 電話、緊急聯絡人、效期：只有帶隊官與幹部讀得到
+export const watchContacts = (caseId, cb) => watch(collection(fs, 'cases', caseId, 'contacts'), cb, (snap) => snap.docs.map(rowOf));
+
+// ---------- 寫入 ----------
+// 待發通知。編號固定，重送不會變成兩筆；內容只有種類與編號，文字由後端組
+export function newPushJob(type, { caseId, personId, signSeq, rev }) {
+  const tail = { change: [rev], result: [personId, signSeq, rev], signup: [personId, signSeq], withdraw: [personId, signSeq] }[type] || [];
+  return { id: [type, caseId, ...tail].join('~'), data: { type, caseId, ...(personId ? { personId } : {}), status: 'pending', at: serverTimestamp(), by: email() } };
+}
+
+const DENIED = '沒有權限，沒有存進去。你的身分或這個案件可能剛有變動，請重新打開這一頁再試。';
+// 做一次交易。body({ tx, notice, read, job })：read(路徑) 讀一份，沒有是 null；要全部讀完才能寫
+async function change(caseId, what, body, { denied = DENIED } = {}) {
+  if (!state.user) throw fail('請先登入');
+  if (!navigator.onLine) throw fail('目前離線，沒有送出。連上網路後再按一次。', 'offline');
+  for (let turn = 1; ; turn++) {
+    let rev = null;
+    let timer;
+    const late = new Promise((_, no) => {
+      timer = setTimeout(() => no(fail('訊號太弱，不確定有沒有完成。請等一下重新打開這一頁確認。', 'timeout')), WAIT);
+    });
+    const run = runTransaction(fs, async (tx) => {
+      const read = async (...path) => {
+        const d = await tx.get(at(...path));
+        return d.exists() ? d.data() : null;
+      };
+      const notice = await read('notices', caseId);
+      rev = notice?.rev ?? null;
+      const job = (type, x = {}) => {
+        const j = newPushJob(type, { caseId, ...x });
+        tx.set(at('pushJobs', j.id), j.data);
+      };
+      return body({ tx, notice, read, job });
+    });
+    run.catch(() => {}); // 逾時之後才失敗的，不要變成沒人處理的錯誤
+    try {
+      const out = await Promise.race([run, late]);
+      log.info('召集', what);
+      pokeBackend();
+      return out;
+    } catch (e) {
+      // 規則要求 rev 剛好加一：別人搶先寫入時，雲端可能直接拒絕而不是要求重做。rev 真的變了就重讀再做
+      if (e.code === 'permission-denied' && turn < TRIES) {
+        const now = await getDocFromServer(at('notices', caseId)).catch(() => null);
+        if (now && (now.exists() ? now.data().rev : null) !== rev) continue;
+      }
+      log.warn('召集', `${what}沒有成功`, e.code || e.name);
+      if (e.code === 'permission-denied') throw fail(denied, e.code);
+      if (['unavailable', 'aborted', 'failed-precondition', 'deadline-exceeded'].includes(e.code)) throw fail('雲端忙線或連不上，沒有完成。請稍後再按一次。', e.code);
+      throw e;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+
+// ---------- 召集 ----------
+const LABEL = { title: '案名', area: '大概地區', meetAt: '集合時間', meetPlace: '集合地點', startDate: '開始日期', endDate: '結束日期', category: '任務類別', capDays: '補貼天數上限', groups: '各組名額', leaderNames: '帶隊官', drill: '演練', audience: '通知對象' };
+// 只拿召集該有的欄位：表單或案件的其他內容不能跟著存進去
+const pickNotice = (n) => ({
+  title: line(n.title), area: line(n.area), meetAt: n.meetAt || '', meetPlace: line(n.meetPlace), startDate: n.startDate || '', endDate: n.endDate || '', category: n.category || '',
+  capDays: n.capDays ?? null,
+  groups: Object.fromEntries(Object.keys(GROUPS).map((g) => [g, { need: n.groups?.[g]?.need ?? 0, note: line(n.groups?.[g]?.note) }])),
+  leaderNames: (n.leaderNames || []).map(line).filter(Boolean),
+  drill: !!n.drill, audience: n.drill ? [...new Set(n.audience || [])].filter((x) => x !== 'all') : ['all'],
+});
+// 草稿可以沒填完，但填了的不能太長或格式不對
+function draftError(n) {
+  const errors = noticeErrors(n);
+  return ['title', 'area', 'meetPlace'].map((k) => n[k] && errors[k]).find(Boolean) || (n.drill && errors.audience) || (/^(名額|工作)/.test(errors.groups || '') && errors.groups) || '';
+}
+// 這次改的欄位疊到雲端最新的上面。base 是打開表單時的內容；別人也改了同一欄就先擋下
+function changedFrom(latest, next, base) {
+  const [now, was] = [pickNotice(latest), pickNotice(base || latest)];
+  const keys = Object.keys(next).filter((k) => !sameValue(next[k], was[k]) && !sameValue(next[k], now[k]));
+  const clash = keys.filter((k) => !sameValue(now[k], was[k]));
+  if (clash.length) throw fail(`別人剛改過：${clash.map((k) => LABEL[k]).join('、')}。沒有儲存，請重新打開這一頁再改。`, 'clash');
+  return Object.fromEntries(keys.map((k) => [k, next[k]]));
+}
+
+// 存草稿，不會通知任何人
+export async function saveNotice(caseId, input, { base = null } = {}) {
+  const next = pickNotice(input);
+  const wrong = draftError(next);
+  if (wrong) throw fail(wrong);
+  await change(caseId, '存召集草稿', async ({ tx, notice }) => {
+    if (!notice) return void tx.set(at('notices', caseId), { ...next, status: 'draft', approved: { field: 0, support: 0, drone: 0 }, rev: 1, ...stamp() });
+    if (notice.status !== 'draft') throw fail('這次召集已經發送，請重新打開這一頁再修改。');
+    const diff = changedFrom(notice, next, base);
+    if (Object.keys(diff).length) tx.update(at('notices', caseId), { ...diff, rev: notice.rev + 1, ...stamp() });
+  });
+}
+
+export const NOT_RESTRICTED = '現在所有隊員都看得到全部案件，還不能發送召集。請管理員先改成「只有參與的人看得到」。';
+// 發送召集：草稿變成召集中，並請後端通知。已經發送過就不做事。seen：預覽時看到的內容，和雲端不同就不送
+export async function sendCallout(caseId, { seen = null } = {}) {
+  if (!state.restricted) throw fail(NOT_RESTRICTED);
+  await change(caseId, '發送召集', async ({ tx, notice, job }) => {
+    if (!notice) throw fail('請先存好召集內容再發送。');
+    if (notice.status === 'open') return;
+    if (notice.status !== 'draft') throw fail('這次召集已經取消或結束，不能再發送。');
+    if (seen && !sameValue(pickNotice(seen), pickNotice(notice))) throw fail('召集內容剛被改過，還沒有發送。請重新看一次再發送。', 'clash');
+    const wrong = first(noticeErrors(notice));
+    if (wrong) throw fail(wrong);
+    tx.update(at('notices', caseId), { status: 'open', rev: notice.rev + 1, ...stamp() });
+    job('call');
+  });
+}
+
+// 修改已經發送的召集。集合時間或地點變了，而且有人已核准，才通知他們。通知對象與演練發送後不能改
+export async function updateNotice(caseId, input, { base = null } = {}) {
+  return change(caseId, '修改召集', async ({ tx, notice, job }) => {
+    if (!notice || notice.status === 'draft') throw fail('這次召集還沒有發送，請重新打開這一頁。');
+    if (notice.status === 'cancelled') throw fail('這次召集已經取消，不能再改。');
+    const { drill, audience, ...diff } = changedFrom(notice, pickNotice(input), base);
+    if (!Object.keys(diff).length) return { notified: false };
+    const wrong = first(noticeErrors({ ...notice, ...diff }));
+    if (wrong) throw fail(wrong);
+    const rev = notice.rev + 1;
+    const notified = notice.status === 'open' && ('meetAt' in diff || 'meetPlace' in diff) && Object.values(notice.approved).some((n) => n > 0);
+    tx.update(at('notices', caseId), { ...diff, rev, ...stamp() });
+    if (notified) job('change', { rev });
+    return { notified };
+  });
+}
+
+export async function cancelCallout(caseId, reason) {
+  const cancelReason = needReason(reason);
+  await change(caseId, '取消召集', async ({ tx, notice, job }) => {
+    if (!notice || notice.status === 'draft') throw fail('這次召集還沒有發送，不用取消。');
+    if (notice.status === 'cancelled') return;
+    tx.update(at('notices', caseId), { status: 'cancelled', cancelReason, rev: notice.rev + 1, ...stamp() });
+    job('cancel');
+  });
+}
+// 結束報名：不通知，已核准的人不受影響，帶隊官還可以個別加人
+export async function endCallout(caseId) {
+  await change(caseId, '結束報名', async ({ tx, notice }) => {
+    if (!notice || notice.status === 'draft') throw fail('這次召集還沒有發送。');
+    if (notice.status === 'cancelled') throw fail('這次召集已經取消了。');
+    if (notice.status === 'open') tx.update(at('notices', caseId), { status: 'ended', rev: notice.rev + 1, ...stamp() });
+  });
+}
+
+// 正式召集會通知幾個人（效期內、已連到名冊）。只有幹部查得到，其他人回傳 null
+export async function countValid() {
+  if (!isStaff()) return null;
+  const ms = (v) => (v?.toMillis ? v.toMillis() : v ? Date.parse(v) : 0);
+  const list = await listMembers();
+  return new Set(list.filter((m) => m.personId && (['admin', 'staff'].includes(m.role) || (m.role === 'member' && ms(m.validUntil) > Date.now()))).map((m) => m.personId)).size;
+}
+
+// ---------- 核准、移除、取消 ----------
+const isGuest = (pid) => pid.startsWith('guest-');
+const CLOSED = '案件已結案，請找幹部處理。';
+const signupRef = (caseId, pid) => at('cases', caseId, 'signups', pid);
+const newRevId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+export const WHO_FILLS = '請本人登入 App，到「設定 → 我的保險資料」填完整；還沒有帳號的，先申請綁定。帶隊官不能代填。';
+
+// 'filled' 齊全；'partial' 名冊匯入過一部分，只能本人補；'none' 完全沒有，加入時可以當場填
+export async function insuranceState(pid) {
+  if (await isInsured(pid)) return 'filled';
+  return (await fresh(() => getDocFromServer(ref('insuranceStatus', pid)))).exists() ? 'partial' : 'none';
+}
+
+// 在同一批裡改案件的參與者，並留修改歷史
+function changePeople(tx, caseId, theCase, { aclPeople, aclNames }) {
+  const changes = [{ path: ['aclPeople'], value: aclPeople }, { path: ['aclNames'], value: aclNames }];
+  const lastRev = newRevId();
+  tx.set(at('cases', caseId, 'history', lastRev), { ...encode(buildRev({ before: theCase, changes, kind: 'access', by: email(), byName: myName() })), at: serverTimestamp() });
+  tx.update(at('cases', caseId), { aclPeople, aclNames, lastRev });
+}
+// 改召集的人數。last 是這次處理的人，規則靠它核對
+const seatChange = (tx, caseId, notice, pid, delta = {}) =>
+  tx.update(at('notices', caseId), { ...Object.fromEntries(Object.entries(delta).map(([g, n]) => [`approved.${g}`, increment(n)])), last: pid, rev: notice.rev + 1, ...stamp() });
+
+// 核准，或核准之後換組、改日期。dates 是最後核准的日期，只能從本人簽過的裡面挑。
+// over：這一組核准後超過名額（畫面在送出前先確認，這裡不擋）
+export async function approveSignup(caseId, pid, { group, dates }) {
+  const list = [...new Set(dates || [])].sort();
+  if (!list.length) throw fail('至少要核准一個日期');
+  if (!Object.hasOwn(GROUPS, group ?? '')) throw fail('請選組別');
+  if (!navigator.onLine) throw fail('目前離線，沒有送出。連上網路後再按一次。', 'offline');
+  if (!(await isInsured(pid))) throw fail(`保險資料不完整，還不能核准。${isGuest(pid) ? '請移除後重新加入，當場請本人填。' : WHO_FILLS}`, 'insured');
+  return change(caseId, '核准報名', async ({ tx, notice, read, job }) => {
+    const s = await read('cases', caseId, 'signups', pid);
+    const c = await read('cases', caseId);
+    if (!notice || !s || !c) throw fail('找不到這筆報名，請重新打開名單。');
+    if (!isActive(s)) throw fail('這筆報名已經取消或移除，沒有核准。');
+    if (!['open', 'ended'].includes(notice.status)) throw fail('這次召集已經取消，不能核准。');
+    if (list.some((d) => !s.dates.includes(d))) throw fail('本人剛改過出勤日期，沒有核准。請看過新的日期再按一次。', 'clash');
+    const was = s.status === 'approved' ? s.group : null;
+    const delta = was === group ? {} : { [group]: 1, ...(was ? { [was]: -1 } : {}) };
+    const now = seat(notice, group);
+    const over = now.approved + (delta[group] || 0) > now.need;
+    if (was === group && sameValue(s.approvedDates, list) && sameValue(s.dates, list)) return { over };
+    const inCase = (c.aclPeople || []).includes(pid);
+    if (c.closedAtMs != null && !isStaff() && (!was || (!inCase && !isGuest(pid)))) throw fail(CLOSED);
+
+    tx.update(signupRef(caseId, pid), { status: 'approved', group, dates: list, approvedDates: list, ...stamp() });
+    tx.set(at('cases', caseId, 'team', pid), { name: s.name, group, dates: list });
+    seatChange(tx, caseId, notice, pid, delta);
+    if (!isGuest(pid)) {
+      if (!inCase) changePeople(tx, caseId, c, { aclPeople: [...(c.aclPeople || []), pid], aclNames: { ...c.aclNames, [pid]: s.name } });
+      job('result', { personId: pid, signSeq: s.signSeq, rev: notice.rev + 1 });
+    }
+    return { over };
+  });
+}
+
+// 不同意核准後新增的日期：退回原本核准的，已核准的不受影響
+export async function declineDates(caseId, pid) {
+  await change(caseId, '不同意新增的日期', async ({ tx, notice, read, job }) => {
+    const s = await read('cases', caseId, 'signups', pid);
+    if (!notice || !s || !extraDates(s).length) return;
+    tx.update(signupRef(caseId, pid), { dates: s.approvedDates, ...stamp() });
+    seatChange(tx, caseId, notice, pid);
+    if (!isGuest(pid)) job('result', { personId: pid, signSeq: s.signSeq, rev: notice.rev + 1 });
+  });
+}
+
+// 離開：status 是 'cancelled'（本人取消）或 'removed'（帶隊官移除）
+async function leave(caseId, pid, status, cancelReason) {
+  const self = status === 'cancelled';
+  await change(caseId, self ? '取消自己的報名' : '移除報名', async ({ tx, notice, read, job }) => {
+    const s = await read('cases', caseId, 'signups', pid);
+    if (!notice || !s) throw fail('找不到這筆報名，請重新打開這一頁。');
+    if (!isActive(s)) return;
+    if (self && !canSelfCancel(s, todayTW())) throw fail('第一個出勤日已經到了，不能自己取消，請聯絡帶隊官。');
+    const seated = s.status === 'approved';
+    // 已經有實際出勤的人保留名單與檢視權；帶隊官與記錄人不是靠報名取得權限，不會移出案件
+    const goes = seated && !Object.keys(s.actual || {}).length;
+    const c = goes && !isGuest(pid) ? await read('cases', caseId) : null;
+    const drop = c && (c.aclPeople || []).includes(pid) && ![...(c.aclLeaders || []), ...(c.aclRecorders || [])].includes(pid);
+    if (drop && c.closedAtMs != null && !isStaff()) throw fail(CLOSED);
+
+    tx.update(signupRef(caseId, pid), { status, cancelReason, ...stamp() });
+    if (goes) tx.delete(at('cases', caseId, 'team', pid));
+    if (drop) changePeople(tx, caseId, c, { aclPeople: c.aclPeople.filter((p) => p !== pid), aclNames: Object.fromEntries(Object.entries(c.aclNames || {}).filter(([k]) => k !== pid)) });
+    if (seated) seatChange(tx, caseId, notice, pid, { [s.group]: -1 });
+    if (self) job('withdraw', { personId: pid, signSeq: s.signSeq });
+    else if (!isGuest(pid)) job('result', { personId: pid, signSeq: s.signSeq, rev: notice.rev + (seated ? 1 : 0) });
+  });
+}
+export const withdrawSignup = async (caseId, pid, reason) => leave(caseId, pid, 'removed', needReason(reason));
+export async function cancelMySignup(caseId, reason) {
+  const why = needReason(reason);
+  const pid = await myPid();
+  if (!pid) throw fail('你的帳號還沒有連到名冊，請先申請綁定。');
+  await leave(caseId, pid, 'cancelled', why);
+}
+
+// ---------- 個別加入 ----------
+// 非搜救員的編號。畫面打開時取一次，重送用同一個，才不會變成兩個人
+export const newGuestId = () => `guest-${crypto.randomUUID()}`;
+// 加入一個人並核准。personId 是 guest- 開頭時，另外帶 name、contact、insurance；保險資料完全沒有的隊員可以帶 insurance。
+// 回傳 { status: 'approved', over }；{ status: 'pending', error } 已在名單、還沒核准；{ status: 'queued' } 離線，還在手機上
+export async function addPerson(caseId, { personId: pid, name = '', group, dates, reason = '', signature, contact = null, insurance = null }) {
+  const why = line(reason);
+  const guest = isGuest(pid);
+  if (why.length > REASON_MAX) throw fail(`原因最多 ${REASON_MAX} 字`);
+  if (!why) {
+    if (guest) throw fail('非搜救員要填加入的原因');
+    if (!isStaff()) throw fail('請填加入的原因（你看不到對方的效期，所以一律要填）');
+    const priv = await fresh(() => getDocFromServer(ref('peoplePrivate', pid)));
+    if (!(priv.exists() && priv.data().expiry >= todayTW())) throw fail('對方的效期已過或沒有效期，請填加入的原因');
+  }
+  if (!guest && insurance && (await insuranceState(pid)) === 'partial') throw fail(`對方的保險資料不完整。${WHO_FILLS}`, 'insured');
+  const sent = await submitSignup({ caseId, personId: pid, kind: guest ? 'guest' : 'added', group, dates, reason: why, signature, ...(guest ? { name: line(name), contact } : {}), insurance });
+  if (sent === 'queued') return { status: 'queued' };
+  try {
+    return { status: 'approved', ...(await approveSignup(caseId, pid, { group, dates })) };
+  } catch (e) {
+    return { status: 'pending', error: e.message };
+  }
+}
+
+// ---------- 聯絡資料 ----------
+const copyOf = (priv) => Object.fromEntries(['phone', 'emergency', 'expiry', 'validFrom'].filter((k) => priv[k] !== undefined).map((k) => [k, priv[k]]));
+const noAccess = (e) => {
+  if (e.code === 'permission-denied') return { docs: [] };
+  throw e;
+};
+// 帶隊官加入的隊員沒有聯絡資料（帶隊官依規則讀不到人員檔）。幹部打開審核頁時順便補上
+export async function fillContacts(caseId, signups, contacts) {
+  if (!isStaff() || !navigator.onLine) return;
+  const has = new Set(contacts.map((c) => c.id));
+  for (const s of signups.filter((x) => x.kind === 'added' && isActive(x) && !has.has(x.id))) {
+    const priv = await fresh(() => getDocFromServer(ref('peoplePrivate', s.id)));
+    if (priv.exists()) await sendOps([(b) => b.set(at('cases', caseId, 'contacts', s.id), copyOf(priv.data()))], '補上報名的聯絡資料');
+  }
+}
+
+const RECENT = 30 * 86400000; // 結束超過 30 天的召集不用再找
+// 自己還有效的報名在哪些案件：看得到的召集，加上手機上有自己的案件
+async function myActiveCases(pid) {
+  const all = collection(fs, 'notices');
+  const list = isStaff() ? all : query(all, where('audience', 'array-contains-any', ['all', pid]), where('status', 'in', SENT));
+  const notices = (await fresh(() => getDocsFromServer(list).catch(noAccess))).docs.map(noticeOf);
+  const since = todayTW(Date.now() - RECENT);
+  const ids = new Set(notices.filter((n) => SENT.includes(n.status) && n.endDate >= since).map((n) => n.id));
+  for (const c of await local.all('cases')) if ((c.aclPeople || []).includes(pid)) ids.add(c.id);
+  const found = await Promise.all([...ids].map(async (id) => {
+    const s = await fresh(() => getDocFromServer(signupRef(id, pid)).catch((e) => noAccess(e) && { exists: () => false }));
+    return s.exists() && isActive(s.data()) ? id : null;
+  }));
+  return found.filter(Boolean);
+}
+
+const PER_BATCH = 5; // 規則對整批最多讀 20 份文件
+// 本人改電話與緊急聯絡人：還有效的報名也一起更新，帶隊官才不會打到舊電話
+export async function saveContact(input) {
+  const { errors, value } = contactErrors(input);
+  if (first(errors)) throw fail(first(errors));
+  const pid = await fresh(myPid);
+  const cases = pid ? await myActiveCases(pid) : [];
+  if (!cases.length) return saveMyContact(input);
+  if (!value.emergency.name) throw fail('你有報名中的召集，緊急聯絡人不能清空。');
+  const priv = await fresh(() => getDocFromServer(ref('peoplePrivate', pid)));
+  const copy = copyOf({ ...priv.data(), ...value });
+  for (let i = 0; i < cases.length; i += PER_BATCH) {
+    const ops = cases.slice(i, i + PER_BATCH).map((id) => (b) => b.set(at('cases', id, 'contacts', pid), copy));
+    if (!i) ops.unshift((b) => b.update(ref('peoplePrivate', pid), value));
+    await sendOps(ops, '修改自己的聯絡資料');
+  }
+}

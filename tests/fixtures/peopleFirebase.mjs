@@ -42,12 +42,13 @@ export const onSnapshot = (ref, ...args) => {
 };
 
 export const where = (field, op, value) => ({ field, op, value });
+const meets = (v, { op, value }) => (op === 'in' ? value.includes(v) : op === 'array-contains-any' ? Array.isArray(v) && v.some((x) => value.includes(x)) : v === value);
 export const query = (ref, ...conds) => ({ ...ref, conds: [...(ref.conds || []), ...conds.filter((c) => c?.field)] });
 const all = () => new Map(['people', 'peoplePrivate', 'activities', 'points', 'audit', 'members'].flatMap((c) => fake.remote.ids(c).map((id) => [`${c}/${id}`, fake.remote.get(`${c}/${id}`)])));
 const meta = (fromCache) => ({ fromCache, hasPendingWrites: !!queued });
 export async function getDocs(ref) {
   const snap = await fake.getDocs(ref);
-  const docs = snap.docs.filter((d) => (ref.conds || []).every((c) => d.data()[c.field] === c.value));
+  const docs = snap.docs.filter((d) => (ref.conds || []).every((c) => meets(d.data()[c.field], c)));
   return { ...snap, docs, size: docs.length, empty: !docs.length, metadata: meta(snap.metadata.fromCache) };
 }
 export async function getDocsFromServer(ref) {

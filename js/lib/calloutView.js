@@ -1,0 +1,90 @@
+// 召集畫面的判斷與文字。純函式，測試在 tests/calloutView.test.mjs。規則見 firestore.rules，共用的判斷在 callout.js
+import { GROUPS, seat, shownStatus } from './callout.js';
+
+const squash = (s) => String(s ?? '').replace(/\s/g, '');
+const WEEK = '日一二三四五六';
+export const dayText = (d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8))}（${WEEK[new Date(`${d}T00:00:00Z`).getUTCDay()]}）`;
+export const daysText = (list) => (list || []).map(dayText).join('、');
+export const meetText = (n) => (n.meetAt ? `${dayText(n.meetAt.slice(0, 10))} ${n.meetAt.slice(11)}` : '');
+
+const PHONE = /(?<!\d)09\d{2}[-\s]?\d{3}[-\s]?\d{3}(?!\d)/;
+const COORD = /\d{2,3}\.\d{4,}|\d{2,3}\s*°\s*\d{1,2}/;
+// 召集會推播給全隊，也會貼到 LINE：不能有失蹤者姓名、電話、精確座標。回傳 { 欄位: 說明 }
+export function leakErrors(notice, subject = '') {
+  const name = squash(subject);
+  const errors = {};
+  const look = (key, value, coord) => {
+    if (name.length > 1 && squash(value).includes(name)) errors[key] = '不能寫失蹤者的姓名，請刪掉';
+    else if (PHONE.test(value || '')) errors[key] = '不能寫電話號碼，請刪掉';
+    else if (coord && COORD.test(value || '')) errors[key] = '不能寫精確座標，請改寫大概的地區';
+  };
+  look('title', notice.title, true);
+  look('area', notice.area, true);
+  look('meetPlace', notice.meetPlace, false); // 集合點要讓人找得到，可以給座標
+  for (const g of Object.keys(GROUPS)) if (!errors.groups) look('groups', notice.groups?.[g]?.note, true);
+  return errors;
+}
+
+export const leaderNames = (c) => (c?.aclLeaders || []).map((id) => c.aclNames?.[id]).filter(Boolean);
+// 還沒有召集時，表單先帶入的內容
+export function newNotice(c, today) {
+  const title = c?.meta?.name || '';
+  return {
+    title: leakErrors({ title }, c?.subject?.name).title ? '' : title.slice(0, 60),
+    area: '', meetAt: '', meetPlace: '', startDate: today, endDate: today, category: '', capDays: null,
+    groups: Object.fromEntries(Object.keys(GROUPS).map((g) => [g, { need: 0, note: '' }])),
+    leaderNames: leaderNames(c), audience: ['all'], drill: false,
+  };
+}
+
+// 核准之後本人又增加、還沒審的日期
+export const extraDates = (s) => (s.status === 'approved' ? s.dates.filter((d) => !s.approvedDates.includes(d)) : []);
+export const isActive = (s) => ['pending', 'approved'].includes(s?.status);
+
+// 審核頁的分區。等待的依報名時間（只是排列，不代表要先核准誰）；核准的裡面，有新日期要審的在前
+export function reviewGroups(signups, notice) {
+  const byTime = (a, b) => (a.at || '').localeCompare(b.at || '');
+  const groups = Object.keys(GROUPS).map((group) => {
+    const mine = signups.filter((s) => s.group === group);
+    return {
+      group, ...seat(notice, group),
+      waiting: mine.filter((s) => s.status === 'pending').sort(byTime),
+      approved: mine.filter((s) => s.status === 'approved').sort((a, b) => !!extraDates(b).length - !!extraDates(a).length || a.name.localeCompare(b.name, 'zh-Hant')),
+    };
+  });
+  return {
+    groups: groups.filter((g) => g.need || g.waiting.length || g.approved.length),
+    left: signups.filter((s) => !isActive(s)).sort((a, b) => byTime(b, a)),
+  };
+}
+
+// 本人現在不能報名的原因：{ text, href?, link? }，可以報名是 null。insured 是 null 表示離線、還不知道
+export function joinBlock({ notice, closed, pid, staff, priv, insured, today }) {
+  const go = (text, href, link) => ({ text, href, link });
+  if (notice.status === 'cancelled') return { text: '這次召集已取消，不能報名。' };
+  if (notice.status !== 'open') return { text: '這次召集已結束報名。要加入請聯絡帶隊官。' };
+  if (closed) return { text: '這個案件已結案，不能報名。' };
+  if (!pid) return go('你的帳號還沒有連到名冊，連好之後才能報名。', '#/bind', '申請綁定');
+  if (notice.drill && !notice.audience.includes(pid)) return { text: '這是演練，你不在這次的名單裡。' };
+  if (!staff && !(priv?.expiry && today <= priv.expiry)) return { text: '你的效期已過，不能自己報名。要參加請聯絡帶隊官，由帶隊官把你加入。' };
+  if (!(priv?.phone && priv.emergency?.name && priv.emergency?.phone)) return go('要先填好電話與緊急聯絡人，才能報名。', '#/person', '去填電話與緊急聯絡人');
+  if (insured === false) return go('要先填好保險資料，才能報名。填完會回到這裡。', '#/insurance', '去填保險資料');
+  return null;
+}
+
+// 本人的報名狀態：{ label, tone, text }，還沒報名是 null。queued 是還在手機上的那一筆（js/insurance.js 的 pendingSignups）
+export function signupState(s, notice, queued = null) {
+  if (queued) {
+    return queued.error
+      ? { label: '沒有送出', tone: 'err', text: queued.error }
+      : { label: '尚未送達', tone: 'warn', text: '報名還在這支手機，還不算報名成功。連上網路後打開 App 會自動送出。' };
+  }
+  if (!s) return null;
+  const label = shownStatus(s, notice);
+  const why = s.cancelReason ? `原因：${s.cancelReason}` : '';
+  const more = extraDates(s);
+  if (label === '已核准') return { label, tone: 'ok', text: `可以出勤：${daysText(s.approvedDates)}${more.length ? `。${daysText(more)} 還在等待審核` : ''}` };
+  if (label === '候補') return { label, tone: 'warn', text: '這一組目前額滿，有人取消時由帶隊官決定遞補。核准前請不要前往集合。' };
+  if (label === '等待審核') return { label, tone: 'warn', text: '已送到，等帶隊官審核。核准前請不要前往集合。' };
+  return { label, tone: 'muted', text: why };
+}

@@ -18,7 +18,7 @@ export const confirm = (path) => { cachedCols.delete(path); for (const l of list
 const parentOf = (path) => path.slice(0, path.lastIndexOf('/'));
 const idOf = (path) => path.slice(path.lastIndexOf('/') + 1);
 const snapOf = (path, data) => ({ id: idOf(path), ref: { path }, exists: () => data !== undefined, data: () => structuredClone(data), metadata: { fromCache: false } });
-const hit = (d, [k, op, v]) => (op === 'array-contains' ? Array.isArray(d[k]) && d[k].includes(v) : op === '==' ? d[k] === v : op === '>=' ? d[k] >= v : true);
+const hit = (d, [k, op, v]) => (op === 'array-contains' ? Array.isArray(d[k]) && d[k].includes(v) : op === '==' ? d[k] === v : op === '>=' ? d[k] >= v : op === 'in' ? v.includes(d[k]) : op === 'array-contains-any' ? Array.isArray(d[k]) && d[k].some((x) => v.includes(x)) : true);
 const inCollection = (path, filters = []) => [...store].filter(([p, d]) => parentOf(p) === path && filters.every((f) => hit(d, f)));
 const colSnap = ({ path, filters }) => {
   const docs = inCollection(path, filters).map(([p, d]) => snapOf(p, d));
@@ -154,6 +154,7 @@ async function applyUpdate(ref, fields) {
     let o = data;
     for (const k of path.slice(0, -1)) o = o[k] && typeof o[k] === 'object' && !Array.isArray(o[k]) ? o[k] : (o[k] = {});
     if (value === DELETE) delete o[path.at(-1)];
+    else if (value instanceof Increment) o[path.at(-1)] = (o[path.at(-1)] || 0) + value.n;
     else o[path.at(-1)] = structuredClone(value);
   }
   mayWrite(ref.path, 'update', data);
@@ -205,6 +206,40 @@ export function writeBatch() {
     },
   };
   return batch;
+}
+class Increment {
+  constructor(n) {
+    this.n = n;
+  }
+}
+export const increment = (n) => new Increment(n);
+// 交易：讀過的文件在送出前被別人改過就整個重做，最多 5 次；寫入整批成功或整批失敗。
+// txn.beforeCommit：送出前先執行（模擬另一支手機搶先寫入）；txn.runs：總共做了幾次
+export const txn = { beforeCommit: null, runs: 0 };
+export async function runTransaction(base, body) {
+  for (let i = 0; i < 5; i++) {
+    txn.runs++;
+    const seen = new Map();
+    const batch = writeBatch();
+    let wrote = false;
+    const tx = {
+      get: async (ref) => {
+        if (wrote) throw new Error('交易裡要先讀完再寫');
+        if (!mayRead(ref)) throw refuse();
+        seen.set(ref.path, store.get(ref.path));
+        return snapOf(ref.path, store.get(ref.path));
+      },
+      set: (...a) => ((wrote = true), batch.set(...a), tx),
+      update: (ref, ...a) => ((wrote = true), batch.update(ref, ...(a.length === 1 ? Object.entries(a[0]).flat() : a)), tx),
+      delete: (...a) => ((wrote = true), batch.delete(...a), tx),
+    };
+    const out = await body(tx);
+    await txn.beforeCommit?.(i);
+    if ([...seen].some(([p, d]) => store.get(p) !== d)) continue;
+    await batch.commit();
+    return out;
+  }
+  throw Object.assign(new Error('aborted'), { code: 'aborted' });
 }
 export function onSnapshot(ref, ...args) {
   const [next, fail] = args.filter((a) => typeof a === 'function');

@@ -1,0 +1,74 @@
+// 召集畫面的判斷與文字（js/lib/calloutView.js）。人物與案件都是虛構的
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { daysText, leakErrors, newNotice, extraDates, reviewGroups, joinBlock, signupState } from '../js/lib/calloutView.js';
+
+const D = ['2030-01-05', '2030-01-06', '2030-01-07'];
+const notice = { title: '示範山', status: 'open', drill: false, startDate: D[0], endDate: D[2], groups: { field: { need: 1, note: '' }, support: { need: 1, note: '準備餐點' }, drone: { need: 0, note: '' } }, approved: { field: 1, support: 0, drone: 0 } };
+const s = (id, x = {}) => ({ id, personId: id, name: `虛構${id}`, group: 'field', dates: D, approvedDates: [], signedDates: D, status: 'pending', at: '2030-01-01T00:00:00Z', ...x });
+
+test('日期寫成月/日加星期', () => assert.equal(daysText(D.slice(0, 2)), '1/5（六）、1/6（日）'));
+
+test('召集資訊放了失蹤者姓名、電話、精確座標就指出是哪一欄', () => {
+  const bad = (x, subject = '王大明') => Object.keys(leakErrors({ ...notice, area: '虛構山區', meetPlace: '虛構停車場', ...x }, subject));
+  assert.deepEqual(bad({}), []);
+  assert.deepEqual(bad({ title: '搜尋王 大明' }), ['title']);
+  assert.deepEqual(bad({ area: '24.12345, 121.54321' }), ['area']);
+  assert.deepEqual(bad({ area: '24°07\'24.4"N 121°32\'35.5"E' }), ['area']);
+  assert.deepEqual(bad({ meetPlace: '到了打 0912-345-678' }), ['meetPlace']);
+  assert.deepEqual(bad({ groups: { ...notice.groups, support: { need: 1, note: '王大明家屬接待' } } }), ['groups']);
+  assert.deepEqual(bad({ meetPlace: '停車場 24.12345, 121.54321' }), []); // 集合點可以給座標
+  assert.deepEqual(bad({ title: '林口示範' }, '林'), []); // 只有一個字的姓名不比對
+});
+
+test('新召集先帶入案名與帶隊官；案名有失蹤者姓名就留空', () => {
+  const c = { meta: { name: '示範山' }, subject: { name: '王大明' }, aclLeaders: ['p2', 'p1'], aclNames: { p1: '甲', p2: '乙' } };
+  const n = newNotice(c, D[0]);
+  assert.deepEqual([n.title, n.leaderNames, n.startDate, n.audience, n.drill, n.capDays], ['示範山', ['乙', '甲'], D[0], ['all'], false, null]);
+  assert.equal(newNotice({ ...c, meta: { name: '王大明失聯' } }, D[0]).title, '');
+});
+
+test('核准後增加的日期另外列出', () => {
+  assert.deepEqual(extraDates(s('p1', { status: 'approved', approvedDates: [D[0]] })), [D[1], D[2]]);
+  assert.deepEqual(extraDates(s('p1')), []);
+});
+
+test('審核名單依組別分開，不需要的組別有人才列；等待的依報名時間', () => {
+  const list = [
+    s('p1', { at: '2030-01-02T00:00:00Z' }), s('p2'), s('p3', { status: 'approved', approvedDates: D }), s('p4', { status: 'approved', approvedDates: [D[0]] }),
+    s('p5', { status: 'removed', cancelReason: '調整' }), s('p6', { group: 'support' }),
+  ];
+  const { groups, left } = reviewGroups(list, notice);
+  assert.deepEqual(groups.map((g) => g.group), ['field', 'support']);
+  assert.deepEqual(groups[0].waiting.map((x) => x.id), ['p2', 'p1']);
+  assert.deepEqual(groups[0].approved.map((x) => x.id), ['p4', 'p3']); // 有新日期要審的在前
+  assert.deepEqual(left.map((x) => x.id), ['p5']);
+  assert.deepEqual(reviewGroups([s('p7', { group: 'drone' })], notice).groups.map((g) => g.group), ['field', 'support', 'drone']);
+});
+
+test('不能報名時說明原因與下一步', () => {
+  const ok = { notice, closed: false, pid: 'p1', staff: false, priv: { expiry: D[2], phone: '0900000000', emergency: { name: '親友', phone: '0900000001' } }, insured: true, today: D[0] };
+  const why = (x) => joinBlock({ ...ok, ...x });
+  assert.equal(why({}), null);
+  assert.match(why({ notice: { ...notice, status: 'cancelled' } }).text, /取消/);
+  assert.match(why({ notice: { ...notice, status: 'ended' } }).text, /結束/);
+  assert.match(why({ closed: true }).text, /結案/);
+  assert.equal(why({ pid: null }).href, '#/bind');
+  assert.match(why({ priv: { ...ok.priv, expiry: '2029-12-31' } }).text, /效期已過.*帶隊官/);
+  assert.equal(why({ priv: { ...ok.priv, expiry: '2029-12-31' }, staff: true }), null);
+  assert.equal(why({ priv: { ...ok.priv, phone: '' } }).href, '#/person');
+  assert.equal(why({ insured: false }).href, '#/insurance');
+  assert.equal(why({ insured: null }), null); // 離線時不知道，先讓他送，之後再檢查
+  assert.match(why({ notice: { ...notice, drill: true, audience: ['p9'] } }).text, /演練/);
+});
+
+test('報名狀態：還在手機上的優先說明', () => {
+  assert.deepEqual(signupState(null, notice, null), null);
+  assert.equal(signupState(null, notice, { at: 'x' }).label, '尚未送達');
+  assert.equal(signupState(s('p1'), notice, { at: 'x', error: '效期已過' }).label, '沒有送出');
+  assert.equal(signupState(s('p1'), notice).label, '候補');
+  assert.equal(signupState(s('p1', { group: 'support' }), notice).label, '等待審核');
+  assert.equal(signupState(s('p1', { status: 'approved', approvedDates: [D[0]] }), notice).label, '已核准');
+  assert.match(signupState(s('p1', { status: 'approved', approvedDates: [D[0]] }), notice).text, /1\/6.*等待/);
+  assert.match(signupState(s('p1', { status: 'removed', cancelReason: '人數調整' }), notice).text, /人數調整/);
+});

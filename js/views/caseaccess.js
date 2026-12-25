@@ -4,6 +4,9 @@ import { esc, sheet, closeSheet, toast, confirmBox } from '../ui.js';
 import { icon } from '../icons.js';
 import { state as cloud, caps, isStaff, email, setCaseAccess, closeCase, reopenCase, onChange } from '../cloud.js';
 import { listPeople } from '../people.js';
+import { watchTeam } from '../callout.js';
+import { GROUPS as TEAMS } from '../lib/callout.js';
+import { daysText } from '../lib/calloutView.js';
 import { peopleRows, cohortText } from '../lib/roster.js';
 import { isClosed, accessPeople, DEBRIEF_MS } from '../lib/caseAccess.js';
 
@@ -72,6 +75,9 @@ export async function render(el, app) {
   };
   let busy = false;
   let roster = null; // null：讀取中；false：讀不到
+  let team = []; // 召集核准的人：[{ id, name, group, dates }]。沒有召集過的案件是空的
+  const inTeam = (pid) => team.find((t) => t.id === pid);
+  const teamText = (t) => `<br><span class="small">${TEAMS[t.group] || ''}・${esc(daysText(t.dates))}</span>`;
   const root = document.createElement('div');
   root.className = 'stack';
   el.replaceChildren(root);
@@ -82,9 +88,9 @@ export async function render(el, app) {
     return p ? ` <span class="muted small">${esc(cohortText(p.cohort))}</span>` : '';
   };
   const row = (key, pid, i, edit) => `<li>
-      <span class="acl-name"><b>${esc(nameOf(pid))}</b>${cohortOf(pid)}${key === 'leaders' ? ` <span class="chip ${i ? 'muted' : ''}">${i ? '副' : '主'}</span>` : ''}</span>
+      <span class="acl-name"><b>${esc(nameOf(pid))}</b>${cohortOf(pid)}${key === 'leaders' ? ` <span class="chip ${i ? 'muted' : ''}">${i ? '副' : '主'}</span>` : ''}${inTeam(pid) ? teamText(inTeam(pid)) : ''}</span>
       ${edit && key === 'leaders' && i ? `<button type="button" class="btn small" data-main="${esc(pid)}" aria-label="把「${esc(nameOf(pid))}」改為主帶隊官">改為主</button>` : ''}
-      ${edit ? `<button type="button" class="btn small danger" data-out="${key}" data-id="${esc(pid)}" aria-label="把「${esc(nameOf(pid))}」移出${key === 'people' ? '參與的人' : GROUPS.find(([k]) => k === key)[1]}">${icon('x')}</button>` : ''}</li>`;
+      ${edit && !(key === 'people' && inTeam(pid)) ? `<button type="button" class="btn small danger" data-out="${key}" data-id="${esc(pid)}" aria-label="把「${esc(nameOf(pid))}」移出${key === 'people' ? '參與的人' : GROUPS.find(([k]) => k === key)[1]}">${icon('x')}</button>` : ''}</li>`;
 
   function draw() {
     if (!c) {
@@ -98,6 +104,7 @@ export async function render(el, app) {
     const can = caps(c);
     const edit = can.manage;
     const online = navigator.onLine;
+    const guests = team.filter((t) => t.id.startsWith('guest-'));
     const none = !picked.leaders.length && !picked.recorders.length && !picked.people.length;
     root.innerHTML = `
       <h1 class="page-title">參與的人</h1>
@@ -114,6 +121,8 @@ export async function render(el, app) {
         <ul class="acl-list">${picked[key].map((pid, i) => row(key, pid, i, edit)).join('') || '<li class="muted">還沒有人</li>'}</ul>
         ${edit ? `<button type="button" class="btn" style="width:100%;margin-top:8px" data-add="${key}" ${roster?.length ? '' : 'disabled'}>${icon('plus', { size: 18 })}加入${title}</button>` : ''}
       </section>`).join('')}
+      ${guests.length ? `<section class="card"><h2>非搜救員<span class="muted small" style="margin-left:auto">${guests.length} 人</span></h2><p class="muted small">一起出勤，但沒有 App 權限，看不到案情。</p><ul class="acl-list">${guests.map((t) => `<li><span class="acl-name"><b>${esc(t.name)}</b>${teamText(t)}</span></li>`).join('')}</ul></section>` : ''}
+      ${edit && team.length ? `<p class="small">報名核准的人要到<a href="#/signups?id=${encodeURIComponent(c.id)}">審核報名</a>移除，人數才會正確。</p>` : ''}
       ${edit ? `<div class="btn-row"><button type="button" class="btn primary" id="aclSave" ${dirty && online && !busy ? '' : 'disabled'}>${busy ? '儲存中…' : '儲存名單'}</button></div>
         <p class="muted small" style="text-align:center">${online ? (dirty ? '名單改過了，記得按「儲存名單」。' : '改了名單，按「儲存名單」才算數。') : '現在離線，要連上網路才能儲存名單。'}</p>` : ''}
       ${can.close ? `<section class="card">
@@ -245,9 +254,20 @@ export async function render(el, app) {
     events.forEach((n) => window.removeEventListener(n, refresh));
   };
 
+  // 名單上的組別與日期。讀不到（還沒切換、規則還沒部署）就照沒有召集過的樣子顯示
+  let offTeam = null;
+  const loadTeam = () => {
+    if (offTeam || !cloud.role || !c || !showAccess(c)) return;
+    offTeam = watchTeam(c.id, (list) => {
+      team = list || [];
+      if (!busy && !document.querySelector('.sheet')) draw();
+    });
+  };
+
   draw();
   // 登入狀態比畫面晚到時，等讀得到再讀名冊
   const load = async () => {
+    loadTeam();
     if (roster || !cloud.role) return;
     const who = email();
     const list = await listPeople().catch(() => false);
@@ -260,6 +280,7 @@ export async function render(el, app) {
   stop = () => {
     prevStop();
     offLoad();
+    offTeam?.();
   };
   await load();
 }

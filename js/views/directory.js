@@ -9,6 +9,7 @@ import { isAdmin, isStaff, deleteCase, saveAndUpload, caps, canCreate, inPractic
 import { hasPeople } from '../lib/caseAccess.js';
 import { hasHistory, historyHref } from './history.js';
 import { showAccess, accessHref } from './caseaccess.js';
+import { showCallout, calloutHref, showCallouts } from './callout.js';
 import { coverPhoto, photoImg, releaseUrls } from '../photos.js';
 
 const FILTERS = [
@@ -75,6 +76,7 @@ export async function render(el, app) {
   root.innerHTML = `
     <h1 style="font-size:1.3rem">案件目錄</h1>
     ${lostCardHtml()}
+    <section class="stack" data-callouts hidden aria-label="召集"></section>
     <input type="search" id="dirSearch" placeholder="搜尋案件名稱、地點、失聯者" value="${esc(keyword)}" aria-label="搜尋案件">
     <div class="seg" role="group" aria-label="依狀態篩選">${FILTERS.map(([k, label]) => `<button type="button" class="btn small" data-filter="${k}" aria-pressed="${k === filter}">${label}</button>`).join('')}</div>
     <button type="button" class="btn small hidden" id="dirNoPeople" style="width:100%"></button>
@@ -83,6 +85,7 @@ export async function render(el, app) {
     <div class="btn-row">${canCreate() ? `<a class="btn" href="#/edit">${icon('plus', { size: 18 })}新增案件</a>` : ''}<a class="btn" href="#/cases">${icon('cloud', { size: 18 })}同步與登入</a></div>`;
 
   bindLostCard(root);
+  showCallouts(root);
   const list = root.querySelector('#dirList');
   const pick = root.querySelector('#dirNoPeople');
   const emptyText = () => {
@@ -162,6 +165,7 @@ export async function render(el, app) {
       <div class="stack">
         ${can.edit ? `<a class="btn" style="width:100%" href="#/edit?id=${encodeURIComponent(c.id)}">編輯案件資料</a>
         <a class="btn" style="width:100%" href="#/case?id=${encodeURIComponent(c.id)}">案件設定（裝備清單、無線電）</a>` : `<p class="muted">已結案，只能看</p>${can.debrief ? `<a class="btn" style="width:100%" href="#/edit?id=${encodeURIComponent(c.id)}&sec=debrief">補寫行後檢討</a>` : ''}${can.read && hasHistory(c) ? `<a class="btn" style="width:100%" href="${historyHref(c)}">修改歷史</a>` : ''}`}
+        ${showCallout(c) ? `<a class="btn" style="width:100%" href="${calloutHref(c.id)}">召集</a>` : ''}
         ${showAccess(c) ? `<a class="btn" style="width:100%" href="${accessHref(c)}">參與的人${can.close ? '、結案' : ''}</a>` : ''}
         ${isStaff() ? `<a class="btn" style="width:100%" href="#/report?id=${encodeURIComponent(c.id)}">${icon('download', { size: 18 })}匯出（協勤紀錄／存檔）</a>
         <a class="btn" style="width:100%" href="#/backup?id=${encodeURIComponent(c.id)}">${icon('download', { size: 18 })}匯出備份檔（可匯回的 JSON）</a>` : ''}

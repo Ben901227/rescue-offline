@@ -5,8 +5,9 @@ import { esc, toast, sheet, closeSheet, confirmBox, fmtTime, downloadFile } from
 import { icon } from '../icons.js';
 import { kv } from '../db.js';
 import { state as cloud, isAdmin, isStaff, isTrainee, email, myName } from '../cloud.js';
-import { listPeople, listActivities, getPerson, myPid, staleSince, hasPending, saveMyContact, savePerson, addPerson, newPersonId, resetValidity, addActivity, newActivityId, voidPoint, settleAll, exportPeople } from '../people.js';
+import { listPeople, listActivities, getPerson, myPid, staleSince, hasPending, savePerson, addPerson, newPersonId, resetValidity, addActivity, newActivityId, voidPoint, settleAll, exportPeople } from '../people.js';
 import { leaveTeam } from '../insurance.js';
+import { saveContact } from '../callout.js';
 import { RATES, addYears, settle } from '../lib/points.js';
 import { MAX_COHORT, CATEGORIES, MAX_DAYS, NEED, cohortText, peopleRows, contactErrors, activityErrors, newPersonErrors, myStatus, noticeFor, todayTW } from '../lib/roster.js';
 
@@ -368,7 +369,7 @@ export const person = {
       const msg = f.querySelector('.form-msg');
       msg.innerHTML = '';
       try {
-        await busy(f.querySelector('[type=submit]'), '儲存中…', () => saveMyContact(input));
+        await busy(f.querySelector('[type=submit]'), '儲存中…', () => saveContact(input));
         toast('已儲存');
         again();
       } catch (err) {
