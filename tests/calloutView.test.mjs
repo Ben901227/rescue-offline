@@ -63,7 +63,6 @@ test('不能報名時說明原因與下一步', () => {
   assert.match(why({ priv: { ...ok.priv, expiry: '2029-12-31' } }).text, /效期已過.*帶隊官/);
   assert.equal(why({ priv: { ...ok.priv, expiry: '2029-12-31' }, staff: true }), null);
   assert.equal(why({ priv: { ...ok.priv, phone: '' } }).href, '#/person');
-  assert.equal(why({ insured: false }).href, '#/insurance');
   assert.equal(why({ insured: null }), null); // 離線時不知道，先讓他送，之後再檢查
   assert.match(why({ notice: { ...notice, drill: true, audience: ['p9'] } }).text, /演練/);
 });
@@ -125,4 +124,11 @@ test('新召集先帶入給大家的說明，內容本身合格', () => {
   assert.match(info, /離線地圖/);
   assert.deepEqual(leakErrors({ info }), {});
   assert.ok(info.length <= 300);
+});
+
+test('沒有保險資料：有需要後勤就先讓他選組別，沒有才擋', () => {
+  const at = { closed: false, pid: 'p1', staff: false, priv: { expiry: D[2], phone: '0900000000', emergency: { name: '親友', phone: '0900000001' } }, insured: false, today: D[0] };
+  const need = (n) => ({ ...notice, groups: { ...notice.groups, support: { need: n, note: '' } } });
+  assert.equal(joinBlock({ ...at, notice: need(1) }), null);
+  assert.equal(joinBlock({ ...at, notice: need(0) }).href, '#/insurance');
 });

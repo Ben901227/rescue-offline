@@ -112,7 +112,7 @@ async function drawMine(p) {
       ${missing.some((k) => ['phone', 'emergencyName', 'emergencyPhone'].includes(k)) ? '<p style="margin-top:10px">電話和緊急聯絡人要到「我的資料」填。</p><a class="btn" href="#/person" style="margin-top:8px">去填電話與緊急聯絡人</a>' : '<p class="muted small" style="margin-top:8px">電話和緊急聯絡人和「我的資料」是同一份，要改請到<a href="#/person">我的資料</a>。</p>'}
     </section>`;
   const status = agreed
-    ? missing.length ? `<p class="banner note" role="status">還差 ${missing.length} 項，填齊才能報名任務。</p>` : `<p class="banner ok" role="status">${icon('checkCircle', { size: 20 })}<span>資料都齊了，可以報名任務。</span></p>`
+    ? missing.length ? `<p class="banner note" role="status">還差 ${missing.length} 項，填齊才能報名現場和空拍。</p>` : `<p class="banner ok" role="status">${icon('checkCircle', { size: 20 })}<span>資料都齊了，可以報名任務。</span></p>`
     : '';
 
   if (!agreed) {
@@ -175,7 +175,7 @@ async function drawMine(p) {
   }
 
   async function remove() {
-    if (!(await confirmBox('要刪除保險資料嗎？刪除後就不能報名任務，要報名得重新填。已經送出的報名和簽名會保留。', { ok: '刪除' })) || !alive()) return;
+    if (!(await confirmBox('要刪除保險資料嗎？刪除後就不能報名現場和空拍，要報名得重新填。已經送出的報名和簽名會保留。', { ok: '刪除' })) || !alive()) return;
     const btn = root.querySelector('#insDelete');
     try {
       await busy(btn, '刪除中…', deleteMyInsurance);
@@ -218,9 +218,9 @@ async function drawList(p) {
     const c = cases.find((x) => x.id === id);
     const bad = rows.filter((r) => !r.archived && (r.missing.length || !(r.image || r.signedAt))).length;
     root.innerHTML = `<h1 ${H1}>${title}</h1>
-      <section class="card"><h2>${esc(c?.title || '這次召集')}</h2><p>${c ? `${esc(c.startDate)}～${esc(c.endDate)}・` : ''}共 ${rows.length} 人${bad ? `，<b>${bad} 人資料或簽名不完整</b>` : ''}</p>
-        <p class="muted small" style="margin-top:4px">這次查看已經留下紀錄。離開這一頁，內容就會清掉。點一下內容可以單獨選取。</p></section>
-      <div class="insured">${rows.map(rowHtml).join('') || card('<p>還沒有人報名。</p>')}</div>${back}`;
+      <section class="card"><h2>${esc(c?.title || '這次召集')}</h2><p>${c ? `${esc(c.startDate)}～${esc(c.endDate)}・` : ''}要投保的共 ${rows.length} 人${bad ? `，<b>${bad} 人資料或簽名不完整</b>` : ''}</p>
+        <p class="muted small" style="margin-top:4px">後勤不用投保，不會列在這裡。這次查看已經留下紀錄。離開這一頁，內容就會清掉。點一下內容可以單獨選取。</p></section>
+      <div class="insured">${rows.map(rowHtml).join('') || card('<p>還沒有需要投保的人。</p>')}</div>${back}`;
     document.addEventListener('copy', oneOnly);
   } catch (e) {
     if (alive()) root.innerHTML = `<h1 ${H1}>${title}</h1>${errBox(e)}${back}`;

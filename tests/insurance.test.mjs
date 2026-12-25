@@ -99,7 +99,7 @@ test('missingFields：本人只讀得到末四碼，也算有填；號碼不正�
 });
 
 test('同意內容有版本號與兩段全文，不能被改動', () => {
-  assert.equal(CONSENT.version, 1);
+  assert.equal(CONSENT.version, 2);
   assert.match(CONSENT.purpose, /^【個人資料怎麼使用】\n東搜.*登山險/);
   assert.match(CONSENT.insure, /^【我同意】\n1\. /);
   assert.equal(CONSENT.insure.split('\n').length, 5);

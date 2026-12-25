@@ -220,3 +220,14 @@ test('第幾梯、給大家的說明：可以不填，會寫進通知，太長�
   assert.match(noticeErrors(notice({ batch: '梯'.repeat(21) })).batch, /20/);
   assert.match(noticeErrors(notice({ info: '說'.repeat(301) })).info, /300/);
 });
+
+test('後勤不用保險資料也不用簽名；換到別組時，沒簽過的日期要簽', () => {
+  const sup = { ...okSignup, group: 'support', signature: null };
+  const n = notice({ groups: { ...notice().groups, support: { need: 1, note: '' } } });
+  assert.deepEqual(signupErrors(sup, n, { ...ready, insured: false }), {});
+  assert.deepEqual(Object.keys(signupErrors({ ...sup, group: 'field' }, n, { ...ready, insured: false })).sort(), ['insured', 'signature']);
+  const prev = { status: 'pending', group: 'support', dates: ['2030-01-01'], signedDates: [] };
+  assert.equal(needsNewSignature(prev, ['2030-01-01'], 'field'), true);
+  assert.equal(needsNewSignature(prev, ['2030-01-01', '2030-01-02'], 'support'), false);
+  assert.equal(needsNewSignature({ ...prev, signedDates: ['2030-01-01'] }, ['2030-01-01'], 'field'), false); // 換去後勤前簽過的還能用
+});

@@ -98,9 +98,13 @@ export function noticeErrors(notice) {
   return errors;
 }
 
-// 要不要重新簽名：第一次報名、取消或移除後再報、增加了現在報名沒有的日期。
+// 這一組要不要投保。後勤不上山，不用保險資料也不用簽名；和 firestore.rules 的 covered 相同，要改就兩邊一起改
+export const needsCover = (group) => group !== 'support';
+
+// 要不要重新簽名：第一次報名、取消或移除後再報、增加了現在報名沒有的日期、從後勤換到要投保的組。後勤不用簽。
 // 簽過但後來拿掉的日期，再加回來也要重簽，和 firestore.rules 的 selfEdit 相同
-export function needsNewSignature(prev, dates) {
+export function needsNewSignature(prev, dates, group) {
+  if (!needsCover(group)) return false;
   if (!prev || !['pending', 'approved'].includes(prev.status)) return true;
   const signed = (prev.signedDates || []).filter((d) => !prev.dates || prev.dates.includes(d));
   return dates.some((d) => !signed.includes(d));
@@ -119,14 +123,14 @@ export function signupErrors({ group, dates, signature, kind = 'self' }, notice,
   }
   if (notice.status !== 'open') errors.notice = '這次召集目前不能報名';
   if (!valid) errors.valid = '效期已過，不能自行報名，請聯絡帶隊官';
-  if (!insured) errors.insured = '先填保險資料';
+  if (!insured && needsCover(group)) errors.insured = '先填保險資料';
   if (!Object.hasOwn(GROUPS, group ?? '')) errors.group = '請選組別';
   else if (!seat(notice, group).need) errors.group = `這次不需要${GROUPS[group]}組`;
   const list = Array.isArray(dates) ? dates : [];
   if (!list.length) errors.dates = '請選可以出勤的日期';
   else if (list.some((d) => !open.includes(d)) || new Set(list).size !== list.length) errors.dates = '日期不在這次召集的期間內';
   else if (notice.whole && kind === 'self' && list.length !== open.length) errors.dates = '這次要全程參加。不能全程的話，請聯絡帶隊官';
-  if (!signature && needsNewSignature(prev, list)) errors.signature = '請簽名';
+  if (!signature && needsNewSignature(prev, list, group)) errors.signature = '請簽名';
   return errors;
 }
 

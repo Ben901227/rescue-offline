@@ -5,7 +5,7 @@ import { isStaff, isAdmin } from '../cloud.js';
 import { listPeople, getPerson } from '../people.js';
 import { pendingSignups, dropSignup } from '../insurance.js';
 import * as co from '../callout.js';
-import { GROUPS, dateRange, seat, signupErrors } from '../lib/callout.js';
+import { needsCover, GROUPS, dateRange, seat, signupErrors } from '../lib/callout.js';
 import { daysText, reviewGroups, extraDates, isActive } from '../lib/calloutView.js';
 import { cohortText, contactErrors, peopleRows, todayTW } from '../lib/roster.js';
 import { isClosed, isArchived } from '../lib/caseAccess.js';
@@ -59,7 +59,7 @@ function open(p, app) {
     return `${head}<p><b>${esc(n.title)}</b> ${noticeChips(n)}</p>
       ${n.status === 'cancelled' ? '<p class="banner plain">召集已取消，不能再核准或加人。</p>' : ''}
       ${closed ? '<p class="banner note">案件已結案。要核准、加人或移除，請找幹部處理。</p>' : ''}
-      <p class="muted small" data-offline hidden>現在離線，連上網路才能審核。加入有保險資料的隊員可以先簽名，連上網路後自動送出。</p>
+      <p class="muted small" data-offline hidden>現在離線，連上網路才能審核。加入後勤，或有保險資料的隊員，可以先存在手機，連上網路後自動送出。</p>
       ${d.queue.length ? `<section class="card" role="status"><h2>還在這支手機的加入</h2><ul class="acl-list">${d.queue.map((q) => `<li><span class="acl-name"><b>${esc(q.name || d.roster.find((x) => x.id === q.personId)?.name || '隊員')}</b><br><span class="small">${q.error ? `${esc(q.error)}${/保險/.test(q.error) && !q.personId.startsWith('guest-') ? `。${co.WHO_FILLS}填好後要重新加入、重新簽名。` : ''}` : '尚未送達，連上網路後自動送出。送達後還要核准。'}</span></span><button type="button" class="btn small" data-act="drop" data-id="${esc(q.personId)}">${q.error ? '知道了' : '不送了'}</button></li>`).join('')}</ul></section>` : ''}
       ${groups.map((g) => `<section class="card"><h2>${GROUPS[g.group]}</h2><p class="small">${seatText(n, g.group)}</p>
         ${g.waiting.length ? `<h3 class="review-head">${g.full ? '候補' : '等待審核'}（${g.waiting.length} 人）</h3><ul class="review-list">${g.waiting.map((s) => person(s, `${live && !closed ? btn('approve', s, '核准…', 'primary') : ''}${closed ? '' : btn('remove', s, '不採用', 'danger')}`)).join('')}</ul>` : ''}
@@ -67,7 +67,7 @@ function open(p, app) {
         ${g.waiting.length || g.approved.length ? '' : '<p class="muted" style="margin-top:8px">還沒有人報名</p>'}</section>`).join('')}
       <p class="muted small">名單依報名時間排列，只是方便查看，由帶隊官決定要核准誰。</p>
       <div class="form-msg" aria-live="polite"></div>
-      ${live && !closed ? `<section class="card"><h2>個別加入</h2><p class="small">替沒辦法自己報名的人加入。要由本人在這支手機上看投保內容並簽名。</p>
+      ${live && !closed ? `<section class="card"><h2>個別加入</h2><p class="small">替沒辦法自己報名的人加入。現場和空拍要由本人在這支手機上看投保內容並簽名；後勤不用。</p>
         <div class="btn-row" style="margin-top:12px"><button type="button" class="btn" id="addMember" data-act="member">${icon('plus', { size: 18 })}加入隊員</button><button type="button" class="btn" id="addGuest" data-act="guest" data-net>${icon('plus', { size: 18 })}加入非搜救員</button></div></section>` : ''}
       ${left.length ? `<details class="card fold"><summary><h2>已取消、已移除（${left.length} 人）</h2></summary><ul class="acl-list fold-body">${left.map((s) => `<li><span class="acl-name"><b>${esc(s.name)}</b> ${chip(s.status === 'removed' ? '已移除' : '自己取消')}<br><span class="small">${GROUPS[s.group]}・${esc(s.cancelReason || '')}</span></span></li>`).join('')}</ul></details>` : ''}
       ${back}`;
@@ -78,7 +78,7 @@ function open(p, app) {
     const n = d.notice;
     const wasIn = s.status === 'approved';
     const el = sheet(`<h2>${wasIn ? '改' : '核准'} ${esc(s.name)}</h2><form novalidate>
-        ${groupField(groupsOf(n, s.group), s.group)}${datesField(s.dates, s.dates, { label: '核准的日期', hint: '只能從本人簽過的日期挑。沒有勾的日期會拿掉' })}
+        ${groupField(groupsOf(n, s.group), s.group)}${datesField(s.dates, s.dates, { label: '核准的日期', hint: '只能從本人報名的日期挑。沒有勾的日期會拿掉' })}
         <p class="banner note" id="rvOver" role="status" hidden></p><div class="form-msg" aria-live="polite"></div>
         <div class="btn-row" style="margin-top:14px"><button type="submit" class="btn primary" data-net>${wasIn ? '儲存' : '核准'}</button><button type="button" class="btn" data-back>返回</button></div></form>`);
     const f = el.querySelector('form');
@@ -148,7 +148,7 @@ function open(p, app) {
     const expired = isStaff() && !(priv?.expiry >= todayTW());
     const el = sheet(formHtml(`加入 ${esc(who.name)}`, `
       ${expired ? `<p class="banner note" role="note"><span><b>${priv?.expiry ? `效期已過（${esc(priv.expiry)}），沒有補貼。` : priv === false ? '現在讀不到對方的效期。' : '沒有效期資料，沒有補貼。'}</b></span></p>` : isStaff() ? `<p class="small">到期日 ${esc(priv.expiry)}</p>` : '<p class="small">你看不到對方的效期。<b>效期已過的人沒有補貼。</b></p>'}
-      ${navigator.onLine ? '' : '<p class="banner note" role="note"><span><b>現在離線，還不知道對方的保險資料齊不齊全。</b>不齊全的話，連上網路後會退回，要由本人補好再重新簽名。</span></p>'}
+      ${navigator.onLine ? '' : '<p class="banner note" role="note"><span><b>現在離線，還不知道對方的保險資料齊不齊全。</b>現場和空拍需要保險資料，不齊全的話，連上網路後會退回，要由本人補好再重新簽名。</span></p>'}
       ${reasonFld('備註（可不填）', '例如：熟悉這一帶地形')}`));
     const f = el.querySelector('form');
     el.querySelector('[data-back]').onclick = pickMember;
@@ -160,7 +160,7 @@ function open(p, app) {
       next.disabled = true;
       let insured = null;
       try {
-        insured = navigator.onLine ? await co.insuranceState(who.id) : 'filled'; // 離線時送出後再由雲端檢查
+        insured = navigator.onLine && needsCover(v.group) ? await co.insuranceState(who.id) : 'filled'; // 離線時送出後再由雲端檢查
       } catch (err) {
         next.disabled = false;
         return void (f.querySelector('.form-msg').innerHTML = errBox(err));
@@ -190,18 +190,19 @@ function open(p, app) {
       if (!contact.emergency.name) errors.emergencyName = '請填緊急聯絡人的名字';
       if (!contact.emergency.phone) errors.emergencyPhone = '請填緊急聯絡人的電話';
       if (showErrors(f, { ...(v.name ? {} : { name: '請填姓名' }), ...(v.reason ? {} : { reason: '請填加入的原因' }), ...errors, ...pickErrors(v) })) return;
-      const insurance = await askInsurance({ name: v.name });
-      if (insurance) await signAndSend({ personId, ...v, contact, insurance }, v.name);
+      const insurance = needsCover(v.group) ? await askInsurance({ name: v.name }) : null;
+      if (insurance || !needsCover(v.group)) await signAndSend({ personId, ...v, contact, insurance }, v.name);
     };
   }
   // 簽名、送出、核准。沒成功時內容還在，可以再試，不用重新簽名
   async function signAndSend(x, name) {
     if (!p.alive()) return;
-    const signature = await askSignature({ title: d.notice.title, dates: x.dates, group: x.group, name, onBehalf: true });
-    if (!signature || !p.alive()) return;
+    const cover = needsCover(x.group);
+    const signature = cover ? await askSignature({ title: d.notice.title, dates: x.dates, group: x.group, name, onBehalf: true }) : null;
+    if ((cover && !signature) || !p.alive()) return;
     const { need, approved } = seat(d.notice, x.group);
     const over = approved + 1 > need;
-    const el = sheet(`<h2>請把手機交還帶隊官</h2><p>${esc(name)}・${GROUPS[x.group]}・${daysText(x.dates)}</p>
+    const el = sheet(`<h2>${cover ? '請把手機交還帶隊官' : `加入 ${esc(name)}`}</h2><p>${esc(name)}・${GROUPS[x.group]}・${daysText(x.dates)}</p>${cover ? '' : '<p class="small">後勤不用保險資料，也不用簽名。</p>'}
       ${over ? `<p class="banner note" role="note">${GROUPS[x.group]}需要 ${need} 人，加入後會有 ${approved + 1} 人，超過名額。確定需要再加入。</p>` : ''}
       <div class="form-msg" aria-live="polite"></div><div class="btn-row" style="margin-top:14px"><button type="button" class="btn primary" id="amGo">${over ? '超額也要加入並核准' : '加入並核准'}</button><button type="button" class="btn" data-back>不加入</button></div>`);
     el.querySelector('[data-back]').onclick = closeSheet;
@@ -231,7 +232,7 @@ function open(p, app) {
     if (act === 'guest') return guestForm();
     if (act === 'drop') {
       const q = d.queue.find((x) => x.personId === b.dataset.id);
-      if (q && !q.error && !(await confirmBox('要放棄這筆還沒送達的加入嗎？放棄後要重新簽名。', { ok: '放棄' }))) return;
+      if (q && !q.error && !(await confirmBox('要放棄這筆還沒送達的加入嗎？放棄後要重新加入。', { ok: '放棄' }))) return;
       return dropSignup(id, b.dataset.id);
     }
     if (!s) return;

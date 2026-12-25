@@ -636,3 +636,47 @@ test('notices：每一欄都填滿也不會超過規則的運算上限', async (
     await ok(who, [['set', `notices/${who === 'leader' ? 'c4' : who === 'staff' ? 'c5' : 'c6'}`, noticeOf(who, { ...full, ...x })]]);
   }
 });
+
+// 後勤：不附簽名，簽過的日期是空的
+const bare = (ops) => tweak(ops, { signatures: null, signatureImages: null, signups: { signedDates: [], group: 'support' } });
+test('後勤：沒有保險資料和簽名也能報名、加入、核准；其他組照舊要有', async () => {
+  const none = Object.fromEntries(['p4', 'p5', 'p6'].map((p) => [`insuranceStatus/${p}`, { filled: false, at: Timestamp.now() }]));
+  await k.put(none);
+  await no('fresh', tweak(bare(signup('fresh')), { signups: { signedDates: [], group: 'field' } }));
+  await no('fresh', tweak(bare(signup('fresh')), { signups: { signedDates: DATES, group: 'support' } })); // 不能假裝簽過
+  for (const dates of [[], [DATES[0], DATES[0]], [`${DATES[0]},${DATES[1]}`], [DATES[0], '2030-02-30', DATES[1]], [DATES[0], day(9)]]) await no('fresh', tweak(bare(signup('fresh')), { signups: { signedDates: [], group: 'support', dates } }));
+  await no('fresh', tweak(bare(signup('fresh')), { contacts: null }));
+  await ok('fresh', bare(signup('fresh')));
+  await no('other', bare(addOps('other', 'p6')));
+  await ok('leader', bare(addOps('leader', 'p6')));
+  await no('leader', approve('leader', 'p4', { group: 'field' })); // 不能藉著核准換到要投保的組
+  await k.put({ 'insuranceStatus/p4': { filled: true, at: Timestamp.now() } });
+  await no('leader', approve('leader', 'p4', { group: 'field' })); // 有保險資料但沒簽名，也不行
+  await no('leader', tweak(approve('leader', 'p4', { group: 'support', dates: [DATES[1], DATES[0]] }), {})); // 順序不對不能核准
+  await ok('leader', approve('leader', 'p4', { group: 'support' }));
+  await no('leader', tweak(approve('leader', 'p4', { group: 'field', was: 'support', rev: 3 }), { cases: null, history: null }));
+});
+
+test('後勤：加日期不用簽；換到現場要簽；非搜救員不用保險資料', async () => {
+  await ok('fresh', tweak(bare(signup('fresh')), { signups: { signedDates: [], group: 'support', dates: DATES.slice(0, 1) } }));
+  const up = (x) => ['update', S('p4'), { updatedAt: now(), by: mail('fresh'), ...x }];
+  await no('fresh', [up({ dates: DATES })]); // 日期增加要換號碼
+  await ok('fresh', [up({ dates: DATES, signSeq: 2 })]);
+  await no('fresh', [up({ group: 'field' })]);
+  await no('fresh', [up({ group: 'field', signedDates: DATES, signSeq: 3 })]);
+  await ok('fresh', [up({ group: 'field', signedDates: DATES, signSeq: 3 }), ...signatureOps('fresh', 'p4', { seq: 3 })]);
+  await ok('fresh', [up({ group: 'support' })]);
+  await ok('fresh', [up({ group: 'field', dates: DATES.slice(0, 2) })]); // 之前簽過的還能用
+  const g = tweak(bare(guest('leader')), { insurance: null, insuranceMine: null, insuranceStatus: null });
+  await no('leader', tweak(g, { contacts: null }));
+  await ok('leader', g);
+});
+
+test('後勤：30 天、要全程參加，也不會超過規則的運算上限', async () => {
+  const long = Array.from({ length: 30 }, (_, i) => day(i + 2));
+  await k.put({ 'notices/c1': noticeOf('leader', { startDate: long[0], endDate: long[29], whole: true }) });
+  await ok('fresh', tweak(signup('fresh', { dates: long }), { signatures: null, signatureImages: null, signups: { signedDates: [], group: 'support' } }));
+  await ok('fresh', [['update', S('p4'), { group: 'field', signedDates: long, signSeq: 2, updatedAt: now(), by: mail('fresh') }], ...signatureOps('fresh', 'p4', { seq: 2, dates: long })]);
+  await ok('leader', approve('leader', 'p4', { dates: long, sign: 2 }));
+  await ok('leader', tweak(addOps('leader', 'p6', { dates: long }), { signatures: null, signatureImages: null, signups: { signedDates: [], group: 'support' } }));
+});

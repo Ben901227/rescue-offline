@@ -439,7 +439,13 @@ service cloud.firestore {
         return d.signedDates == d.dates && s.dates == d.dates && s.at == request.time && s.by == myEmail() && s.onBehalf == onBehalf
           && existsAfter(/databases/$(database)/documents/signatureImages/$(id));
       }
-      // 日期的格式與順序由簽名那份檢查（signatures），這裡只看頭尾。已核准的日期則由名單那份檢查（team）
+      // 後勤不投保，不用保險資料也不用簽名；畫面用的同一套規定在 js/lib/callout.js 的 needsCover
+      function covered(d) { return d.group != 'support'; }
+      // 新的報名或新的日期：要投保的一起附上簽名；後勤沒有簽名，這裡只查日期存在、不重複，
+      // 順序等核准時由名單那份檢查（team），在這裡逐一比會超過運算上限
+      function proven(d, onBehalf) { return covered(d) ? insured() && signed(d, onBehalf) : d.signedDates == [] && plainDays(d.dates); }
+      function plainDays(l) { return l is list && l.size() > 0 && l.size() <= 30 && l.toSet().size() == l.size() && realDays(l.join(','), l.size()); }
+      // 有簽名時，日期的格式與順序由簽名那份檢查（signatures），這裡只看頭尾。已核准的日期則由名單那份檢查（team）
       function inPeriod(d, n) { return d.dates[0] >= n.startDate && d.dates[d.dates.size() - 1] <= n.endDate; }
       // 要全程參加的召集，本人報名要包含每一天；帶隊官加入的人不受限
       function fullTrip(d, n) { return n.get('whole', false) == false || dayStart(n.endDate) - dayStart(n.startDate) == duration.value(d.dates.size() - 1, 'd'); }
@@ -451,19 +457,19 @@ service cloud.firestore {
         let n = get(noticeDoc(caseId)).data;
         return isMe(pid) && (me().role in ['admin', 'staff'] || (me().role == 'member' && request.time < me().validUntil))
           && n.status == 'open' && get(caseDoc(caseId)).data.get('closedAtMs', null) == null && n.audience.hasAny(['all', pid]) && n.groups[d.group].need > 0 && inPeriod(d, n) && fullTrip(d, n)
-          && insured() && reachable(getAfter(privatePath(pid)).data) && existsAfter(contactPath(caseId, pid));
+          && (!covered(d) || insured()) && reachable(getAfter(privatePath(pid)).data) && existsAfter(contactPath(caseId, pid));
       }
       function selfJoin(d) {
-        return mayJoin(d) && fresh(d) && d.kind == 'self' && !('reason' in d) && signed(d, false)
+        return mayJoin(d) && fresh(d) && d.kind == 'self' && !('reason' in d) && proven(d, false)
           && d.name == get(/databases/$(database)/documents/people/$(pid)).data.name;
       }
-      // 改日期：增加要重新簽，減少不用。已核准的維持核准，新日期等帶隊官再核准；核准過的日期與組別自己不能改
+      // 改日期：增加要重新簽，減少不用。後勤換到要投保的組，沒簽過的日期也要簽。已核准的維持核准，新日期等帶隊官再核准；核准過的日期與組別自己不能改
       function selfEdit(d, b) {
         return b.status in ['pending', 'approved'] && okSignup(d) && mayJoin(d)
           && changed(d).hasOnly(['group', 'dates', 'signedDates', 'signSeq', 'submitId', 'updatedAt', 'by'])
           && (b.status == 'pending' || (d.group == b.group && d.dates.hasAll(b.approvedDates)))
-          && (d.signSeq == b.signSeq ? d.signedDates == b.signedDates && fewer(d, b)
-            : d.signSeq == b.signSeq + 1 && signed(d, false));
+          && (d.signSeq == b.signSeq ? d.signedDates == b.signedDates && fewer(d, b) && (!covered(d) || b.signedDates.hasAll(d.dates))
+            : d.signSeq == b.signSeq + 1 && proven(d, false));
       }
 
       // 召集的核准人數，這一批前後差多少
@@ -494,7 +500,7 @@ service cloud.firestore {
         return mayAddPeople(caseId) && fresh(d) && n.status in ['open', 'ended'] && inPeriod(d, n)
           // 過期的帶隊官不能把自己加進來，要由別人加
           && (me().get('personId', null) != pid || isValid())
-          && insured() && signed(d, true)
+          && proven(d, true)
           && (d.kind == 'guest' ? okGuest(d) : d.kind == 'added' && okAdded(d));
       }
       function okGuest(d) {
@@ -510,14 +516,14 @@ service cloud.firestore {
       function fewer(d, b) {
         return d.dates is list && d.dates.size() > 0 && b.dates.hasAll(d.dates) && d.dates.toSet().size() == d.dates.size();
       }
-      // 核准、換組、核准新日期。日期只能從本人簽過的裡面挑
+      // 核准、換組、核准新日期。日期只能從本人報名的裡面挑；要投保的組還要簽過名
       function approves(d, b) {
         return (b.status == 'approved' ? leads(caseId) : b.status == 'pending' && mayAddPeople(caseId)) && stamped(d)
           && changed(d).hasOnly(['status', 'group', 'dates', 'approvedDates', 'updatedAt', 'by'])
           && d.status == 'approved' && d.group in ['field', 'support', 'drone']
           && fewer(d, b) && d.dates.hasAll(d.approvedDates) && d.approvedDates.size() > 0
           && getAfter(teamPath(caseId, pid)).data == {'name': d.name, 'group': d.group, 'dates': d.approvedDates}
-          && insured()
+          && (!covered(d) || (insured() && b.signedDates.hasAll(d.dates)))
           // 非搜救員沒有 App 權限，不能放進案件的權限名單
           && (d.kind == 'guest') != (pid in getAfter(caseDoc(caseId)).data.get('aclPeople', []))
           && get(noticeDoc(caseId)).data.status in ['open', 'ended']

@@ -120,3 +120,15 @@ test('本人填保險資料、只補受益人、刪除', async () => {
   assert.equal(await ins.isInsured('p4'), false);
   await assert.rejects(ins.submitSignup(form('p4')), /先填保險資料/);
 });
+
+test('後勤：沒有保險資料也能報名、加日期；帶隊官加入非搜救員做後勤', async () => {
+  await t.put({ 'insuranceStatus/p4': { filled: false, at: new Date() } });
+  await signIn('fresh');
+  const sup = (pid, x = {}) => form(pid, { group: 'support', signature: null, ...x });
+  assert.equal(await send(sup('p4', { dates: DATES.slice(0, 1) })), 'sent');
+  assert.equal(await send(sup('p4')), 'sent');
+  assert.deepEqual([(await signupOf('p4')).signSeq, (await signupOf('p4')).signedDates], [2, []]);
+  await signIn('leader');
+  assert.equal(await send(sup('p5', { kind: 'added' })), 'sent');
+  assert.equal(await send(sup('guest-1', { kind: 'guest', name: '虛構志工', reason: '協助', contact: contactOf() })), 'sent');
+});

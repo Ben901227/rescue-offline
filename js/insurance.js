@@ -13,7 +13,7 @@ import { fail, fresh, myPid, ref, sendOps, audit } from './people.js';
 import { unlink } from './bind.js';
 import { pokeBackend } from './backend.js';
 import { todayTW } from './lib/roster.js';
-import { GROUPS, signupErrors, needsNewSignature } from './lib/callout.js';
+import { needsCover, GROUPS, signupErrors, needsNewSignature } from './lib/callout.js';
 import { CONSENT, normId, last4, insuranceErrors, missingFields } from './lib/insurance.js';
 import { readSensitive, commitSensitive } from './sensitive.js';
 import { collection, query, where, getDocFromServer, getDocsFromServer } from '../vendor/firebase/firebase.js';
@@ -122,8 +122,9 @@ export async function insuredCases() {
     .sort((a, b) => b.startDate.localeCompare(a.startDate));
 }
 
-// 一個案件要投保的人：八個欄位、出勤日期、簽名。取消和移除的不列（已經出勤的還是要列）；核准的在前。
+// 一個案件要投保的人：八個欄位、出勤日期、簽名。後勤、取消和移除的不列（實際去了現場或空拍的還是要列）；核准的在前。
 // 先寫查看紀錄，寫不進去就不讀。內容只交給畫面，不存在手機
+const coveredDays = (s) => Object.keys(s.actual || {}).filter((d) => needsCover(s.actual[d])).sort();
 export async function insuredList(caseId) {
   needInsurer();
   const uid = me();
@@ -131,7 +132,7 @@ export async function insuredList(caseId) {
     throw e.code === 'permission-denied' ? fail('沒辦法留下查看紀錄，所以不能顯示名單。請告訴管理員。', e.code) : e;
   });
   const snap = await fresh(() => getDocsFromServer(collection(fs, 'cases', caseId, 'signups')));
-  const people = snap.docs.map((d) => ({ ...d.data(), id: d.id })).filter((s) => active(s) || Object.keys(s.actual || {}).length)
+  const people = snap.docs.map((d) => ({ ...d.data(), id: d.id })).filter((s) => (active(s) && needsCover(s.group)) || coveredDays(s).length)
     .sort((a, b) => (b.status === 'approved') - (a.status === 'approved') || a.name.localeCompare(b.name, 'zh-Hant'));
   // 有任何一份讀不到就整份不顯示，不要看起來像沒填
   const read = (path) => readSensitive(path, { uid }).catch((e) => { throw explain(e); });
@@ -150,7 +151,7 @@ export async function insuredList(caseId) {
       // 帶隊官加入的隊員，聯絡資料可能還沒抄過來；幹部可以直接看人員檔
       const contact = copied || (s.kind !== 'guest' && isStaff() ? await read(`peoplePrivate/${s.id}`) : null);
       const row = {
-        personId: s.id, name: s.name, kind: s.kind, status: s.status, dates: s.approvedDates?.length ? s.approvedDates : s.dates,
+        personId: s.id, name: s.name, kind: s.kind, status: s.status, dates: !needsCover(s.group) ? coveredDays(s) : s.approvedDates?.length ? s.approvedDates : s.dates,
         phone: contact?.phone || '', emergency: contact?.emergency || {}, idNo: full?.idNo || '', birthday: full?.birthday || '', beneficiary: full?.beneficiary || '', beneficiaryId: full?.beneficiaryId || '',
         signedAt: signature?.at || null, image: image?.image || null,
       };
@@ -253,10 +254,12 @@ async function buildSignup(item, skip = 0) {
     if (group !== cur.group) throw refuse(`你已核准在${GROUPS[cur.group]}組，要換組請聯絡帶隊官`);
     if (cur.approvedDates.some((d) => !dates.includes(d))) throw refuse('已核准的日期不能自己拿掉。請取消整個報名，或聯絡帶隊官。');
   }
-  const sign = !again || needsNewSignature(cur, dates);
+  const sign = needsNewSignature(cur, dates, group);
+  // 新的報名或增加日期就換號碼，通知才會再送一次。後勤沒有簽名，簽過的日期清空，換到別組時要重新簽
+  const renew = sign || !again || dates.some((d) => !cur.dates.includes(d));
   if (skip && cur) throw refuse('這筆報名在別的地方已經改過，沒有送出。請重新打開召集頁確認。');
-  const seq = (cur?.signSeq || 0) + (sign ? 1 : 0) + skip;
-  const signed = sign ? { signSeq: seq, signedDates: dates } : {};
+  const seq = (cur?.signSeq || 0) + (renew ? 1 : 0) + skip;
+  const signed = renew ? { signSeq: seq, signedDates: sign ? dates : [] } : {};
   const id = `${caseId}_${pid}_${seq}`;
   const writes = [
     again
@@ -272,7 +275,9 @@ async function buildSignup(item, skip = 0) {
       { path: `signatures/${id}`, create: true, serverTime: ['at'], set: { caseId, personId: pid, dates, consentVersion: item.consentVersion, consentText: item.consentText, onBehalf: !self, by } },
       { path: `signatureImages/${id}`, create: true, set: { caseId, image: item.signature } },
     );
-    if (self) writes.push({ path: `pushJobs/signup~${caseId}~${pid}~${seq}`, create: true, serverTime: ['at'], set: { type: 'signup', caseId, personId: pid, status: 'pending', by } });
+  }
+  if (renew && self) {
+    writes.push({ path: `pushJobs/signup~${caseId}~${pid}~${seq}`, create: true, serverTime: ['at'], set: { type: 'signup', caseId, personId: pid, status: 'pending', by } });
   }
   if (priv && (!again || cur.kind !== 'self')) {
     // 帶隊官加入的人可能還沒有聯絡資料，本人改日期時補上。要和人員檔完全相同，沒有的欄位不寫。重新報名時拿掉以前抄過、現在沒有的
@@ -331,12 +336,12 @@ async function settle(item) {
   }
 }
 
-// 帶身分證字號的不排隊，只在這次開 App 期間記得送過什麼，再按一次時才認得出上次其實有送到
+// 帶身分證字號或非搜救員聯絡資料的不排隊，只在這次開 App 期間記得送過什麼，再按一次時才認得出上次其實有送到
 const unsure = new Map(); // boxKey → { submitId, form }，form 用來判斷內容有沒有改
 
 // 送出報名。回傳 'sent' 已送達、'queued' 還在手機上（連線後自動送）；不符合條件就丟錯，手機上不留。
-//   signature  簽名圖（data URL）；只減少日期時不用
-//   kind       'self' 本人；'added' 帶隊官加入隊員；'guest' 非搜救員（personId 用 guest- 開頭，另外帶 name、contact、insurance）
+//   signature  簽名圖（data URL）；後勤、只減少日期時不用
+//   kind       'self' 本人；'added' 帶隊官加入隊員；'guest' 非搜救員（personId 用 guest- 開頭，另外帶 name、contact，不是後勤還要 insurance）
 //   prev       畫面上看到的這個人目前的報名（沒有就是 null）。有傳的話，排隊期間被別人改過就不會蓋掉
 //   insurance  當場代填的保險資料 { idNo, birthday, beneficiary, beneficiaryId }。有帶就一定要連線，不會存在手機
 export function submitSignup({ caseId, personId, group, dates, signature = null, kind = 'self', reason = '', name = '', contact = null, insurance = null, prev }) {
@@ -347,9 +352,10 @@ export function submitSignup({ caseId, personId, group, dates, signature = null,
     const list = [...new Set(dates || [])].sort();
     if (!list.length) throw fail('請選可以出勤的日期');
     if (!Object.hasOwn(GROUPS, group ?? '')) throw fail('請選組別');
-    if (!signature && (prev === null || (prev && needsNewSignature(prev, list)))) throw fail('請簽名');
+    const cover = needsCover(group);
+    if (!signature && prev !== undefined && needsNewSignature(prev, list, group)) throw fail('請簽名');
     if (insurance && first(insuranceErrors(insurance, todayTW()))) throw fail(first(insuranceErrors(insurance, todayTW())));
-    if (kind === 'guest' && !insurance) throw fail('請先填保險資料');
+    if (kind === 'guest' && cover && !insurance) throw fail('請先填保險資料');
 
     const old = await kv.get(boxKey({ caseId, personId }));
     const before = old?.uid === uid ? old : null;
@@ -359,9 +365,11 @@ export function submitSignup({ caseId, personId, group, dates, signature = null,
       ...(prev === undefined ? {} : { base: prev && { submitId: prev.submitId, status: prev.status, group: prev.group, dates: prev.dates } }),
     };
 
-    if (insurance) {
+    // 身分證字號和非搜救員的聯絡資料不存在手機
+    if (insurance || kind === 'guest') {
       const key = boxKey(item);
-      if (!navigator.onLine) throw fail('這次要送出身分證字號，不能先存在手機。請連上網路後再送。', 'offline');
+      const noNet = `這次要送出${insurance ? '身分證字號' : '對方的聯絡資料'}，不能先存在手機。請連上網路後再送。`;
+      if (!navigator.onLine) throw fail(noNet, 'offline');
       const form = JSON.stringify([group, list, signature, kind, reason, name, contact, insurance]);
       const last = unsure.get(key);
       if (last?.form === form) item.submitId = last.submitId;
@@ -380,7 +388,7 @@ export function submitSignup({ caseId, personId, group, dates, signature = null,
           unsure.delete(key);
           throw fail(e.message);
         }
-        if (e.kind === 'offline') throw fail('這次要送出身分證字號，不能先存在手機。請連上網路後再送。', 'offline');
+        if (e.kind === 'offline') throw fail(noNet, 'offline');
         if (e.kind !== 'unknown') throw fail(e.busy ? '雲端忙線中，沒有送出。請等一下再按一次。' : REFUSED);
         unsure.set(key, { submitId: item.submitId, form });
         throw fail('訊號不好，不確定有沒有送到。請到訊號好的地方再按一次送出，不會重複。', 'unknown');
@@ -388,7 +396,7 @@ export function submitSignup({ caseId, personId, group, dates, signature = null,
     }
 
     // 只有減少日期、又還不知道雲端現在的狀態時，簽名缺不缺要連線才知道
-    if (!signature && prev === undefined && !navigator.onLine) throw fail('請簽名');
+    if (cover && !signature && prev === undefined && !navigator.onLine) throw fail('請簽名');
     await putBox({ ...item, queued: true }); // 先存起來：送到一半 App 被關掉也不會不見
     const result = navigator.onLine ? await settle(item) : 'queued';
     if (result === 'sent') return changedBox(), 'sent';

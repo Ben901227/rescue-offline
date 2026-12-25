@@ -248,7 +248,7 @@ export const TOURS = [
       { page: 'callout?id={callout}', keep: true, el: '[data-tour="meet"]', title: '先看集合資訊', text: '這裡有集合時間、集合地點、大概地區，還有各組需要幾人。<b>案情要核准後才看得到。</b>', side: 'bottom' },
       { keep: true, el: '#coForm [data-fld="group"]', title: '選組別', text: '在「我要報名」選一個組別。名額已滿也可以報名，會列為候補。' },
       { keep: true, el: '#coForm [data-fld="dates"]', title: '選日期', text: '寫<b>要全程參加</b>時不用選，報名就是全部日期。沒有寫的話，勾可以出勤的日期，只去其中幾天也可以。' },
-      { keep: true, el: '#coForm #coSend', title: '看投保內容並簽名', text: '按「下一步：看內容並簽名」，看完投保內容，用手指簽名後送出。還沒填保險資料時，App 會先帶你去填。', side: 'top' },
+      { keep: true, el: '#coForm #coSend', title: '簽名並送出', text: '現場和空拍要看投保內容，用手指簽名後送出；還沒填保險資料時，App 會先帶你去填。<b>後勤不用保險和簽名</b>，直接送出。', side: 'top' },
       { keep: true, el: '#coMine', title: '看到「已核准」才算數', text: '送出後，「我的報名」會寫現在的狀態。<b>還沒看到「已核准」，請不要前往集合。</b>要改日期或取消報名，也在這裡。', side: 'top' },
     ],
   },
@@ -269,7 +269,7 @@ export const TOURS = [
       { keep: true, el: '#noSend', title: '先預覽，再發送', text: '按「預覽並發送」，看清楚內容和會通知幾個人，再按「發送召集」。還沒填完可以先存草稿。', side: 'top' },
       { page: 'callout?id={case}', keep: true, el: '[data-act="copy"]', title: '貼到 LINE 群組', text: '發送後按「複製 LINE 通知」，貼到群組。<b>沒有開啟手機通知的人，只能靠這個知道。</b>', side: 'top' },
       { page: 'signups?id={case}', keep: true, el: '.review-list li', title: '審核報名', text: '從召集頁按「審核報名、加入人員」就會到這裡。看過每個人的日期後，按「核准…」或「不採用」。App <b>不會自動核准</b>。' },
-      { keep: true, el: '.card:has(> .btn-row > #addMember)', title: '替別人加入', text: '沒辦法自己報名的人，由你在這裡加入，再把手機交給本人看投保內容、簽名。', side: 'top' },
+      { keep: true, el: '.card:has(> .btn-row > #addMember)', title: '替別人加入', text: '沒辦法自己報名的人，由你在這裡加入，再把手機交給本人看投保內容、簽名。後勤不用簽名。', side: 'top' },
     ],
   },
   {

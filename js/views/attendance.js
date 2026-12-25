@@ -6,7 +6,7 @@ import { icon } from '../icons.js';
 import * as cloud from '../cloud.js';
 import { loadAttendance, attendanceRights, setActual, finalizeAttendance, listAttendance, copyRate, getAllowanceRate, setAllowanceRate, whenSent } from '../attendance.js';
 import { servedDays, attendanceDays } from '../lib/attendance.js';
-import { GROUPS, dateRange } from '../lib/callout.js';
+import { needsCover, GROUPS, dateRange } from '../lib/callout.js';
 import { RATES } from '../lib/points.js';
 import { CATEGORIES, todayTW } from '../lib/roster.js';
 import { page, leave, busy, errBox, showErrors, fld, card } from './people.js';
@@ -55,7 +55,7 @@ function payHtml(r, v) {
   return `<p>補貼 ${r.pay.days} 天 <b>${money(r.pay.amount)}</b> ${r.pay.final ? chip('已核定', 'ok') : chip('預估', 'muted')}</p>`;
 }
 const headHtml = (r, v) => `<h2>${esc(r.name)} ${r.dirty ? chip('還沒儲存', 'warn') : r.pending ? chip('尚未送達', 'warn') : v.notice.drill && !r.guest && r.recorded ? chip('已記錄', 'ok') : chip(...STATE[r.state])}${r.status !== 'approved' ? ` ${chip('已離開', 'muted')}` : ''}</h2>
-  <p>${r.recorded || r.dirty ? '實際出勤' : '核准的日子'} <b>${r.days} 天</b>${r.days ? `（${byGroup(r.actual)}）` : ''}${r.guest || v.notice.drill ? '' : `・積分 <b>${r.points} 分</b>`}</p>${payHtml(r, v)}${r.missing?.length ? `<p class="small">核准的 ${r.missing.map(dayText).join('、')} 沒有記到場。有到的話，請補上</p>` : ''}`;
+  <p>${r.recorded || r.dirty ? '實際出勤' : '核准的日子'} <b>${r.days} 天</b>${r.days ? `（${byGroup(r.actual)}）` : ''}${r.guest || v.notice.drill ? '' : `・積分 <b>${r.points} 分</b>`}</p>${payHtml(r, v)}${r.missing?.length ? `<p class="small">核准的 ${r.missing.map(dayText).join('、')} 沒有記到場。有到的話，請補上</p>` : ''}${!needsCover(r.group) && Object.values(r.actual).some(needsCover) ? '<p class="small"><b>報名的是後勤，可能沒有投保。</b>請確認組別有沒有選錯</p>' : ''}`;
 const actHtml = (r, v) => `${unsaved(r) ? `<button type="button" class="btn ${v.rights.lead ? '' : 'primary'}" data-save>${r.recorded ? '儲存修改' : '確認出勤'}</button>` : ''}${ready(r, v) ? `<button type="button" class="btn primary" data-final data-net>${r.state === 'open' ? '核定' : '重新核定'}</button>` : ''}`;
 
 export function cardHtml(r, v) {

@@ -71,7 +71,8 @@ export function reviewGroups(signups, notice) {
   };
 }
 
-// 本人現在不能報名的原因：{ text, href?, link? }，可以報名是 null。insured 是 null 表示離線、還不知道；priv 是 false 表示讀不到
+// 本人現在不能報名的原因：{ text, href?, link? }，可以報名是 null。insured 是 null 表示離線、還不知道；priv 是 false 表示讀不到。
+// 後勤不用保險資料，所以有需要後勤時不在這裡擋，選了別組才請他去填
 export function joinBlock({ notice, closed, pid, staff, priv, insured, today }) {
   const go = (text, href, link) => ({ text, href, link });
   if (notice.status === 'cancelled') return { text: '這次召集已取消，不能報名。' };
@@ -83,7 +84,7 @@ export function joinBlock({ notice, closed, pid, staff, priv, insured, today }) 
   if (priv === false) return { text: '現在讀不到你的資料，還不能報名。請到訊號好的地方重新打開這一頁。' };
   if (!staff && !(priv?.expiry && today <= priv.expiry)) return { text: '你的效期已過，不能自己報名。要參加請聯絡帶隊官，由帶隊官把你加入。' };
   if (!(priv?.phone && priv.emergency?.name && priv.emergency?.phone)) return go('要先填好電話與緊急聯絡人，才能報名。', '#/person', '去填電話與緊急聯絡人');
-  if (insured === false) return go('要先填好保險資料，才能報名。填完會回到這裡。', '#/insurance', '去填保險資料');
+  if (insured === false && !notice.groups.support?.need) return go('要先填好保險資料，才能報名。填完會回到這裡。', '#/insurance', '去填保險資料');
   return null;
 }
 

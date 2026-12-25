@@ -10,7 +10,7 @@ import { fail, fresh, iso, ref, sendOps, saveMyContact, myPid } from './people.j
 import { submitSignup, isInsured } from './insurance.js';
 import { pokeBackend } from './backend.js';
 import { contactErrors, todayTW } from './lib/roster.js';
-import { GROUPS, infoOf, mapUrlOf, noticeErrors, canSelfCancel, seat } from './lib/callout.js';
+import { needsCover, GROUPS, infoOf, mapUrlOf, noticeErrors, canSelfCancel, seat } from './lib/callout.js';
 import { extraDates, isActive } from './lib/calloutView.js';
 import { buildRev } from './lib/caseHistory.js';
 import { sameValue } from './lib/caseDiff.js';
@@ -251,7 +251,7 @@ export async function approveSignup(caseId, pid, { group, dates, seen = null }) 
   if (!list.length) throw fail('至少要核准一個日期');
   if (!Object.hasOwn(GROUPS, group ?? '')) throw fail('請選組別');
   if (!navigator.onLine) throw fail('目前離線，沒有送出。連上網路後再按一次。', 'offline');
-  if (!(await isInsured(pid))) throw fail(`保險資料不完整，還不能核准。${isGuest(pid) ? '請移除後重新加入，當場請本人填。' : WHO_FILLS}`, 'insured');
+  if (needsCover(group) && !(await isInsured(pid))) throw fail(`保險資料不完整，還不能核准。${isGuest(pid) ? '請移除後重新加入，當場請本人填。' : WHO_FILLS}`, 'insured');
   return change(caseId, '核准報名', async ({ tx, notice, read, job }) => {
     const s = await read('cases', caseId, 'signups', pid);
     const c = await read('cases', caseId);
@@ -259,6 +259,7 @@ export async function approveSignup(caseId, pid, { group, dates, seen = null }) 
     if (!isActive(s)) throw fail('這筆報名已經取消或移除，沒有核准。');
     if (!['open', 'ended'].includes(notice.status)) throw fail('這次召集已經取消，不能核准。');
     if (list.some((d) => !s.dates.includes(d)) || (seen && (seen.group !== s.group || !sameValue(seen.dates, s.dates)))) throw fail('這筆報名剛改過組別或日期，沒有核准。請看過新的內容再審核。', 'clash');
+    if (needsCover(group) && list.some((d) => !(s.signedDates || []).includes(d))) throw fail(`${GROUPS[group]}要投保，但 ${s.name} 還沒有為這些日期簽名。請先移除，再重新加入${GROUPS[group]}並當場簽名${s.status === 'pending' && !isGuest(pid) ? '；也可以請本人自己改組別' : ''}。`, 'unsigned');
     const was = s.status === 'approved' ? s.group : null;
     const delta = was === group ? {} : { [group]: 1, ...(was ? { [was]: -1 } : {}) };
     const now = seat(notice, group);
@@ -323,9 +324,9 @@ export async function cancelMySignup(caseId, reason) {
 // ---------- 個別加入 ----------
 // 非搜救員的編號。畫面打開時取一次，重送用同一個，才不會變成兩個人
 export const newGuestId = () => `guest-${crypto.randomUUID()}`;
-// 加入一個人並核准。personId 是 guest- 開頭時，另外帶 name、contact、insurance；保險資料完全沒有的隊員可以帶 insurance。
+// 加入一個人並核准。personId 是 guest- 開頭時，另外帶 name、contact、insurance；保險資料完全沒有的隊員可以帶 insurance。後勤不用 insurance 和 signature。
 // 回傳 { status: 'approved', over }；{ status: 'pending', error } 已在名單、還沒核准；{ status: 'queued' } 離線，還在手機上
-export async function addPerson(caseId, { personId: pid, name = '', group, dates, reason = '', signature, contact = null, insurance = null }) {
+export async function addPerson(caseId, { personId: pid, name = '', group, dates, reason = '', signature = null, contact = null, insurance = null }) {
   const why = line(reason);
   const guest = isGuest(pid);
   if (why.length > REASON_MAX) throw fail(`原因最多 ${REASON_MAX} 字`);

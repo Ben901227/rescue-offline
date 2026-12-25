@@ -216,3 +216,15 @@ test('案件刪除後用原本的編號還原：可以重新發送召集，以�
     await t.put({ 'cases/c1': before });
   }
 });
+
+test('後勤：不用保險資料與簽名就能加入並核准；直接換到現場會說明要重新加入', async () => {
+  await t.put({ 'insuranceStatus/p5': { filled: false, at: new Date() } });
+  be('leader');
+  const r = await co.addPerson('c1', { personId: 'p5', group: 'support', dates: DATES });
+  assert.equal(r.status, 'approved');
+  const g = await co.addPerson('c1', { personId: co.newGuestId(), group: 'support', dates: DATES, name: '虛構志工', reason: '煮食', contact: contactOf() });
+  assert.equal(g.status, 'approved');
+  await assert.rejects(co.approveSignup('c1', 'p5', { group: 'field', dates: DATES }), /保險/);
+  await t.put({ 'insuranceStatus/p5': { filled: true, at: new Date() } });
+  await assert.rejects(co.approveSignup('c1', 'p5', { group: 'field', dates: DATES }), /簽名/);
+});

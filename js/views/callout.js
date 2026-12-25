@@ -6,7 +6,7 @@ import { state as cloud, caps, isStaff, isTrainee, email, inPractice, onChange, 
 import { getPerson, listPeople } from '../people.js';
 import { isInsured, submitSignup, pendingSignups, dropSignup } from '../insurance.js';
 import * as co from '../callout.js';
-import { GROUPS, isMapUrl, mapUrlOf, noticeErrors, signupErrors, needsNewSignature, canSelfCancel, seat, shownStatus, lineText, dateRange, periodText } from '../lib/callout.js';
+import { needsCover, GROUPS, isMapUrl, mapUrlOf, noticeErrors, signupErrors, needsNewSignature, canSelfCancel, seat, shownStatus, lineText, dateRange, periodText } from '../lib/callout.js';
 import { dayText, daysText, meetText, leakErrors, newNotice, leaderNames, subjectNames, joinBlock, signupState, isActive, boardNotices } from '../lib/calloutView.js';
 import { isClosed } from '../lib/caseAccess.js';
 import { CATEGORIES, cohortText, peopleRows, todayTW } from '../lib/roster.js';
@@ -284,10 +284,18 @@ function openDetail(p, app) {
     return box(`${isActive(s) ? '' : status}<form id="coForm" novalidate>
       ${groupField(groupsOf(n, now.group), now.group, { label: '1. 選組別', fixed: approved.length > 0 })}
       ${n.whole ? wholeField(n, dates) : datesField(dates, [...new Set([...now.dates, ...approved])], { label: '2. 選可以出勤的日期', locked: approved, hint: '可以只選其中幾天' })}
-      <p class="small" style="margin-top:14px"><b>3. 看投保內容並簽名</b><br>名額已滿也可以報名，會列為候補。${d.insured === null && !navigator.onLine ? '現在離線，報名會先留在手機，連上網路後自動送出。' : ''}</p>
+      <p class="small" style="margin-top:14px"><span id="coStep" role="status">${lastStep(now.group).text}</span><br>名額已滿也可以報名，會列為候補。${d.insured === null && !navigator.onLine ? '現在離線，報名會先留在手機，連上網路後自動送出。' : ''}</p>
       <div class="form-msg" aria-live="polite">${d.failed ? errBox(d.failed) : ''}</div>
-      <div class="btn-row" style="margin-top:12px"><button type="submit" class="btn primary" id="coSend">${isActive(s) ? '儲存修改' : '下一步：看內容並簽名'}</button>${isActive(s) ? '<button type="button" class="btn" data-act="unedit">不改了</button>' : ''}</div></form>`, isActive(s) ? '修改報名' : '我要報名');
+      <div class="btn-row" style="margin-top:12px"><button type="submit" class="btn primary" id="coSend">${lastStep(now.group).go}</button>${isActive(s) ? '<button type="button" class="btn" data-act="unedit">不改了</button>' : ''}</div></form>`, isActive(s) ? '修改報名' : '我要報名');
   }
+  // 最後一步跟著組別變：後勤直接送出，其他組要有保險資料並簽名
+  const lastStep = (group) => {
+    const edit = isActive(d.mine);
+    if (!group) return { text: '<b>3. 送出報名</b><br>現場和空拍要投保並簽名，後勤不用。', go: '下一步' };
+    if (!needsCover(group)) return { text: '<b>3. 送出報名</b><br>後勤不用保險資料，也不用簽名。', go: edit ? '儲存修改' : '送出報名' };
+    if (d.insured === false) return { text: '<b>3. 填保險資料</b><br>這一組要投保。填完會回到這裡，再看內容並簽名。', go: '去填保險資料' };
+    return { text: '<b>3. 看投保內容並簽名</b>', go: edit ? '儲存修改' : '下一步：看內容並簽名' };
+  };
   const box = (html, title = '我的報名') => `<section class="card" id="coMine"><h2>${title}</h2>${html}</section>`;
   const joinWhy = (n) => (d.priv === undefined && pid ? { text: '讀取你的資料中…' } : joinBlock({ notice: n, closed: isClosed(theCase()), pid, staff: isStaff(), priv: d.priv, insured: d.insured, today: todayTW() }));
 
@@ -342,6 +350,11 @@ function openDetail(p, app) {
   p.root.onchange = () => {
     d.failed = null;
     remember();
+    const step = p.root.querySelector('#coStep');
+    if (!step || !picking) return;
+    const { text, go } = lastStep(picking.group);
+    if (step.innerHTML !== text) step.innerHTML = text;
+    p.root.querySelector('#coSend').textContent = go;
   };
   p.root.onsubmit = async (e) => {
     e.preventDefault();
@@ -352,8 +365,12 @@ function openDetail(p, app) {
     const { group } = picking;
     const { group: g, dates: dd } = signupErrors({ group, dates, signature: 'x' }, n, { valid: true, insured: true });
     if (showErrors(e.target, { ...(g ? { group: g } : {}), ...(dd ? { dates: dd } : {}) })) return;
+    if (needsCover(group) && d.insured === false) {
+      location.hash = `#/insurance?back=${encodeURIComponent(calloutHref(id))}`;
+      return;
+    }
     let signature = null;
-    if (needsNewSignature(prev, dates)) {
+    if (needsNewSignature(prev, dates, group)) {
       signature = await askSignature({ title: n.title, dates, group, name: (await getPerson(pid).catch(() => null))?.person?.name || prev?.name || '本人' });
       if (!signature || !p.alive()) return;
     }
@@ -391,7 +408,7 @@ function openDetail(p, app) {
       return p.root.querySelector(act === 'edit' ? '#coMine input:not(:disabled)' : '#coEdit')?.focus();
     }
     if (act === 'drop') {
-      if (!d.queued.error && !(await confirmBox('要放棄這筆還沒送達的報名嗎？放棄後要重新報名、重新簽名。', { ok: '放棄' }))) return;
+      if (!d.queued.error && !(await confirmBox('要放棄這筆還沒送達的報名嗎？放棄後要重新報名。', { ok: '放棄' }))) return;
       return dropSignup(id, pid);
     }
     if (act === 'end') {

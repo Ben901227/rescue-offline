@@ -50,7 +50,7 @@ test('第一次填：三份同一批，號碼整理過；本人只讀得到末�
   assert.equal(remote.get('insurance/p1').idNo, 'A100000001');
   const mine = await ins.getMyInsurance();
   assert.ok(mine.consentAt);
-  assert.deepEqual({ ...mine, consentAt: 0 }, { last4: '0001', birthday: '1990-01-01', beneficiary: '虛構受益人', beneficiaryLast4: '0004', consentAt: 0, consentVersion: 1 });
+  assert.deepEqual({ ...mine, consentAt: 0 }, { last4: '0001', birthday: '1990-01-01', beneficiary: '虛構受益人', beneficiaryLast4: '0004', consentAt: 0, consentVersion: 2 });
   assert.equal(await ins.isInsured('p1'), true);
   assert.doesNotMatch(await onPhone(), SECRET);
 });
@@ -155,4 +155,15 @@ test('離隊：先解除帳號，再刪三份保險資料，留下紀錄；出�
   assert.ok(remote.get('points/x_p1'));
   assert.ok(remote.ids('audit').map((id) => remote.get(`audit/${id}`)).some((a) => a.action === 'person.leave' && a.target === 'p1'));
   await ins.leaveTeam('p1'); // 再按一次也不會失敗
+});
+
+test('投保名單不列後勤；報後勤、實際去了現場的要列，只列那幾天', async () => {
+  await listed();
+  const s = { name: '後勤甲', group: 'support', status: 'approved', dates: ['2030-01-01', '2030-01-02'], approvedDates: ['2030-01-01', '2030-01-02'], signSeq: 1, kind: 'self' };
+  remote.set('cases/c1/signups/p4', { ...s, personId: 'p4' });
+  remote.set('cases/c1/signups/p5', { ...s, personId: 'p5', name: '後勤乙', actual: { '2030-01-01': 'support', '2030-01-02': 'field' } });
+  await signIn(BOSS);
+  const rows = await ins.insuredList('c1');
+  assert.deepEqual(rows.map((r) => r.name).sort(), ['後勤乙', '王小明', '陳阿山'].sort());
+  assert.deepEqual(rows.find((r) => r.name === '後勤乙').dates, ['2030-01-02']);
 });
