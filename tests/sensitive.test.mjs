@@ -4,7 +4,7 @@ import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 
 const { auth } = await import('../js/cloud.js');
-const { readSensitive, commitSensitive } = await import('../js/sensitive.js');
+const { readSensitive, listSensitive, commitSensitive } = await import('../js/sensitive.js');
 
 const SECRET = 'SECRET-A100000001';
 const PID = 'p-secret-1';
@@ -223,4 +223,19 @@ test('路徑或內容不對：不送出，錯誤也不帶內容', async () => {
   }
   await assert.rejects(commitSensitive([{ path: 'a/b', set: { [SECRET]: NaN } }]), fails('server'));
   assert.equal(calls.length, 0);
+});
+
+test('列出集合：只讀指定的欄位、不留快取；中途出錯、少了內容都不能當成沒有資料', async () => {
+  const readTime = '2030-01-01T00:00:00Z';
+  net(reply(200, [{ readTime, document: { name: 'x/documents/devices/F1', fields: { email: { stringValue: 'a@example.com' } } } }]));
+  assert.deepEqual(await listSensitive('devices', ['email']), [{ id: 'F1', data: { email: 'a@example.com' } }]);
+  assert.match(calls[0].url, /documents:runQuery$/);
+  assert.equal(calls[0].cache, 'no-store');
+  assert.deepEqual(calls[0].body.structuredQuery, { from: [{ collectionId: 'devices' }], select: { fields: [{ fieldPath: 'email' }] } });
+  net(reply(200, [{ readTime }]));
+  assert.deepEqual(await listSensitive('devices', ['email']), []);
+  for (const [r, kind] of [[reply(200, []), 'server'], [reply(200, [{ readTime }, { error: { message: SECRET } }]), 'server'], [err(403, 'PERMISSION_DENIED'), 'denied'], [new TypeError(SECRET), 'offline']]) {
+    net(r);
+    await assert.rejects(listSensitive('devices', ['email']), fails(kind));
+  }
 });

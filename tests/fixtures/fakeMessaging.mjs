@@ -6,7 +6,7 @@ let handler;
 export const initializeApp = (config) => ({ config });
 export const getMessaging = (app) => ({ app });
 export const onRegistered = (m, fn) => { handler = fn; };
-export async function unregister() { phone.log.push('unregister'); phone.stored = false; }
+export async function unregister() { phone.log.push('unregister'); if (phone.failUnregister) throw new Error('not found'); phone.stored = false; }
 export async function register(m, options) {
   phone.log.push('register');
   phone.options = options;

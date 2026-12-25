@@ -50,6 +50,26 @@ const within = (p, ms = WAIT) => {
 };
 const changed = () => window.dispatchEvent(new Event('push-changed'));
 
+// 清掉推播套件「登記過」的紀錄（vendor/firebase/messaging.js 13.1.0 的資料庫）。更新套件時要確認名稱沒變
+const SDK_DB = 'firebase-messaging-database';
+const SDK_STORE = 'firebase-messaging-fid-registration-store';
+const forget = () => new Promise((resolve, reject) => {
+  const open = indexedDB.open(SDK_DB);
+  open.onupgradeneeded = () => open.transaction.abort(); // 本來沒有就不要建立，會擋住套件自己建立
+  open.onerror = () => reject(new Error('open'));
+  open.onsuccess = () => {
+    const done = (then) => () => (open.result.close(), then());
+    try {
+      const tx = open.result.transaction(SDK_STORE, 'readwrite');
+      tx.objectStore(SDK_STORE).clear();
+      tx.oncomplete = done(resolve);
+      tx.onerror = tx.onabort = done(() => reject(new Error('clear')));
+    } catch {
+      done(() => reject(new Error('store')))();
+    }
+  };
+});
+
 let messaging = null;
 // 向 Firebase 登記這支手機，回傳編號
 async function subscribe() {
@@ -57,7 +77,8 @@ async function subscribe() {
   messaging ??= getMessaging(initializeApp(FIREBASE));
   const reg = await within(navigator.serviceWorker.ready);
   // 套件 7 天內不會重新訂閱，就算訂閱已經不在（登出、使用者清除）。要先取消登記，不然會顯示已開啟卻永遠收不到
-  if (!(await reg.pushManager.getSubscription())) await within(unregister(messaging)).catch(() => {});
+  // Firebase 那邊刪不掉（例如後端已經先刪了）時，套件不會清自己的紀錄，只好由這裡清
+  if (!(await reg.pushManager.getSubscription())) await within(unregister(messaging)).catch(() => within(forget(), 5000).catch(() => {}));
   const fid = await within(new Promise((resolve, reject) => {
     onRegistered(messaging, resolve);
     register(messaging, { serviceWorkerRegistration: reg, vapidKey: VAPID_KEY }).catch(reject);
@@ -115,6 +136,7 @@ export const disablePush = () => inOrder(() => release(10000));
 
 // 打開 App 時確認登記還在：訂閱不見了、編號換了、或超過一天沒確認才真的去登記。沒開啟過的人什麼都不做
 export const refreshDevice = () => inOrder(async () => {
+  await reloadPush(); // 可能在另一個分頁關掉了
   if (!mine || !supported() || !email()) return;
   if (mine.email !== email() || isTrainee()) return release(5000);
   if (!pushOffered() || Notification.permission !== 'granted' || !navigator.onLine) return;

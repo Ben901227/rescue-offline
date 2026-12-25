@@ -185,3 +185,25 @@ test('點通知：畫面切到指定的頁，並回覆已處理；不是 App 內
   fromSw(null);
   assert.equal(globalThis.location.hash, '#/callout?id=c1');
 });
+
+test('Firebase 那邊的登記刪不掉，也能重新開啟', async () => {
+  await push.enablePush();
+  await cloud.signOut();
+  await signIn(A);
+  phone.failUnregister = true;
+  await push.enablePush();
+  assert.equal(phone.subscribed, true);
+  assert.equal(push.pushState(), 'on');
+});
+
+test('在另一個分頁關閉後，這個分頁不會自己再打開', async () => {
+  await push.enablePush();
+  await kv.del('pushDevice'); // 另一個分頁關閉通知
+  remote.delete(DEV);
+  phone.subscribed = false;
+  phone.log.length = 0;
+  await push.refreshDevice();
+  assert.deepEqual(phone.log, []);
+  assert.deepEqual(devices(), []);
+  assert.equal(push.pushState(), 'off');
+});

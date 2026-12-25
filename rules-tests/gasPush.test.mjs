@@ -442,6 +442,121 @@ test('每日工作 9 點以後才做，一天一次；其中一項失敗，其�
   assert.equal(g.calls.filter((c) => asks(c, 'signatureImages')).length, 1);
 });
 
+// ---------- 審查後補的 ----------
+
+test('單支手機被推播服務拒絕（憑證不符）：算那支失敗，其他人和其他通知照發', async () => {
+  await phones('fresh', 'other', 'leader');
+  await k.put(approvedDocs('p4'));
+  await job('call~c1', 'call');
+  await job('signup~c1~p4~1', 'signup', { personId: 'p4' });
+  const g = gas(fakeFcm((f) => ({ [fid('fresh')]: [401, 'THIRD_PARTY_AUTH_ERROR'], [fid('other')]: [403, 'THIRD_PARTY_PERMISSION_DENIED'] })[f]));
+  run(g);
+  assert.deepEqual(await jobOf('call~c1'), done(1, 2));
+  assert.deepEqual(await jobOf('signup~c1~p4~1'), done(1));
+});
+
+test('同一批有人收到，就不是整個專案沒有權限：只有回 403 的那支重試', async () => {
+  await phones('fresh', 'other');
+  await job('call~c1', 'call');
+  const fcm = fakeFcm((f) => f === fid('fresh') && [403]);
+  for (let i = 0; i < 4; i++) run(gas(fcm));
+  assert.equal(fcm.sent.filter((s) => s.fid === fid('fresh')).length, 3);
+  assert.deepEqual(await jobOf('call~c1'), done(1, 1));
+});
+
+test('沒有發送權限時，15 分鐘內不再試，省下讀取次數；重新執行 setup 就恢復', async () => {
+  await phones('fresh');
+  await job('call~c1', 'call');
+  let bad = true;
+  const fcm = fakeFcm(() => bad && [403]);
+  const g = gas(fcm);
+  let t = Date.now();
+  g.ctx.setClock(() => t);
+  run(g);
+  t += 14 * 60000;
+  run(g);
+  assert.equal(fcm.sent.length, 1);
+  t += 2 * 60000;
+  run(g);
+  assert.equal(fcm.sent.length, 2);
+  bad = false;
+  g.ctx.setup();
+  run(g);
+  assert.deepEqual(await jobOf('call~c1'), done(1));
+});
+
+test('只通知少數人時，不讀整份名單與全部手機', async () => {
+  await crowd(80);
+  await phones('fresh', 'leader');
+  await k.put(approvedDocs('p4'));
+  await job('result~c1~p4~1~2', 'result', { personId: 'p4' });
+  await job('signup~c1~p4~1', 'signup', { personId: 'p4' });
+  const g = gas();
+  run(g);
+  assert.deepEqual(to(g), ['fresh', 'leader']);
+  const whole = g.calls.filter((c) => c.kind === 'runQuery' && ['members', 'devices'].includes(c.body.structuredQuery.from[0].collectionId) && !c.body.structuredQuery.where);
+  assert.equal(whole.length, 0);
+});
+
+test('重試之前名單有變：已經被移除的人不再收到', async () => {
+  await phones('fresh');
+  await k.put(approvedDocs('p4'));
+  await job('change~c1~2', 'change');
+  run(gas(fakeFcm(() => [503, 'UNAVAILABLE'])));
+  await k.put({ 'cases/c1/signups/p4': signupDoc('fresh', 'p4', { status: 'removed' }) });
+  const g = gas();
+  run(g);
+  assert.deepEqual(to(g), []);
+  assert.equal((await jobOf('change~c1~2')).status, 'done');
+});
+
+test('連續改了兩次集合資訊：只發最新的一則', async () => {
+  await phones('fresh');
+  await k.put(approvedDocs('p4'));
+  await job('change~c1~2', 'change', { at: ago(60000) });
+  await job('change~c1~3', 'change', { at: ago(1000) });
+  const g = gas();
+  run(g);
+  assert.equal(g.sent.length, 1);
+  assert.equal((await jobOf('change~c1~2')).status, 'skipped');
+  assert.deepEqual(await jobOf('change~c1~3'), done(1));
+});
+
+for (const [name, setup, change] of [
+  ['剛被加入召集', {}, () => changeNow(P, 'cases/c1/signups/p6', { status: { stringValue: 'pending' }, kind: { stringValue: 'added' } })],
+  ['案件剛重新開案', { 'cases/c1': { id: 'c1', ...kit.ACL, closedAtMs: 1 }, 'cases/c1/signups/p6': signupDoc('leader', 'p6') }, () => changeNow(P, 'cases/c1', { closedAtMs: { nullValue: null } })],
+]) {
+  test(`保險資料：查到之後、刪之前${name}，就不刪`, async () => {
+    await expiry('p6', lastYear(-100));
+    await k.put(setup);
+    let changed = false;
+    run(dailyGas(day(0), { sent: [], fetch: (c) => {
+      if (!changed && c.kind === 'beginTransaction') {
+        changed = true;
+        change();
+      }
+      return emulator(c);
+    } }));
+    assert.ok(changed);
+    assert.equal(await three('p6'), 3);
+  });
+}
+
+test('刪到一半出錯再重試：同一天合計還是最多 20 人；失敗的交易會收尾', async () => {
+  const docs = {};
+  for (let i = 0; i < 30; i++) {
+    docs[`peoplePrivate/x${i}`] = { ...kit.privOf('p1'), expiry: lastYear(-50) };
+    docs[`insurance/x${i}`] = insuranceOf('admin');
+  }
+  await k.put(docs);
+  await expiry('p6', day(300));
+  let n = 0;
+  const g = dailyGas(day(0), { sent: [], fetch: (c) => (c.kind === 'commit' && c.body.transaction && ++n === 11 ? { status: 500, text: '{}' } : emulator(c)) });
+  for (let i = 0; i < 3; i++) run(g);
+  assert.ok(g.calls.some((c) => c.kind === 'rollback'));
+  assert.equal((await all('insurance')).filter((d) => d.id.startsWith('x')).length, 10);
+});
+
 // ---------- 個別加入者的聯絡資料 ----------
 
 const added = (pid, x = {}) => ({ [`cases/c1/signups/${pid}`]: signupDoc('leader', pid, { kind: 'added', reason: '虛構原因', ...x }) });

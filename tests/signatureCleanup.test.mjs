@@ -56,3 +56,9 @@ test('不是管理員、離線：不刪並說明原因', async () => {
   await assert.rejects(purgeSignatures(), /管理員/);
   assert.equal(rest.commits.length, 0);
 });
+
+test('案件已經刪除的圖檔也要刪', async () => {
+  remote.set('signatureImages/gone1_p1_1', { caseId: 'gone1', image: 'data:image/png;base64,AAAA' });
+  assert.equal(await purgeSignatures(), 2);
+  assert.deepEqual(remote.ids('signatureImages'), ['open1_p1_2']);
+});

@@ -323,8 +323,8 @@ function get_(paths, more = {}) {
   return names.map((n) => got[n]);
 }
 
-function query_(structuredQuery, parent) {
-  const rows = read_('runQuery', { structuredQuery }, parent);
+function query_(structuredQuery, parent, transaction) {
+  const rows = read_('runQuery', { structuredQuery, ...(transaction ? { transaction } : {}) }, parent);
   const readTime = rows.map((r) => r.readTime).filter(Boolean).pop(); // 查不到任何資料時也會有
   if (!readTime) throw new Error('資料庫的回應不完整');
   return { docs: rows.filter((r) => r.document).map((r) => doc_(r.document)), readTime };

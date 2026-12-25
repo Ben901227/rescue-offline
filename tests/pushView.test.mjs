@@ -39,3 +39,8 @@ test('還沒完成：10 分鐘內是發送中，之後提醒改用 LINE；過期
   for (const status of ['expired', 'skipped', 'unknown-status']) assert.match(jobView({ status, at: now }, now).text, /LINE/);
   assert.equal(jobView(null, now), null);
 });
+
+test('發到一半停止（例如召集取消）：要說已經有幾支收到，不能說沒有發出', () => {
+  for (const status of ['skipped', 'expired']) assert.deepEqual(jobView({ status, at: now, sent: 3, failed: 1 }, now), { text: '已通知 3 支手機，其他的沒有發出，請用 LINE 通知', tone: 'warn' });
+  assert.match(jobView({ status: 'skipped', at: now, sent: 0, unknown: 2 }, now).text, /不確定/);
+});

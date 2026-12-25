@@ -105,6 +105,27 @@ export function readSensitive(path, { ms = 10000, uid } = {}) {
   }, 'offline');
 }
 
+// 列出一個集合的全部文件，只讀 fields 這些欄位，回傳 [{ id, data }]
+export function listSensitive(collectionId, fields, { ms = 20000, uid } = {}) {
+  return limited(ms, async (signal, sent) => {
+    const url = `https://firestore.googleapis.com/v1/${rootName()}:runQuery`;
+    const body = JSON.stringify({ structuredQuery: { from: [{ collectionId }], select: { fields: fields.map((f) => ({ fieldPath: quoted(f) })) } } });
+    const res = await request(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }, uid, signal, sent);
+    if (res.status === 401 || res.status === 403) fail('denied');
+    if (!res.ok) fail('server', isBusy(res.status));
+    let rows;
+    try {
+      rows = await res.json();
+    } catch (e) {
+      fail(e instanceof SyntaxError ? 'server' : 'offline');
+    }
+    sameUser(sent.uid);
+    // 可能回了 200 才在中途出錯；漏看會把「沒讀到」當成「沒有」
+    if (!Array.isArray(rows) || !rows.some((r) => r.readTime) || rows.some((r) => r.error)) fail('server');
+    return rows.filter((r) => r.document).map((r) => ({ id: r.document.name.split('/').pop(), data: decodeFields(r.document.fields) }));
+  }, 'offline');
+}
+
 const quoted = (k) => (/^[A-Za-z_]\w*$/.test(k) ? k : `\`${k.replace(/[\\`]/g, '\\$&')}\``);
 
 // 一筆寫入。只動 set、serverTime、remove 列出的最上層欄位，其他欄位保留；文件不存在就新增

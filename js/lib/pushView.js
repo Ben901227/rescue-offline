@@ -18,6 +18,11 @@ export function jobView(job, now = Date.now()) {
     const at = ms(job.at);
     return at !== null && now - at >= LATE ? { text: `通知可能沒有發出，${USE_LINE}`, tone: 'warn' } : { text: '通知發送中…', tone: 'muted' };
   }
+  // 發到一半才停（召集取消、太久沒發完）：有人已經收到了，不能說沒有發出
+  if (job.status !== 'done' && (job.sent || job.unknown)) {
+    const got = job.sent ? `已通知 ${job.sent} 支手機` : `${job.unknown} 支不確定有沒有收到`;
+    return { text: `${got}，其他的沒有發出，${USE_LINE}`, tone: 'warn' };
+  }
   if (job.status !== 'done') return { text: `通知沒有發出，${USE_LINE}`, tone: 'warn' };
   const { sent = 0, failed = 0, unknown = 0 } = job;
   if (!sent && !failed && !unknown) return { text: `要通知的人都還沒有人開啟通知，${USE_LINE}`, tone: 'warn' };

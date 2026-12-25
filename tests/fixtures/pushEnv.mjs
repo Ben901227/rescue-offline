@@ -3,7 +3,7 @@
 import { registerHooks } from 'node:module';
 
 export const phone = {};
-export const resetPhone = () => Object.assign(phone, { fid: 'F'.repeat(22), permission: 'default', answer: 'granted', asked: 0, subscribed: false, stored: false, log: [], failRegister: false, loads: phone.loads || 0 });
+export const resetPhone = () => Object.assign(phone, { fid: 'F'.repeat(22), permission: 'default', answer: 'granted', asked: 0, subscribed: false, stored: false, log: [], failRegister: false, failUnregister: false, loads: phone.loads || 0 });
 resetPhone();
 
 registerHooks({
@@ -25,3 +25,14 @@ const set = (o, k, v) => Object.defineProperty(o, k, { value: v, configurable: t
 set(globalThis, 'Notification', { get permission() { return phone.permission; }, requestPermission: async () => { phone.asked++; phone.permission = phone.answer; return phone.permission; } });
 set(globalThis, 'PushManager', class {});
 set(navigator, 'serviceWorker', { ready: Promise.resolve(registration), addEventListener: (n, fn) => n === 'message' && heard.push(fn) });
+
+// 推播套件自己的紀錄（7 天內登記過就不再訂閱）。只做 js/push.js 用到的：打開、清空
+const asked = (result) => { const r = { result }; queueMicrotask(() => r.onsuccess?.()); return r; };
+set(globalThis, 'indexedDB', { open: (name) => asked({
+  close() {},
+  transaction: () => {
+    const tx = { objectStore: () => ({ clear: () => { if (name === 'firebase-messaging-database') phone.stored = false; } }) };
+    queueMicrotask(() => tx.oncomplete?.());
+    return tx;
+  },
+}) });

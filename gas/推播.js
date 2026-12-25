@@ -5,10 +5,12 @@
 // 指令碼屬性：
 //   OWNER_EMAIL    第一位管理員的 Gmail（寫在 firestore.rules、不在名單裡的那位），部署時自己填；沒填就只通知名單上的管理員
 //   DAILY          每日工作做到哪裡（程式自己寫）
+//   PUSH_WAIT      沒有發送權限時，這個時間以前先不再試（程式自己寫，重新執行 setup 就清掉）
 
 const BATCH = 50; // 一次最多發幾支手機
 const SEND_TRIES = 3;
 const DAY_MS = 86400000;
+const BLOCKED_MS = 15 * 60 * 1000; // 沒有發送權限時隔多久再試，不然每次都白讀名單，會用完資料庫的免費額度
 const JOB_MS = DAY_MS; // 超過一天的通知不補發
 const URGENT = ['call', 'cancel', 'change']; // 先發的順序
 const PURGE_LIMIT = 20; // 一天最多刪幾個人的保險資料，算錯時不會一次全刪
@@ -30,19 +32,28 @@ const twDay_ = (ms) => new Date(ms + 8 * 3600000).toISOString().slice(0, 10);
 // 一次執行會呼叫兩次：一開始先發召集，最後再發這次新產生的。
 // memo 是兩次共用的：stuck 是這次已經試過、要等下次的；blocked 代表沒有發送權限，不用再試
 function sendPending_(run, stopAt, memo) {
-  if (memo.blocked) return;
+  if (memo.blocked || Date.now() < Number(PropertiesService.getScriptProperties().getProperty('PUSH_WAIT'))) return;
   const { docs, readTime } = query_({
     from: [{ collectionId: 'pushJobs' }],
     where: where_('status', 'IN', encodeValue(['pending', 'sending'])),
     limit: 300,
   });
   const rank = (d) => (URGENT.includes(d.data.type) ? URGENT.indexOf(d.data.type) : URGENT.length);
+  // 同一個案件連續改了幾次集合資訊：文字都取最新的，只發最後一則
+  const newest = {};
+  const isChange = (d) => d.data.type === 'change' && okId_(d.data.caseId);
+  docs.filter(isChange).forEach((d) => {
+    const other = newest[d.data.caseId];
+    if (!other || Date.parse(d.data.at) > Date.parse(other.data.at)) newest[d.data.caseId] = d;
+  });
+  const outdated = (d) => isChange(d) && newest[d.data.caseId] !== d;
   docs.filter((d) => !memo.stuck.includes(d.id))
     .sort((a, b) => rank(a) - rank(b) || Date.parse(a.data.at) - Date.parse(b.data.at))
     .forEach((job) => {
       if (memo.blocked || Date.now() > stopAt) return;
       try {
-        sendJob_(job, Date.parse(readTime) - Date.parse(job.data.at) > JOB_MS, stopAt, memo);
+        const drop = outdated(job) ? 'skipped' : Date.parse(readTime) - Date.parse(job.data.at) > JOB_MS ? 'expired' : '';
+        sendJob_(job, drop, stopAt, memo);
       } catch (e) {
         memo.stuck.push(job.id);
         run.failed++;
@@ -54,7 +65,8 @@ function sendPending_(run, stopAt, memo) {
 // 發送進度存在 pushRuns：帶隊官讀得到 pushJobs，手機編號不能放在那裡。規則沒有開放 pushRuns，只有後端讀得到。
 //   left    還沒發的手機 [{ fid, email, tries }]
 //   flying  正在發的那一批。發之前先記下來；下次看到它還在，代表中途斷掉、不知道有沒有發出去，不再重發
-function sendJob_(job, expired, stopAt, memo) {
+// drop：不用再發，直接記成這個狀態
+function sendJob_(job, drop, stopAt, memo) {
   const [saved] = get_([`pushRuns/${job.id}`]);
   let progress = saved;
   const state = { left: [], flying: [], sent: 0, failed: 0, unknown: 0, ...(saved ? saved.data : {}) };
@@ -72,16 +84,18 @@ function sendJob_(job, expired, stopAt, memo) {
     must_([{ update: { name: progress.name, fields: encodeFields(state) } }]);
   };
 
-  if (expired) return finish('expired');
+  if (drop) return finish(drop);
   const plan = plan_(job.data, memo); // 每次都重新判斷：發到一半召集取消了，就不再發下去
   if (!plan) return finish('skipped');
   if (!saved) {
-    state.left = devices_(memo).filter((d) => plan.emails.includes(d.email)).map((d) => ({ ...d, tries: 0 }));
+    state.left = devicesOf_(plan.emails, memo).map((d) => ({ ...d, tries: 0 }));
     if (!state.left.length) return finish('done');
     progress = newDoc_(`pushRuns/${job.id}`);
     must_([update_(progress, state), update_(job, { status: 'sending' })]);
     // 上面改過這份文件，之後要用新的更新時間比對
     [job] = get_([`pushJobs/${job.id}`]);
+  } else {
+    state.left = state.left.filter((d) => plan.emails.includes(d.email)); // 上次之後被移除的人不再發
   }
 
   const { title, body, url } = plan.text;
@@ -99,16 +113,21 @@ function sendJob_(job, expired, stopAt, memo) {
     save();
     const gone = [];
     const waiting = [];
-    push_(batch.map((d) => ({ message: { fid: d.fid, data, webpush: { headers: { Urgency: 'high', TTL: String(JOB_MS / 1000) } } } }))).forEach(({ code, error }, i) => {
+    const replies = push_(batch.map((d) => ({ message: { fid: d.fid, data, webpush: { headers: { Urgency: 'high', TTL: String(JOB_MS / 1000) } } } })));
+    // 401、403 而且沒有單支手機的錯誤代碼：這則通知還沒有任何人收到，才當成整個專案沒有權限
+    const refused = ({ code, error }) => (code === 401 || code === 403) && !error.startsWith('THIRD_PARTY_');
+    const anySent = state.sent > 0 || replies.some((r) => r.code === 200);
+    replies.forEach((reply, i) => {
+      const { code, error } = reply;
       const { fid, email, tries, doc } = batch[i];
       if (code === 200) state.sent++;
       else if (error === 'UNREGISTERED' || error === 'SENDER_ID_MISMATCH') {
         state.failed++;
         gone.push(doc);
-      } else if (code === 401 || code === 403) {
+      } else if (refused(reply) && !anySent) {
         memo.blocked = code;
         waiting.push({ fid, email, tries }); // 是設定的問題，不算這支手機失敗
-      } else if ((code === 429 || code >= 500) && tries + 1 < SEND_TRIES) again.push({ fid, email, tries: tries + 1 });
+      } else if ((code === 429 || code >= 500 || refused(reply)) && tries + 1 < SEND_TRIES) again.push({ fid, email, tries: tries + 1 });
       else state.failed++;
     });
     state.flying = [];
@@ -116,7 +135,10 @@ function sendJob_(job, expired, stopAt, memo) {
     save();
     // 已經失效的手機刪掉登記；剛好重新登記過就不刪
     gone.forEach((d) => commit_([{ delete: d.name, currentDocument: { updateTime: d.updateTime } }]));
-    if (memo.blocked) throw new Error(`沒有發送的權限，發送服務回應 ${memo.blocked}`);
+    if (memo.blocked) {
+      PropertiesService.getScriptProperties().setProperty('PUSH_WAIT', Date.now() + BLOCKED_MS);
+      throw new Error(`沒有發送的權限，發送服務回應 ${memo.blocked}，15 分鐘後再試`);
+    }
   }
   if (!again.length) return finish('done');
   memo.stuck.push(job.id);
@@ -128,9 +150,8 @@ const must_ = (writes) => {
 
 // 這則通知要給誰、寫什麼。不該發就回傳 null
 function plan_({ type, caseId, personId, count }, memo) {
-  const members = members_(memo);
-  const people = (pids) => members.filter((m) => pids.includes(m.pid)).map((m) => m.email);
-  const admins = () => [...members.filter((m) => m.role === 'admin').map((m) => m.email), ...owner_()];
+  const people = (pids) => membersBy_('personId', pids.filter(okId_)).map((m) => m.email);
+  const admins = () => [...membersBy_('role', ['admin']).map((m) => m.email), ...owner_()];
   if (type === 'bind') return { emails: admins(), text: pushText(type, null) };
   if (type === 'cleanup') return { emails: admins(), text: { title: '過期的保險資料還沒刪完', body: `還有 ${Number(count) || 0} 人，明天會繼續刪除`, url: '#/admin' } };
   if (type === 'extend' || type === 'expiring') return okId_(personId) ? { emails: people([personId]), text: pushText(type, null) } : null;
@@ -143,9 +164,9 @@ function plan_({ type, caseId, personId, count }, memo) {
   if (type === 'call') {
     if (n.status !== 'open') return null;
     const audience = Array.isArray(n.audience) ? n.audience : [];
-    const valid = members.filter((m) => m.valid);
-    if (n.drill) return to(valid.filter((m) => audience.includes(m.pid)).map((m) => m.email));
-    return to([...valid.map((m) => m.email), ...owner_()]);
+    const valid = (list) => list.filter((m) => m.valid).map((m) => m.email);
+    if (n.drill) return to(valid(membersBy_('personId', audience.filter(okId_))));
+    return to([...valid(members_(memo)), ...owner_()]);
   }
   if (type === 'change' || type === 'cancel') {
     if (n.status !== (type === 'change' ? 'open' : 'cancelled')) return null;
@@ -160,18 +181,28 @@ function plan_({ type, caseId, personId, count }, memo) {
 
 // 名單上的搜救員（學員不算）。valid：幹部以上，或效期還沒過
 function members_(memo) {
-  memo.members = memo.members || query_({ from: [{ collectionId: 'members' }] }).docs
-    .filter((d) => ['admin', 'staff', 'member'].includes(d.data.role))
-    .map(({ id, data }) => ({ email: id, role: data.role, pid: data.personId || null, valid: data.role !== 'member' || Date.parse(data.validUntil) > Date.now() }));
+  memo.members = memo.members || toMembers_(query_({ from: [{ collectionId: 'members' }] }).docs);
   return memo.members;
+}
+const toMembers_ = (docs) => docs
+  .filter((d) => ['admin', 'staff', 'member'].includes(d.data.role))
+  .map(({ id, data }) => ({ email: id, role: data.role, pid: data.personId || null, valid: data.role !== 'member' || Date.parse(data.validUntil) > Date.now() }));
+
+// 只通知少數人時用查的，不讀整份，節省資料庫的免費額度。一次最多查 30 個
+const chunks_ = (list, n = 30) => Array.from({ length: Math.ceil(list.length / n) }, (_, i) => list.slice(i * n, i * n + n));
+const membersBy_ = (field, values) => toMembers_(chunks_([...new Set(values)]).flatMap((some) => query_({ from: [{ collectionId: 'members' }], where: where_(field, 'IN', encodeValue(some)) }).docs));
+
+function devicesOf_(emails, memo) {
+  const list = [...new Set(emails)];
+  if (memo.devices || list.length > 60) return devices_(memo).filter((d) => list.includes(d.email));
+  return toDevices_(chunks_(list).flatMap((some) => query_({ from: [{ collectionId: 'devices' }], where: where_('email', 'IN', encodeValue(some)), select: { fields: [{ fieldPath: 'email' }] } }).docs));
 }
 
 function devices_(memo) {
-  memo.devices = memo.devices || query_({ from: [{ collectionId: 'devices' }], select: { fields: [{ fieldPath: 'email' }] } }).docs
-    .map((d) => ({ fid: d.id, email: emailOf_(d.data.email) }))
-    .filter((d) => d.email && okFid_(d.fid));
+  memo.devices = memo.devices || toDevices_(query_({ from: [{ collectionId: 'devices' }], select: { fields: [{ fieldPath: 'email' }] } }).docs);
   return memo.devices;
 }
+const toDevices_ = (docs) => docs.map((d) => ({ fid: d.id, email: emailOf_(d.data.email) })).filter((d) => d.email && okFid_(d.fid));
 
 function owner_() {
   const email = emailOf_(PropertiesService.getScriptProperties().getProperty('OWNER_EMAIL'));
@@ -213,6 +244,8 @@ function push_(messages) {
 function checkPush_() {
   const [{ code }] = push_([{ validate_only: true, message: { fid: 'setup-check-only-00000', data: { title: 'check' } } }]);
   if (![200, 400, 404].includes(code)) throw new Error(`還不能發通知，發送服務回應 ${code}。請確認 Firebase Cloud Messaging API 已啟用，並重新授權`);
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('PUSH_WAIT')) props.setProperty('PUSH_WAIT', '0');
 }
 
 // 後端自己產生的通知。編號固定，已經有同一則就不再產生
@@ -275,6 +308,7 @@ function dailyJobs_(run, stopAt, memo) {
   }
   if (!state.left.length || state.tries >= DAILY_TRIES || Date.now() > stopAt) return;
   const save = () => props.setProperty('DAILY', JSON.stringify(state));
+  memo.daily = { state, save };
   state.tries++; // 先記下來，做到一半被中斷也算一次
   save();
   let paused = false;
@@ -313,32 +347,43 @@ function notifyExpiry_(run, stopAt, memo) {
   });
 }
 
-const cases_ = () => query_({ from: [{ collectionId: 'cases' }], select: { fields: [{ fieldPath: 'closedAtMs' }] } }).docs;
+// 還沒結案的案件編號。transaction：在交易裡重新確認時傳入
+const openCases_ = (transaction) => query_({ from: [{ collectionId: 'cases' }], select: { fields: [{ fieldPath: 'closedAtMs' }] } }, '', transaction).docs.filter((c) => !c.data.closedAtMs).map((c) => c.id);
 
 // 效期過了滿一年，刪掉保險資料。沒有效期的不刪（可能是還沒匯入）；還在沒結案的召集裡的，保險還要用，也先不刪
-function purgeInsurance_(run, stopAt) {
+function purgeInsurance_(run, stopAt, memo) {
   const today = twDay_(Date.now());
   const due = (priv) => !!priv && dayIndex(priv.data.expiry) !== null && today > addYears(priv.data.expiry, 1);
   const have = query_({ from: [{ collectionId: 'insurance' }], select: { fields: [{ fieldPath: '__name__' }] } }).docs.map((d) => d.id);
   let pids = query_({ from: [{ collectionId: 'peoplePrivate' }], where: where_('expiry', 'LESS_THAN', encodeValue(today)), select: { fields: [{ fieldPath: 'expiry' }] } }).docs
     .filter((d) => due(d) && have.includes(d.id)).map((d) => d.id);
   if (!pids.length) return true;
-  const open = cases_().filter((c) => !c.data.closedAtMs);
-  open.forEach((c) => {
+  openCases_().forEach((caseId) => {
     if (!pids.length) return;
-    const signups = get_(pids.map((pid) => `cases/${c.id}/signups/${pid}`));
+    const signups = get_(pids.map((pid) => `cases/${caseId}/signups/${pid}`));
     pids = pids.filter((_, i) => !signups[i] || !inUse_(signups[i].data));
   });
 
+  // 今天刪過幾人記在 DAILY，中途出錯再試時才不會重新算起
+  const { state, save } = memo.daily;
   let purged = 0;
-  for (const pid of pids.slice(0, PURGE_LIMIT)) {
+  for (const pid of pids.slice(0, Math.max(0, PURGE_LIMIT - (state.purged || 0)))) {
     if (Date.now() > stopAt) break;
     const paths = [`peoplePrivate/${pid}`, `insurance/${pid}`];
-    const gone = atomic_(paths, ([priv, insurance]) => (!due(priv) || !insurance ? [] : [
-      ...['insurance', 'insuranceMine', 'insuranceStatus'].map((c) => ({ delete: name_(`${c}/${pid}`) })),
-      update_(newDoc_(`audit/${Utilities.getUuid()}`), { by: 'backend', action: 'insurance.expire', target: pid, detail: { expiry: priv.data.expiry } }, { stamps: ['at'] }),
-    ]));
-    if (gone) purged++;
+    const gone = atomic_(paths, ([priv, insurance], transaction) => {
+      if (!due(priv) || !insurance) return [];
+      // 刪了救不回來：再確認一次沒有剛被加入召集、案件沒有剛重新開案
+      const open = openCases_(transaction);
+      if (open.length && get_(open.map((c) => `cases/${c}/signups/${pid}`), { transaction }).some((s) => s && inUse_(s.data))) return [];
+      return [
+        ...['insurance', 'insuranceMine', 'insuranceStatus'].map((c) => ({ delete: name_(`${c}/${pid}`) })),
+        update_(newDoc_(`audit/${Utilities.getUuid()}`), { by: 'backend', action: 'insurance.expire', target: pid, detail: { expiry: priv.data.expiry } }, { stamps: ['at'] }),
+      ];
+    });
+    if (!gone) continue;
+    purged++;
+    state.purged = (state.purged || 0) + 1;
+    save();
   }
   if (purged) {
     run.purged = purged;
@@ -353,7 +398,7 @@ function purgeInsurance_(run, stopAt) {
 function purgeSignatures_(run, stopAt) {
   const images = query_({ from: [{ collectionId: 'signatureImages' }], select: { fields: [{ fieldPath: 'caseId' }] } }).docs.filter((d) => okId_(d.data.caseId));
   if (!images.length) return true;
-  const open = cases_().filter((c) => !c.data.closedAtMs).map((c) => c.id);
+  const open = openCases_();
   for (const d of images.filter((i) => !open.includes(i.data.caseId))) {
     if (Date.now() > stopAt) return false;
     // 刪之前再確認一次，可能剛好重新開案
@@ -369,15 +414,15 @@ function purgeSignatures_(run, stopAt) {
 function atomic_(paths, work, fields) {
   return retry_(() => {
     const { transaction } = read_('beginTransaction', { options: { readWrite: {} } });
-    let writes = [];
-    let ok = false;
+    let ended = false;
     try {
-      writes = work(get_(paths, { transaction, ...(fields ? { mask: { fieldPaths: fields } } : {}) }));
-      ok = writes.length > 0;
+      const writes = work(get_(paths, { transaction, ...(fields ? { mask: { fieldPaths: fields } } : {}) }), transaction);
+      if (!writes.length) return false;
+      const ok = commit_(writes, transaction);
+      ended = true; // 寫好了，或因為資料有人改過而被取消，交易都已經結束
+      return ok ? true : RETRY;
     } finally {
-      if (!ok) api_('rollback', { transaction });
+      if (!ended) api_('rollback', { transaction }); // 不收尾的話，讀過的資料會被鎖住一陣子
     }
-    if (!ok) return false;
-    return commit_(writes, transaction) ? true : RETRY;
   });
 }
