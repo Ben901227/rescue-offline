@@ -112,3 +112,16 @@ test('案件目錄的召集：召集中的在前；結束報名的只留給有�
   assert.deepEqual(boardNotices(list, { today: D[0], closed: new Set(['closed']), mine }).map((x) => x.id), ['open', 'mine', 'off']);
   assert.deepEqual(boardNotices(null, { today: D[0] }), []);
 });
+
+test('leakErrors：第幾梯和給大家的說明也不能寫失蹤者姓名、電話、座標', () => {
+  for (const info of ['協尋王大明', '有問題打 0912-345-678', '23.12345, 121.12345']) assert.ok(leakErrors({ info }, '王大明').info, info);
+  assert.ok(leakErrors({ batch: '王大明第二梯' }, '王大明').batch);
+  assert.deepEqual(leakErrors({ batch: '第二梯', info: '請帶兩天溪谷裝備\n7:30 集合' }, '王大明'), {});
+});
+
+test('新召集先帶入給大家的說明，內容本身合格', () => {
+  const { info } = newNotice({ meta: { name: '示範山' } }, '2030-01-01');
+  assert.match(info, /離線地圖/);
+  assert.deepEqual(leakErrors({ info }), {});
+  assert.ok(info.length <= 300);
+});

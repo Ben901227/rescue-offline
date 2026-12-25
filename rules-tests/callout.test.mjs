@@ -617,16 +617,22 @@ test('要全程參加：本人報名、改報名要包含每一天；沒有勾�
 test('notices：每一欄都填滿也不會超過規則的運算上限', async () => {
   const group = { need: 999, note: '說'.repeat(200) };
   const full = {
-    title: '案'.repeat(60), area: '區'.repeat(60), meetPlace: '地'.repeat(100), mapUrl: `https://www.google.com.tw/maps/${'a'.repeat(460)}`, whole: true,
+    title: '案'.repeat(60), area: '區'.repeat(60), meetPlace: '地'.repeat(100), mapUrl: `https://www.google.com.tw/maps/${'a'.repeat(460)}`, whole: true, batch: '梯'.repeat(20), info: '說'.repeat(300),
     groups: { field: group, support: group, drone: group }, leaderNames: Array.from({ length: 20 }, (_, i) => `虛構${i}`), capDays: 30,
   };
   const drill = { drill: true, audience: Array.from({ length: 200 }, (_, i) => `p${i}`) };
   for (const [who, x] of [['leader', {}], ['staff', drill], ['admin', drill]]) {
     await k.put({ 'notices/c1': noticeOf(who, { status: 'draft', ...x }) });
     const up = (rev, y) => [['update', 'notices/c1', { ...full, ...x, rev, updatedAt: now(), by: mail(who), ...y }]];
+    for (const y of [{ batch: '梯'.repeat(21) }, { info: '說'.repeat(301) }, { info: 5 }]) await no(who, up(2, y));
     await ok(who, up(2, {}));
     await ok(who, up(3, { status: 'open' }));
     await ok(who, up(4, { area: '另一區' }));
     await ok(who, up(5, { status: 'cancelled', cancelReason: '原'.repeat(200) }));
+    // 一次做最多事：一般草稿改成演練並發送、直接新增並發送
+    await k.put({ 'notices/c1': noticeOf(who, { status: 'draft' }) });
+    await ok(who, up(2, { status: 'open' }));
+    for (const c of ['c4', 'c5', 'c6']) await k.put({ [`cases/${c}`]: { id: c, ...ACL } });
+    await ok(who, [['set', `notices/${who === 'leader' ? 'c4' : who === 'staff' ? 'c5' : 'c6'}`, noticeOf(who, { ...full, ...x })]]);
   }
 });

@@ -288,8 +288,9 @@ service cloud.firestore {
 
     // 日期是 YYYY-MM-DD 的台灣日期。不存在的日期轉換時會出錯，等於拒絕
     function isDay(s) { return s is string && s.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'); }
+    function utcDay(s) { return timestamp.date(int(s[0:4]), int(s[5:7]), int(s[8:10])); }
     // 那一天的台灣 00:00
-    function dayStart(s) { return timestamp.date(int(s[0:4]), int(s[5:7]), int(s[8:10])) - duration.value(8, 'h'); }
+    function dayStart(s) { return utcDay(s) - duration.value(8, 'h'); }
     // 用逗號接起來的 n 個日期，每一個都真的存在。長度也要對，不然一格裡塞兩天也會過
     function realDays(joined, n) {
       let beforeLeap = joined.split('-02-29')[0]; // 2 月 29 日前面 4 個字是年
@@ -325,8 +326,9 @@ service cloud.firestore {
       // 欄位是固定的：失蹤者資料、金額放不進來。草稿可以不完整，發送出去的一定要完整
       function okNotice(d) {
         return d.keys().hasOnly(['title', 'area', 'meetAt', 'meetPlace', 'mapUrl', 'startDate', 'endDate', 'category', 'groups', 'capDays', 'leaderNames',
-            'whole', 'audience', 'drill', 'status', 'cancelReason', 'approved', 'last', 'rev', 'updatedAt', 'by'])
+            'whole', 'batch', 'info', 'audience', 'drill', 'status', 'cancelReason', 'approved', 'last', 'rev', 'updatedAt', 'by'])
           && stamped(d) && text(d.get('cancelReason', ''), 0, 200) && okMap(d.get('mapUrl', '')) && d.get('whole', false) is bool
+          && text(d.get('batch', ''), 0, 20) && text(d.get('info', ''), 0, 300)
           && d.audience is list && d.audience.size() <= 200
           && (d.drill == true ? d.audience.size() > 0 && !('all' in d.audience) : d.drill == false && d.audience == ['all'])
           // approved 不在這裡檢查：新增時一定是 0，改內容時一定和原本相同（okChange），多檢查會超過運算上限
@@ -353,9 +355,10 @@ service cloud.firestore {
       }
       // 和 js/lib/callout.js 的 noticeErrors 相同
       function complete(d) {
-        let from = dayStart(d.startDate);
-        let to = dayStart(d.endDate);
-        let meet = dayStart(d.meetAt[0:10]);
+        // 只比前後，不用換成台灣時間，省下運算
+        let from = utcDay(d.startDate);
+        let to = utcDay(d.endDate);
+        let meet = utcDay(d.meetAt[0:10]);
         return text(d.title, 1, 60) && text(d.area, 1, 60) && text(d.meetPlace, 1, 100)
           && d.category in ['mission', 'official'] && count(d.capDays) && d.leaderNames.size() > 0
           && isDay(d.startDate) && isDay(d.endDate) && to >= from && to - from < duration.value(30, 'd')
@@ -386,7 +389,7 @@ service cloud.firestore {
       function okChange(d, b) {
         return d.rev == b.rev + 1 && d.approved == b.approved && sameLast(d, b)
           && (b.status == 'draft'
-            ? d.status in ['draft', 'open'] && (!d.drill || b.drill || isStaff())
+            ? d.status in ['draft', 'open'] && (!d.drill || b.drill || isOwner() || me().role in ['admin', 'staff'])
             : d.status != 'draft' && (b.status != 'cancelled' || d.status == 'cancelled') && d.drill == b.drill && d.audience == b.audience);
       }
       // 本人取消已核准的報名：只能把自己那一組的人數減一

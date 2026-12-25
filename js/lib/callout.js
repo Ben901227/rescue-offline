@@ -7,6 +7,8 @@ export const GROUPS = { field: '現場', support: '後勤', drone: '空拍' };
 const CALLOUT_DAYS = 30; // 召集期間最多幾天
 const TEXT_LIMITS = { title: 60, area: 60, meetPlace: 100 };
 const NOTE_LIMIT = 200;
+const BATCH_LIMIT = 20;
+const INFO_LIMIT = 300;
 
 const isCount = (n) => Number.isInteger(n) && n >= 0;
 // 去掉換行與多餘空白；不是文字就當成空的
@@ -49,6 +51,9 @@ const MAP_URL = /^https:\/\/(maps\.app\.goo\.gl|goo\.gl\/maps|maps\.google\.com(
 const MAP_LIMIT = 500;
 export const isMapUrl = (s) => typeof s === 'string' && s.length <= MAP_LIMIT && MAP_URL.test(s);
 
+// 給大家的說明：保留換行，去掉每行多餘的空白和空行
+export const infoOf = (s) => (typeof s === 'string' ? s.split(/\r?\n/).map(oneLine).filter(Boolean).join('\n') : '');
+
 function groupsError(groups) {
   const list = Object.entries(groups || {});
   if (list.some(([g, v]) => !Object.hasOwn(GROUPS, g) || !isCount(v?.need))) return '名額要填 0 以上的整數';
@@ -67,6 +72,8 @@ export function noticeErrors(notice) {
     if (!s) errors[k] = `請填${label[k]}`;
     else if (s.length > max) errors[k] = `${label[k]}最多 ${max} 字`;
   }
+  if (oneLine(n.batch).length > BATCH_LIMIT) errors.batch = `第幾梯最多 ${BATCH_LIMIT} 字`;
+  if (infoOf(n.info).length > INFO_LIMIT) errors.info = `說明最多 ${INFO_LIMIT} 字`;
   if (n.mapUrl && !isMapUrl(n.mapUrl)) errors.mapUrl = n.mapUrl.length > MAP_LIMIT ? '網址太長，請在 Google 地圖按「分享」再複製' : '只能貼 Google 地圖的網址';
   if (dayIndex(n.startDate) === null) errors.startDate = '請選開始日期';
   if (dayIndex(n.endDate) === null) errors.endDate = '請選結束日期';
@@ -173,9 +180,10 @@ export function lineText(notice, url) {
     ['帶隊官', (notice.leaderNames || []).map(oneLine).filter(Boolean).join('、')],
   ];
   return [
-    `${drillMark(notice)}【任務召集】${[oneLine(notice.title), trip && `預計${trip}`, '可以出勤的夥伴請報名！'].filter(Boolean).join('，')}`,
+    `${drillMark(notice)}【任務召集】${[[oneLine(notice.title), oneLine(notice.batch)].filter(Boolean).join(' '), trip && `預計${trip}`, '可以出勤的夥伴請報名！'].filter(Boolean).join('，')}`,
     ...rows.filter(([, v]) => v).map(([k, v]) => `${k}：${v}`),
     ...(needs.length ? ['需要：', ...needs] : []),
+    ...(infoOf(notice.info) ? ['說明：', infoOf(notice.info)] : []),
     `點這裡報名：${url}`,
     '還沒看到「已核准」，請先不要前往集合。',
   ].join('\n');
@@ -185,7 +193,7 @@ export function lineText(notice, url) {
 // url 是 App 內的位置，由 sw.js 接在網站網址後面
 export function pushText(type, notice) {
   const n = notice || {};
-  const about = cutText(n.title, 60) || '任務';
+  const about = [cutText(n.title, 60) || '任務', cutText(n.batch, BATCH_LIMIT)].filter(Boolean).join(' ');
   const meet = ['集合', cutText(meetText(n), 20), cutText(n.meetPlace, 60)].filter(Boolean).join(' ');
   const place = [cutText(n.area, 60), meet].filter(Boolean).join('，');
   const messages = {

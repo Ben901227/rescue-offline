@@ -10,7 +10,7 @@ import { fail, fresh, iso, ref, sendOps, saveMyContact, myPid } from './people.j
 import { submitSignup, isInsured } from './insurance.js';
 import { pokeBackend } from './backend.js';
 import { contactErrors, todayTW } from './lib/roster.js';
-import { GROUPS, mapUrlOf, noticeErrors, canSelfCancel, seat } from './lib/callout.js';
+import { GROUPS, infoOf, mapUrlOf, noticeErrors, canSelfCancel, seat } from './lib/callout.js';
 import { extraDates, isActive } from './lib/calloutView.js';
 import { buildRev } from './lib/caseHistory.js';
 import { sameValue } from './lib/caseDiff.js';
@@ -114,10 +114,10 @@ async function change(caseId, what, body, { denied = DENIED, blind = false } = {
 }
 
 // ---------- 召集 ----------
-const LABEL = { title: '案名', area: '大概地區', meetAt: '集合時間', meetPlace: '集合地點', mapUrl: '地圖網址', startDate: '開始日期', endDate: '結束日期', category: '任務類別', capDays: '補貼天數上限', groups: '各組名額', leaderNames: '帶隊官', whole: '要不要全程參加', drill: '演練', audience: '通知對象' };
+const LABEL = { title: '案名', batch: '第幾梯', info: '給大家的說明', area: '大概地區', meetAt: '集合時間', meetPlace: '集合地點', mapUrl: '地圖網址', startDate: '開始日期', endDate: '結束日期', category: '任務類別', capDays: '補貼天數上限', groups: '各組名額', leaderNames: '帶隊官', whole: '要不要全程參加', drill: '演練', audience: '通知對象' };
 // 只拿召集該有的欄位：表單或案件的其他內容不能跟著存進去
 const pickNotice = (n) => ({
-  title: line(n.title), area: line(n.area), meetAt: n.meetAt || '', meetPlace: line(n.meetPlace), mapUrl: mapUrlOf(n.mapUrl), startDate: n.startDate || '', endDate: n.endDate || '', category: n.category || '',
+  title: line(n.title), batch: line(n.batch), info: infoOf(n.info), area: line(n.area), meetAt: n.meetAt || '', meetPlace: line(n.meetPlace), mapUrl: mapUrlOf(n.mapUrl), startDate: n.startDate || '', endDate: n.endDate || '', category: n.category || '',
   capDays: n.capDays ?? null,
   groups: Object.fromEntries(Object.keys(GROUPS).map((g) => [g, { need: n.groups?.[g]?.need ?? 0, note: line(n.groups?.[g]?.note) }])),
   leaderNames: (n.leaderNames || []).map(line).filter(Boolean),
@@ -126,7 +126,7 @@ const pickNotice = (n) => ({
 // 草稿可以沒填完，但填了的不能太長或格式不對
 function draftError(n) {
   const errors = noticeErrors(n);
-  return ['title', 'area', 'meetPlace', 'mapUrl'].map((k) => n[k] && errors[k]).find(Boolean) || (n.drill && errors.audience) || (/^(名額|工作)/.test(errors.groups || '') && errors.groups) || (n.capDays !== null && errors.capDays) || '';
+  return ['title', 'batch', 'info', 'area', 'meetPlace', 'mapUrl'].map((k) => n[k] && errors[k]).find(Boolean) || (n.drill && errors.audience) || (/^(名額|工作)/.test(errors.groups || '') && errors.groups) || (n.capDays !== null && errors.capDays) || '';
 }
 // 這次改的欄位疊到雲端最新的上面。base 是打開表單時的內容；別人也改了同一欄就先擋下
 function changedFrom(latest, next, base) {

@@ -265,6 +265,7 @@ export const TOURS = [
       { page: 'notice?id={case}', keep: true, el: '[data-fld="title"]', title: '填任務內容', text: '填案名、大概地區、類別、開始日期和去幾天（例如三天兩夜）。大家要一起上下山，就勾「要全程參加」。全隊都看得到，也會貼到 LINE，<b>不要寫失蹤者的姓名、電話和座標</b>。', side: 'bottom' },
       { keep: true, el: '[data-fld="meetPlace"]', title: '集合時間和地點', text: '地點寫停車場、路標或里程。要給精確位置，就把<b>集合地點</b>的 Google 地圖網址貼在下一格，不要貼失蹤者的位置。' },
       { keep: true, el: '[data-fld="groups"]', title: '各組需要幾人', text: '填現場、後勤、空拍各要幾人，不需要的填 0。後面可以寫這一組要做什麼。' },
+      { keep: true, el: '[data-fld="info"]', title: '給大家的說明', text: '要帶的裝備、有沒有訊號、外地來的人住哪裡，都寫在這裡，也會寫進 LINE 通知。App 會先寫好常用的，可以改或刪掉。', side: 'top' },
       { keep: true, el: '#noSend', title: '先預覽，再發送', text: '按「預覽並發送」，看清楚內容和會通知幾個人，再按「發送召集」。還沒填完可以先存草稿。', side: 'top' },
       { page: 'callout?id={case}', keep: true, el: '[data-act="copy"]', title: '貼到 LINE 群組', text: '發送後按「複製 LINE 通知」，貼到群組。<b>沒有開啟手機通知的人，只能靠這個知道。</b>', side: 'top' },
       { page: 'signups?id={case}', keep: true, el: '.review-list li', title: '審核報名', text: '從召集頁按「審核報名、加入人員」就會到這裡。看過每個人的日期後，按「核准…」或「不採用」。App <b>不會自動核准</b>。' },

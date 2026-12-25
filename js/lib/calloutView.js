@@ -24,18 +24,22 @@ export function leakErrors(notice, subject = '') {
   look('title', notice.title);
   look('area', notice.area);
   look('meetPlace', notice.meetPlace);
+  look('batch', notice.batch);
+  look('info', notice.info);
   for (const g of Object.keys(GROUPS)) if (!errors.groups) look('groups', notice.groups?.[g]?.note);
   return errors;
 }
 
 export const subjectNames = (c) => [c?.subject?.name, c?.subject?.nickname];
 export const leaderNames = (c) => (c?.aclLeaders || []).map((id) => c.aclNames?.[id]).filter(Boolean);
+// 「給大家的說明」先帶入的內容，帶隊官可以改或刪掉。會貼到 LINE，不能有真實案件的內容
+export const DEFAULT_INFO = '請自備個人裝備、頭燈、糧食和飲水。\n山區可能沒有訊號，出發前請先下載離線地圖。\n有問題請聯絡帶隊官。';
 // 還沒有召集時，表單先帶入的內容
 export function newNotice(c, today) {
   const title = c?.meta?.name || '';
   return {
     title: leakErrors({ title }, subjectNames(c)).title ? '' : title.slice(0, 60),
-    area: '', meetAt: '', meetPlace: '', startDate: today, endDate: today, category: '', capDays: null,
+    batch: '', info: DEFAULT_INFO, area: '', meetAt: '', meetPlace: '', startDate: today, endDate: today, category: '', capDays: null,
     groups: Object.fromEntries(Object.keys(GROUPS).map((g) => [g, { need: 0, note: '' }])),
     leaderNames: leaderNames(c), audience: ['all'], drill: false, whole: false,
   };

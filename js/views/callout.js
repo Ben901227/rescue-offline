@@ -29,7 +29,7 @@ export const showCallout = (c) => c?._sync?.source === 'cloud' && (c._sync.root 
 
 const STATUS = { draft: ['草稿', 'muted'], open: ['召集中', ''], cancelled: ['已取消', 'muted'], ended: ['已結束', 'muted'] };
 export const chip = (text, tone = 'muted') => `<span class="chip ${tone}">${esc(text)}</span>`;
-export const noticeChips = (n) => `${chip(...STATUS[n.status])}${n.drill ? ` ${chip('演練', 'warn')}` : ''}`;
+export const noticeChips = (n) => `${chip(...STATUS[n.status])}${n.batch ? ` ${chip(n.batch, 'muted')}` : ''}${n.drill ? ` ${chip('演練', 'warn')}` : ''}`;
 export const seatText = (n, g) => {
   const { need, approved, full, over } = seat(n, g);
   return `需要 ${need} 人，已核准 ${approved} 人 ${over ? chip(`超額 ${approved - need} 人`, 'warn') : full ? chip('額滿', 'muted') : chip(`還缺 ${need - approved} 人`)}`;
@@ -231,6 +231,7 @@ function openDetail(p, app) {
         <dl class="kv" data-tour="meet"><dt>集合時間</dt><dd><b>${esc(meetText(n))}</b></dd><dt>集合地點</dt><dd><b>${esc(n.meetPlace)}</b>${isMapUrl(n.mapUrl) ? `<br><a class="btn small map-link" href="${esc(n.mapUrl)}" target="_blank" rel="noopener noreferrer">在 Google 地圖開啟</a>` : ''}</dd><dt>大概地區</dt><dd>${esc(n.area)}</dd><dt>期間</dt><dd>${periodText(n)}${n.whole ? '<br><b>要全程參加</b>' : ''}</dd>
           <dt>類別</dt><dd>${CATEGORIES[n.category]}</dd><dt>帶隊官</dt><dd>${esc(n.leaderNames.join('、'))}</dd><dt>補貼天數上限</dt><dd>${n.drill || !n.capDays ? '這次沒有補貼' : `${n.capDays} 天`}</dd></dl></section>
       <section class="card"><h2>需要的人</h2><ul class="acl-list">${groupsOf(n).map(({ g, note, seats }) => `<li><span class="acl-name"><b>${GROUPS[g]}</b><br><span class="small">${seats}</span>${note ? `<br><span class="small">工作：${esc(note)}</span>` : ''}</span></li>`).join('')}</ul></section>
+      ${n.info ? `<section class="card"><h2>給大家的說明</h2><p style="white-space:pre-line">${esc(n.info)}</p></section>` : ''}
       ${mineHtml(n)}
       <div data-slot="push"></div>
       <a class="btn" href="#/list">← 回案件目錄</a>`;
@@ -442,7 +443,7 @@ async function openEditor(p, app) {
   const audience = new Set(v.drill ? v.audience : []);
   let dirty = !!kept;
   const closed = isClosed(c);
-  const text = (key, max) => `<input type="text" id="f-${key}" maxlength="${max}" value="${esc(v[key])}" autocomplete="off">`;
+  const text = (key, max) => `<input type="text" id="f-${key}" maxlength="${max}" value="${esc(v[key] || '')}" autocomplete="off">`;
   p.paint(`${title}<p class="muted">${esc(c.meta.name)}${notice ? ` ${noticeChips(notice)}` : ''}</p>
     ${kept ? '<p class="banner note" role="status">上次填到一半、還沒儲存的內容還在。</p>' : ''}
     ${changed ? '<div class="banner note" role="alert"><span><b>別人也改過這次召集。</b>下面是你填的，儲存後會蓋掉對方改的。<br><button type="button" class="btn" id="noTheirs" style="margin-top:8px">改用對方的內容</button></span></div>' : ''}
@@ -452,6 +453,7 @@ async function openEditor(p, app) {
     <form id="noForm" class="stack" novalidate>
       <section class="card"><h2>任務</h2>
         ${fld('title', '案名', text('title', 60), '隊員會看到這個名稱，不要寫失蹤者的姓名')}
+        ${fld('batch', '第幾梯（可不填）', text('batch', 20), '例如「第二梯」')}
         ${fld('area', '大概地區', text('area', 60), '例如「花蓮秀林山區」，不要寫精確座標')}
         ${fld('category', '類別', `<select id="f-category"><option value="">請選擇</option>${['mission', 'official'].map((k) => `<option value="${k}" ${v.category === k ? 'selected' : ''}>${CATEGORIES[k]}</option>`).join('')}</select>`)}
         ${fld('startDate', '開始日期', `<input type="date" id="f-startDate" value="${esc(v.startDate)}">`)}
@@ -466,6 +468,7 @@ async function openEditor(p, app) {
       <section class="card"><h2>需要的人</h2><fieldset class="fld" data-fld="groups"><legend>各組需要幾人</legend><small id="f-groups-hint">不需要的組填 0</small>
         ${Object.entries(GROUPS).map(([g, name]) => `<div class="need-row"><label for="n-${g}">${name}</label><input type="number" id="n-${g}" min="0" max="999" inputmode="numeric" value="${v.groups[g]?.need || 0}"><input type="text" id="w-${g}" maxlength="200" value="${esc(v.groups[g]?.note || '')}" placeholder="工作說明（可不填）" aria-label="${name}的工作說明" autocomplete="off"></div>`).join('')}</fieldset>
         ${fld('capDays', '補貼天數上限', `<input type="number" id="f-capDays" min="0" max="30" inputmode="numeric" value="${v.capDays ?? ''}">`, '每人最多補貼幾天；這次沒有補貼就填 0')}</section>
+      <section class="card"><h2>說明</h2>${fld('info', '給大家的說明（可不填）', '<textarea id="f-info" rows="4" maxlength="300"></textarea>', `${notice ? '' : '已經先寫好常用的，可以直接改或刪掉。'}例如要帶的裝備、有沒有訊號、外地來的人住哪裡。也會寫進 LINE 通知${sent ? '；發送後才改，不會另外通知' : ''}`)}</section>
       ${!sent && isStaff() ? `<section class="card"><h2>演練</h2><div data-fld="audience" class="fld"><label class="check"><input type="checkbox" id="f-drill" ${v.drill ? 'checked' : ''}><span><b>這是演練</b><br><span class="small">只通知下面選的人，不會有積分與補貼</span></span></label>
         <div id="noWho" ${v.drill ? '' : 'hidden'}><label for="noFind" class="small" style="display:block;margin-top:8px"><b>收到通知的人</b>（已選 <span id="noCount">${audience.size}</span> 人）</label><input type="search" id="noFind" placeholder="搜尋姓名或期別" autocomplete="off" style="margin-top:4px"><div id="noPick" class="acl-pick"></div></div></div></section>` : ''}
       <div class="form-msg" aria-live="polite"></div>
@@ -476,6 +479,7 @@ async function openEditor(p, app) {
   const f = p.root.querySelector('#noForm');
   const $ = (k) => f.querySelector(k);
   $('#f-mapUrl').value = v.mapUrl || '';
+  $('#f-info').value = v.info || '';
   // 「去幾天」和結束日期互相對上：選天數就算出結束日期，改結束日期就換成對應的天數
   const tripDays = () => {
     try {
@@ -494,7 +498,7 @@ async function openEditor(p, app) {
   const values = () => {
     const drill = sent ? v.drill : !!$('#f-drill')?.checked;
     return {
-      title: $('#f-title').value, area: $('#f-area').value, category: $('#f-category').value, startDate: $('#f-startDate').value, endDate: $('#f-endDate').value,
+      title: $('#f-title').value, batch: $('#f-batch').value, info: $('#f-info').value, area: $('#f-area').value, category: $('#f-category').value, startDate: $('#f-startDate').value, endDate: $('#f-endDate').value,
       meetAt: $('#f-meetAt').value.slice(0, 16), meetPlace: $('#f-meetPlace').value, mapUrl: mapUrlOf($('#f-mapUrl').value), capDays: num($('#f-capDays').value),
       groups: Object.fromEntries(Object.keys(GROUPS).map((g) => [g, { need: num($(`#n-${g}`).value) ?? 0, note: $(`#w-${g}`).value }])),
       leaderNames: v.leaderNames, whole: $('#f-whole').checked, drill, audience: sent ? v.audience : drill ? [...audience] : ['all'],

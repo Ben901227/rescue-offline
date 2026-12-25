@@ -207,3 +207,16 @@ test('要全程參加：本人要報全部日期，帶隊官加入的人可以�
   assert.doesNotMatch(lineText(notice(), 'u'), /全程/);
   assert.doesNotMatch(lineText(notice({ endDate: '2030-01-01' }), 'u'), /全程|其中幾天/); // 只有一天不用講
 });
+
+test('第幾梯、給大家的說明：可以不填，會寫進通知，太長會說明', () => {
+  const n = notice({ batch: ' 第二梯 ', info: ' 山區沒有訊號 \n\n請帶兩天溪谷裝備\n' });
+  assert.deepEqual(noticeErrors(n), noticeErrors(notice()));
+  const s = lineText(n, 'u');
+  assert.match(s, /^【任務召集】甲案 第二梯，預計三天兩夜，/);
+  assert.match(s, /\n說明：\n山區沒有訊號\n請帶兩天溪谷裝備\n點這裡報名：u\n/);
+  assert.doesNotMatch(lineText(notice(), 'u'), /說明/);
+  assert.equal(pushText('call', n).title, '任務召集：甲案 第二梯');
+  assert.doesNotMatch(JSON.stringify(pushText('call', n)), /裝備/);
+  assert.match(noticeErrors(notice({ batch: '梯'.repeat(21) })).batch, /20/);
+  assert.match(noticeErrors(notice({ info: '說'.repeat(301) })).info, /300/);
+});

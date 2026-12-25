@@ -83,7 +83,7 @@ function showErrors(form, errors) {
     const msg = errors[f.dataset.fld];
     f.classList.toggle('err', !!msg);
     f.querySelector('.err-msg')?.remove();
-    const input = f.querySelector('input, select');
+    const input = f.querySelector('input, select, textarea');
     const id = `f-${f.dataset.fld}`;
     const about = [f.querySelector('small') && `${id}-hint`, msg && `${id}-err`].filter(Boolean).join(' ');
     input.setAttribute('aria-invalid', String(!!msg));
@@ -91,7 +91,7 @@ function showErrors(form, errors) {
     else input.removeAttribute('aria-describedby');
     if (msg) f.insertAdjacentHTML('beforeend', `<span class="err-msg" id="${id}-err" role="alert">${esc(msg)}</span>`);
   }
-  form.querySelector('.fld.err input, .fld.err select')?.focus();
+  form.querySelector('.fld.err input, .fld.err select, .fld.err textarea')?.focus();
   return Object.keys(errors).length > 0;
 }
 const fld = (key, label, input, hint = '') => `<div class="fld" data-fld="${key}"><label for="f-${key}">${label}</label>${hint ? input.replace(/^<\w+/, `$& aria-describedby="f-${key}-hint"`) : input}${hint ? `<small id="f-${key}-hint">${hint}</small>` : ''}</div>`;
