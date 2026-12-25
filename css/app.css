@@ -674,3 +674,12 @@ input[type="search"] { -webkit-appearance: none; appearance: none; }
 .insured > * + * { margin-top: 12px; }
 .insured .one { -webkit-user-select: all; user-select: all; }
 @media print { .insured { display: none; } }
+
+/* 出勤 */
+.att details.fold { margin-top: 8px; }
+.att details.fold > summary { min-height: 44px; }
+.att > .btn-row:not(:empty) { margin-top: 10px; }
+.att-head h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-bottom: 4px; overflow-wrap: anywhere; }
+.att .chip.warn, #attSum .chip.warn { color: var(--text); }
+.att-days { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(9rem, 100%), 1fr)); gap: 10px; }
+.att-day label { display: block; font-size: .9rem; font-weight: 600; margin-bottom: 4px; }

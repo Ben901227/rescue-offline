@@ -117,10 +117,10 @@ export function exportSheets({ people, activities, points }) {
     {
       name: '名冊',
       rows: [
-        ['人員編號', '姓名', '期別', '備註', '總分', '這段分數', '效期開始', '到期日', 'Gmail', '電話', '緊急聯絡人', '緊急聯絡人電話', '緊急聯絡人關係', '計分起始日', '計分到期日', '調整原因', '展延時間', '更新時間'],
+        ['人員編號', '姓名', '期別', '備註', '總分', '這段分數', '效期開始', '到期日', 'Gmail', '電話', '緊急聯絡人', '緊急聯絡人電話', '緊急聯絡人關係', '計分起始日', '計分到期日', '調整原因', '展延時間', '更新時間', '恢復資格日'],
         ...people.map(({ priv, ...p }) => {
           const { emergency: e = {}, base = {}, ...v } = priv || {};
-          return [p.id, p.name, p.cohort ?? '', p.note, p.points, p.periodPoints, v.start, v.expiry, v.email, v.phone, e.name, e.phone, e.relation, base.start, base.expiry, base.reason, at(v.extendedAt), at(p.updatedAt)];
+          return [p.id, p.name, p.cohort ?? '', p.note, p.points, p.periodPoints, v.start, v.expiry, v.email, v.phone, e.name, e.phone, e.relation, base.start, base.expiry, base.reason, at(v.extendedAt), at(p.updatedAt), v.validFrom];
         }),
       ],
     },
@@ -134,8 +134,8 @@ export function exportSheets({ people, activities, points }) {
     {
       name: '積分',
       rows: [
-        ['積分編號', '人員編號', '姓名', '活動編號', '活動名稱', '日期', '類別', '天數', '分數', '登記人', '登記時間', '異動時間', '作廢時間', '作廢人', '作廢原因'],
-        ...points.map((x) => [x.id, x.personId, nameOf.get(x.personId), x.activityId, x.name, x.date, cat(x.category), x.days, x.points, x.by, at(x.at), at(x.changedAt), at(x.voidedAt), x.voidedBy, x.voidReason]),
+        ['積分編號', '人員編號', '姓名', '活動編號', '活動名稱', '日期', '類別', '天數', '分數', '登記人', '登記時間', '異動時間', '作廢時間', '作廢人', '作廢原因', '案件編號'],
+        ...points.map((x) => [x.id, x.personId, nameOf.get(x.personId), x.activityId, x.name, x.date, cat(x.category), x.days, x.points, x.by, at(x.at), at(x.changedAt), at(x.voidedAt), x.voidedBy, x.voidReason, x.caseId]),
       ],
     },
   ].map((s) => ({ ...s, rows: s.rows.map((r) => r.map((v) => v ?? '')) }));

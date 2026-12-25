@@ -8,6 +8,7 @@ import { runImport } from './backup.js';
 import { fmtStamp } from '../lib/logFormat.js';
 import { removeAccount } from '../bind.js';
 import { bindAdmin } from './bind.js';
+import { rateAdmin } from './attendance.js';
 import { addBlocked, memberMatches, countByRole, logErrors, logScope, loadMoreLogs, logMatches, countLogs, paginate } from '../lib/adminLists.js';
 
 // 名單上的按鈕：按了改成哪個身分。管理員只有第一位，其他原有的管理員可以改成幹部
@@ -91,6 +92,7 @@ export async function render(el, app) {
       <p class="muted small">名冊和上面的成員名單不同：成員名單決定誰能登入，名冊記的是每個人的期別、積分和效期。</p>
       <div class="btn-row" style="margin-top:10px"><a class="btn" href="#/people">人員名單、結算</a><a class="btn" href="#/activity">登記活動</a></div>
     </section>
+    <section class="card" id="rateBox"></section>
     <section class="card">
       <h2>練習資料（上課用）</h2>
       <p class="muted small">學員看到和修改的都是另一份練習資料，和正式案件完全分開。想先準備上課用的範例案件，到「案件」頁打開「練習模式」再新增。上完課可以在這裡一次清空。</p>
@@ -386,6 +388,7 @@ ${BACKUP_SECTIONS()}`;
   const redrawBinds = bindAdmin(root.querySelector('#bindBox'), { onChange: drawMembers });
   drawMembers();
   drawLogs();
+  rateAdmin(root.querySelector('#rateBox'));
 }
 
 // 批次加入：貼上文字或選檔 → 預覽（會新增／已在名單／格式不對／沒有 email）→ 確認後逐筆寫入並回報結果

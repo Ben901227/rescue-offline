@@ -6,6 +6,7 @@ import { db } from '../db.js';
 import { validateCase } from '../lib/caseSchema.js';
 import { saveAndUpload, caps } from '../cloud.js';
 import { showAccess, accessHref, readOnlyBanner } from './caseaccess.js';
+import { showAttendance, attendanceHref } from './attendance.js';
 import { hasHistory, historyHref } from './history.js';
 import { ringsOf, parseRings } from '../lib/mapLabels.js';
 
@@ -37,6 +38,9 @@ export async function render(el, app) {
     return;
   }
   const can = caps(c);
+  const attend = showAttendance(c)
+    ? `<section class="card"><h2>出勤</h2><div class="link-list"><a href="${attendanceHref(c.id)}">確認誰實際到了哪幾天<span aria-hidden="true">›</span></a></div></section>`
+    : '';
   const people = showAccess(c)
     ? `<section class="card"><h2>參與的人</h2><div class="link-list"><a href="${accessHref(c)}">帶隊官、記錄人、參與的人${can.close ? '，以及結案' : can.reopen ? '，以及重新開案' : ''}<span aria-hidden="true">›</span></a></div></section>`
     : '';
@@ -49,6 +53,7 @@ export async function render(el, app) {
       <p class="muted">${esc(c.meta.title || c.meta.name)}</p>
       ${readOnlyBanner(c)}
       ${people}
+      ${attend}
       ${can.read ? history : ''}
       <div class="btn-row">${can.debrief ? `<a class="btn" href="#/edit?id=${encodeURIComponent(c.id)}&sec=debrief">補寫行後檢討</a>` : ''}<a class="btn" href="#/summary">回案件摘要</a><a class="btn" href="#/list">切換案件</a></div>
     </div>`;
@@ -70,6 +75,7 @@ export async function render(el, app) {
         </div>
       </section>
       ${people}
+      ${attend}
       ${history}
       <section class="card" id="ringCard">
         <h2>IPP 距離圈</h2>

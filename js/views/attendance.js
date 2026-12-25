@@ -1,0 +1,335 @@
+// 出勤（#/attendance?id=案件）：記錄人確認每個人實際到了哪幾天，帶隊官核定後加積分、算補貼。
+// 金額只有帶隊官、幹部、管理員看得到，而且只在這一頁；不存在手機，離線時不顯示。真正的權限在 firestore.rules。
+// 另外提供：出勤履歷 showAttendanceHistory（個人頁用）、補貼單價 rateAdmin（管理頁用）。
+import { esc, toast, confirmBox } from '../ui.js';
+import { icon } from '../icons.js';
+import * as cloud from '../cloud.js';
+import { loadAttendance, attendanceRights, setActual, finalizeAttendance, listAttendance, copyRate, getAllowanceRate, setAllowanceRate, whenSent } from '../attendance.js';
+import { servedDays, attendanceDays } from '../lib/attendance.js';
+import { GROUPS, dateRange } from '../lib/callout.js';
+import { RATES } from '../lib/points.js';
+import { CATEGORIES, todayTW } from '../lib/roster.js';
+import { page, leave, busy, errBox, showErrors, fld, card } from './people.js';
+
+const TITLE = '<h1 class="page-title">出勤</h1>';
+const ORDER = ['field', 'drone', 'support'];
+const STATE = {
+  new: ['還沒記錄', 'muted'], open: ['待核定', 'warn'], final: ['已核定', 'ok'], changed: ['改過，要重新核定', 'warn'], pay: ['補貼要重算', 'warn'], guest: ['非搜救員', 'muted'],
+};
+const chip = (text, kind) => `<span class="chip ${kind}">${text}</span>`;
+const money = (n) => `${n.toLocaleString('en-US')} 元`;
+const week = (d) => '日一二三四五六'[new Date(`${d}T00:00:00Z`).getUTCDay()];
+const dayText = (d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8))}（${week(d)}）`;
+const sameDays = (a, b) => JSON.stringify(servedDays(a)) === JSON.stringify(servedDays(b));
+// 例如「現場 2 天、後勤 1 天」
+const byGroup = (actual) => ORDER.map((g) => [g, servedDays(actual).filter(([, x]) => x === g).length]).filter(([, n]) => n).map(([g, n]) => `${GROUPS[g]} ${n} 天`).join('、');
+
+export const attendanceHref = (id) => `#/attendance?id=${encodeURIComponent(id)}`;
+// 案件頁要不要放「出勤」的入口。召集只用在已經切換成「只有參與的人看得到」的正式案件
+export const showAttendance = (c) => c?._sync?.source === 'cloud' && (c._sync.root || 'cases') === 'cases' && cloud.state.restricted && attendanceRights(c).record;
+
+// 要列出哪幾天：召集期間（只到今天）、任何人記過的、自己加的
+export function dayColumns(notice, rows, extra = [], today = todayTW()) {
+  const period = notice.startDate && notice.endDate ? dateRange(notice.startDate, notice.endDate).filter((d) => d <= today) : [];
+  return [...new Set([...period, ...rows.flatMap((r) => [...Object.keys(r.actual), ...Object.keys(r.was)]), ...extra])].sort();
+}
+// 現在可不可以核定這個人
+export const ready = (r, v) => v.rights.lead && !v.notice.drill && !v.unread && !r.guest && r.recorded && !r.dirty && !r.pending && !r.pay?.error && ['open', 'changed', 'pay'].includes(r.state);
+const unsaved = (r) => r.dirty || !r.recorded;
+
+// ---------- 一個人一張卡 ----------
+function payHtml(r, v) {
+  if (!v.rights.lead || r.guest || v.notice.drill) return '';
+  if (r.dirty) return '<p class="muted small">補貼儲存後重新計算</p>';
+  if (!v.money) return '<p class="muted small">連上網路才看得到補貼</p>';
+  if (!r.pay) return '<p class="small">補貼：尚未設定單價</p>';
+  if (r.pay.error) return `<p class="small">補貼：${esc(r.pay.error)}，請稍後再打開，或請幹部核定</p>`;
+  return `<p>補貼 ${r.pay.days} 天 <b>${money(r.pay.amount)}</b> ${r.pay.final ? chip('已核定', 'ok') : chip('預估', 'muted')}</p>`;
+}
+const headHtml = (r, v) => `<h2>${esc(r.name)} ${r.dirty ? chip('還沒儲存', 'warn') : r.pending ? chip('尚未送達', 'warn') : v.notice.drill && !r.guest && r.recorded ? chip('已記錄', 'ok') : chip(...STATE[r.state])}${r.status !== 'approved' ? ` ${chip('已離開', 'muted')}` : ''}</h2>
+  <p>${r.recorded || r.dirty ? '實際出勤' : '核准的日子'} <b>${r.days} 天</b>${r.days ? `（${byGroup(r.actual)}）` : ''}${r.guest || v.notice.drill ? '' : `・積分 <b>${r.points} 分</b>`}</p>${payHtml(r, v)}`;
+const actHtml = (r, v) => `${unsaved(r) ? `<button type="button" class="btn ${v.rights.lead ? '' : 'primary'}" data-save>${r.recorded ? '儲存修改' : '確認出勤'}</button>` : ''}${ready(r, v) ? `<button type="button" class="btn primary" data-final data-net>${r.state === 'open' ? '核定' : '重新核定'}</button>` : ''}`;
+
+export function cardHtml(r, v) {
+  const choice = (d) => {
+    const id = `att-${esc(r.id)}-${d}`;
+    return `<div class="att-day"><label for="${id}">${dayText(d)}</label><select id="${id}" data-day="${d}"><option value="">沒到</option>${ORDER.map((g) => `<option value="${g}" ${r.actual[d] === g ? 'selected' : ''}>${GROUPS[g]}</option>`).join('')}</select></div>`;
+  };
+  return `<article class="card att" data-pid="${esc(r.id)}"><div class="att-head">${headHtml(r, v)}</div>
+    <details class="fold" ${r.open ? 'open' : ''}><summary><b>哪幾天到、在哪一組</b></summary><div class="fold-body att-days">${v.dates.map(choice).join('') || '<p class="muted">召集的日子還沒到。</p>'}</div></details>
+    <div class="btn-row att-act">${actHtml(r, v)}</div>
+    <div class="att-msg" aria-live="polite">${r.error ? `<p class="banner err" role="alert">${esc(r.error)}</p>` : ''}</div></article>`;
+}
+
+export function summaryHtml(rows, v) {
+  const members = rows.filter((r) => !r.guest);
+  const save = rows.filter(unsaved).length;
+  const final = rows.filter((r) => ready(r, v)).length;
+  const paid = v.rights.lead && v.money && v.rate && !v.notice.drill ? members.filter((r) => r.pay && !r.pay.error) : null;
+  const sure = paid?.filter((r) => r.pay.final).length;
+  return `<h2>${esc(v.notice.title || '')}</h2>
+    <p>${rows.length} 人，已記錄 ${rows.filter((r) => r.recorded).length} 人${v.notice.drill ? '' : `，已核定 ${members.filter((r) => r.state === 'final' && !r.dirty).length} 人`}</p>
+    ${paid?.length ? `<p style="margin-top:4px">補貼合計 <b>${money(paid.reduce((n, r) => n + r.pay.amount, 0))}</b>${sure === members.length ? '' : `（其中 ${members.length - sure} 人還沒核定，是預估）`}</p>` : ''}
+    ${save || final ? `<div class="btn-row" style="margin-top:12px">${save ? `<button type="button" class="btn" id="attSaveAll">確認全部出勤（${save} 人）</button>` : ''}${final ? `<button type="button" class="btn primary" id="attFinalAll" data-net>核定全部（${final} 人）</button>` : ''}</div>` : ''}`;
+}
+
+// ---------- 整頁 ----------
+const drafts = new Map(); // 改到一半離開，回來接著改：帳號|案件 → { 人員編號: { 日期: 組別 } }
+window.addEventListener('cloud-signout', () => drafts.clear());
+let stop = () => {};
+export function destroy() {
+  stop();
+  stop = () => {};
+  leave();
+}
+
+export async function render(el, app) {
+  destroy();
+  const { root, alive, refresh } = page(el);
+  const id = new URLSearchParams(location.hash.split('?')[1] || '').get('id') || app.current?.id;
+  const c = app.cases.find((x) => x.id === id);
+  const back = '<a class="btn" href="#/summary" style="width:100%">回案件摘要</a>';
+  const say = (msg, more = '') => (root.innerHTML = `${TITLE}${card(`<p>${msg}</p>${more}`)}`);
+  const { state } = cloud;
+  if (!state.user) return say('登入後才能看出勤。', '<a class="btn" href="#/cases">去登入</a>');
+  if (!state.role) return say(state.status === 'denied' ? '這個帳號不在成員名單內。' : '確認權限中…');
+  if (!c || (c._sync?.root || 'cases') !== 'cases' || c._sync?.source !== 'cloud') return say('找不到這個案件，或你不在參與名單裡。', '<a class="btn" href="#/list">回案件目錄</a>');
+  if (!attendanceRights(c).record) return say('只有這個案件的帶隊官、記錄人和幹部可以看。', back);
+
+  const key = `${cloud.email()}|${id}`;
+  const draft = drafts.get(key) || {};
+  drafts.set(key, draft);
+  const opened = new Set();
+  const errors = {};
+  const extra = new Set();
+  let v = null;
+  let turn = 0;
+  let working = false;
+  stop = () => {
+    window.removeEventListener('online', onNet);
+    window.removeEventListener('offline', onNet);
+    if (drafts.get(key) === draft && Object.keys(draft).length) toast('出勤還沒儲存。回到這一頁可以接著改', 5000);
+    else drafts.delete(key);
+  };
+  const onNet = async () => {
+    if (navigator.onLine) await Promise.race([whenSent(), new Promise((res) => setTimeout(res, 8000))]);
+    if (alive() && !working) load();
+  };
+  window.addEventListener('online', onNet);
+  window.addEventListener('offline', onNet);
+  root.innerHTML = `${TITLE}<p class="muted">讀取中…</p>`;
+
+  // 把還沒儲存的修改疊上去
+  const view = (r) => {
+    const d = draft[r.id];
+    if (d && r.recorded && sameDays(d, r.was)) delete draft[r.id];
+    const mine = draft[r.id];
+    const days = mine && attendanceDays(mine);
+    return { ...r, open: opened.has(r.id), error: errors[r.id], ...(mine ? { actual: mine, days, points: r.guest ? 0 : days * RATES.mission, dirty: true } : {}) };
+  };
+  const list = () => v.rows.map(view);
+
+  async function load() {
+    const mine = ++turn;
+    let got;
+    try {
+      got = await loadAttendance(c);
+    } catch (e) {
+      if (!alive() || mine !== turn) return;
+      root.innerHTML = `${TITLE}${errBox(e)}<div class="btn-row"><button type="button" class="btn" id="attRetry">再試一次</button>${back}</div>`;
+      root.querySelector('#attRetry').onclick = load;
+      return;
+    }
+    if (!alive() || mine !== turn) return;
+    v = got;
+    draw();
+  }
+
+  function draw() {
+    if (!v.notice) return say('這個案件還沒有發送召集，沒有出勤要記錄。', back);
+    const rows = list();
+    v.dates = dayColumns(v.notice, rows, [...extra]);
+    const lead = v.rights.lead;
+    root.innerHTML = `${TITLE}
+      <p class="muted">${v.notice.drill ? '確認每個人實際到了哪幾天。' : lead ? '先確認每個人實際到了哪幾天，再核定。核定後會自動加積分、算出補貼；之後改了出勤，要再核定一次。' : '確認每個人實際到了哪幾天。記好之後，由帶隊官核定。'}</p>
+      <p class="banner note" role="status" data-offline hidden>目前離線。可以先記出勤，連上網路後會自動送出；核定要有網路。</p>
+      ${v.notice.drill ? `<p class="banner plain" role="note">${icon('alert')}<span><b>這是演練</b>，可以練習記出勤，不能核定，也沒有積分和補貼。</span></p>` : ''}
+      ${v.unread && lead ? `<p class="banner plain" role="note">${icon('alert')}<span>讀不到以前核定的紀錄，暫時不能核定。可能是還沒連上網路，或你的效期已經過了。</span></p>` : ''}
+      ${lead && v.money && !v.rate && !v.notice.drill ? `<div class="card"><p><b>尚未設定單價</b>，所以算不出補貼。出勤和積分還是可以核定。</p>${v.rights.staff ? '<div class="btn-row" style="margin-top:10px"><button type="button" class="btn" id="attRate" data-net>套用目前的單價</button></div>' : '<p class="muted small" style="margin-top:4px">請幹部打開這一頁，把單價套用到這個案件。</p>'}</div>` : ''}
+      <section class="card" id="attSum">${summaryHtml(rows, v)}</section>
+      ${rows.length ? '' : card('<p>還沒有核准的人。</p>')}
+      ${rows.map((r) => cardHtml(r, v)).join('')}
+      ${rows.length ? `<form class="card" id="attAdd" novalidate>${fld('addDay', '有人在召集日期以外出勤？', `<input type="date" id="f-addDay" max="${todayTW()}">`, '加了之後，每個人都會多這一天可以選')}<button type="submit" class="btn" style="width:100%;margin-top:10px">加這一天</button></form>` : ''}
+      ${back}`;
+    refresh();
+  }
+  // 選了組別之後只更新這張卡的說明與按鈕，選單不重畫，焦點才不會跑掉
+  function touch(pid) {
+    const r = view(v.rows.find((x) => x.id === pid));
+    const box = [...root.querySelectorAll('.att')].find((x) => x.dataset.pid === pid);
+    box.querySelector('.att-head').innerHTML = headHtml(r, v);
+    box.querySelector('.att-act').innerHTML = actHtml(r, v);
+    root.querySelector('#attSum').innerHTML = summaryHtml(list(), v);
+    refresh();
+  }
+
+  root.addEventListener('toggle', (e) => {
+    const pid = e.target.closest?.('.att')?.dataset.pid;
+    if (pid) opened[e.target.open ? 'add' : 'delete'](pid);
+  }, true);
+  root.addEventListener('change', (e) => {
+    const day = e.target.dataset.day;
+    if (!day || working) return;
+    const pid = e.target.closest('.att').dataset.pid;
+    const d = { ...view(v.rows.find((r) => r.id === pid)).actual };
+    if (e.target.value) d[day] = e.target.value;
+    else delete d[day];
+    draft[pid] = d;
+    touch(pid);
+  });
+  root.addEventListener('submit', (e) => {
+    if (e.target.id !== 'attAdd') return;
+    e.preventDefault();
+    const day = e.target.querySelector('#f-addDay').value;
+    if (showErrors(e.target, !day ? { addDay: '請選日期' } : day > todayTW() ? { addDay: '還沒到的日子不能記錄' } : {})) return;
+    extra.add(day);
+    draw();
+    toast(`已加上 ${dayText(day)}，請打開每個人的「哪幾天到」選組別`, 5000);
+  });
+
+  // 送出期間不讓人改，結束後重新讀取
+  async function run(btn, text, fn) {
+    working = true;
+    const pid = btn.closest('.att')?.dataset.pid;
+    const cards = root.querySelectorAll('.att, #attAdd');
+    cards.forEach((x) => (x.inert = true));
+    try {
+      await busy(btn, text, fn);
+    } finally {
+      working = false;
+      cards.forEach((x) => (x.inert = false));
+      if (alive()) await load();
+      // 整頁重畫過，焦點放回原本那個人（或最上面），用鍵盤的人才不用從頭來
+      const at = alive() && [...root.querySelectorAll('.att')].find((x) => x.dataset.pid === pid);
+      if (alive()) (at ? at.querySelector('.att-act button') || at.querySelector('summary') : root.querySelector('#attSum button') || root.querySelector('.att summary'))?.focus({ preventScroll: true });
+    }
+  }
+  async function save(btn, rows) {
+    await run(btn, '儲存中…', async () => {
+      let queued = 0;
+      let bad = 0;
+      const saved = await Promise.all(rows.map(async (r) => {
+        delete errors[r.id];
+        try {
+          const how = await setActual(id, r.id, r.actual, { was: r.was, recorded: r.recorded });
+          if (how === 'queued') queued++;
+          delete draft[r.id];
+          return true;
+        } catch (e) {
+          bad++;
+          errors[r.id] = e.message;
+          return false;
+        }
+      }));
+      const n = saved.filter(Boolean).length;
+      if (bad) toast(`${n} 人已儲存，${bad} 人沒有存進去，原因寫在各人的卡片上`, 7000);
+      else toast(queued ? '已記在手機，還沒送達。連上網路後會自動送出' : `已儲存 ${n} 人的出勤`, queued ? 6000 : 2400);
+    });
+  }
+  async function finalize(btn, rows) {
+    await run(btn, '核定中…', async () => {
+      const { done, failed, reasons } = await finalizeAttendance(id, rows.map((r) => r.id), { seen: Object.fromEntries(rows.map((r) => [r.id, r.actual])) });
+      for (const r of rows) delete errors[r.id];
+      Object.assign(errors, reasons);
+      toast(failed.length ? `已核定 ${done.length} 人，${failed.length} 人沒有完成，原因寫在各人的卡片上` : `已核定 ${done.length} 人`, failed.length ? 7000 : 2400);
+    });
+  }
+  root.addEventListener('click', async (e) => {
+    const b = e.target.closest('button');
+    if (!b || working) return;
+    const r = b.closest('.att') && view(v.rows.find((x) => x.id === b.closest('.att').dataset.pid));
+    if (b.matches('[data-save]')) return save(b, [r]);
+    if (b.matches('[data-final]')) return finalize(b, [r]);
+    if (b.id === 'attSaveAll') {
+      const todo = list().filter(unsaved);
+      if (await confirmBox(`把這 ${todo.length} 人的出勤都記成畫面上的日子？還沒記過的人，會照核准的日子記。`, { ok: '確認出勤' }) && alive()) await save(b, todo);
+      return;
+    }
+    if (b.id === 'attFinalAll') {
+      const todo = list().filter((x) => ready(x, v));
+      if (await confirmBox(`核定這 ${todo.length} 人的出勤？核定後會加積分。之後改了出勤，可以再核定一次。`, { ok: '核定' }) && alive()) await finalize(b, todo);
+      return;
+    }
+    if (b.id === 'attRate') {
+      try {
+        await run(b, '套用中…', async () => {
+          const how = await copyRate(id);
+          toast(how === 'none' ? '管理員還沒設定補貼單價，請管理員先到「管理」頁設定' : '已套用單價', how === 'none' ? 6000 : 2400);
+        });
+      } catch (err) {
+        toast(err.message, 7000);
+      }
+    }
+  });
+  await load();
+}
+
+// ---------- 出勤履歷 ----------
+const fullDate = (d) => `${d.slice(0, 4)}/${Number(d.slice(5, 7))}/${Number(d.slice(8))}`;
+export const historyHtml = (list) => (list.length
+  ? `<ul class="member-list">${list.map((a) => {
+    const days = servedDays(a.actual);
+    const last = days.at(-1)[0];
+    return `<li><div style="flex:1;min-width:0"><b>${esc(a.title)}</b> <span class="muted small">${esc(CATEGORIES[a.category] || '')}</span><br><span class="small">${fullDate(days[0][0])}${days.length > 1 ? `～${fullDate(last)}` : ''}・${byGroup(a.actual)}</span></div><b>${days.length} 天</b></li>`;
+  }).join('')}</ul>`
+  : '<p class="muted">還沒有核定過的出勤。</p>');
+// 個人頁的出勤履歷：畫在 el 裡。所有有效搜救員都看得到，沒有金額
+export async function showAttendanceHistory(el, pid) {
+  const put = (body, n) => (el.innerHTML = `<h2>出勤履歷${n ? ` <span class="chip muted">${n}</span>` : ''}</h2>${body}`);
+  put('<p class="muted">讀取中…</p>');
+  try {
+    const list = await listAttendance(pid);
+    put(historyHtml(list), list.length);
+  } catch (e) {
+    put(`<p class="muted">讀不到出勤履歷：${esc(e.message)}</p>`);
+  }
+}
+
+// ---------- 補貼單價（管理頁） ----------
+export async function rateAdmin(box) {
+  const title = '<h2>補貼單價</h2>';
+  box.innerHTML = `${title}<p class="muted">讀取中…</p>`;
+  let now;
+  try {
+    now = await getAllowanceRate();
+  } catch (e) {
+    if (!box.isConnected) return;
+    box.innerHTML = `${title}${errBox(e)}<div class="btn-row" style="margin-top:10px"><button type="button" class="btn" id="rateRetry">再試一次</button></div>`;
+    box.querySelector('#rateRetry').onclick = () => rateAdmin(box);
+    return;
+  }
+  if (!box.isConnected) return;
+  const input = (k) => `<input type="text" id="f-${k}" inputmode="numeric" maxlength="7" autocomplete="off" value="${now ? now[k] : ''}">`;
+  box.innerHTML = `${title}
+    <p class="muted small">用來計算出勤補貼。幹部開案時會抄一份到案件，之後在這裡改，不影響已經開的案件。只有幹部、管理員和該案帶隊官看得到。</p>
+    ${now ? '' : '<p style="margin-top:8px"><b>尚未設定單價</b></p>'}
+    <form id="rateForm" novalidate style="margin-top:10px">${fld('first', '第一天（元）', input('first'))}${fld('next', '之後每天（元）', input('next'))}
+      <div class="form-msg" aria-live="polite"></div>
+      <div class="btn-row" style="margin-top:12px"><button type="submit" class="btn primary">儲存單價</button></div></form>`;
+  const form = box.querySelector('#rateForm');
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const value = (k) => form.querySelector(`#f-${k}`).value.normalize('NFKC').replace(/[,\s]/g, '');
+    const wrong = Object.fromEntries(['first', 'next'].filter((k) => !/^\d+$/.test(value(k))).map((k) => [k, '請填 0 以上的整數']));
+    if (showErrors(form, wrong)) return;
+    const msg = form.querySelector('.form-msg');
+    msg.innerHTML = '';
+    try {
+      await busy(form.querySelector('[type=submit]'), '儲存中…', () => setAllowanceRate({ first: Number(value('first')), next: Number(value('next')) }));
+      toast('單價已儲存');
+      if (box.isConnected) rateAdmin(box);
+    } catch (err) {
+      msg.innerHTML = errBox(err);
+    }
+  };
+}

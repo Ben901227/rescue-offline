@@ -11,9 +11,11 @@ import { parseCoordinate, wgs84ToTwd97 } from '../lib/twd97.js';
 import { pickPoint, pickBounds } from '../mapPicker.js';
 import { TYPE_LABEL } from '../markers.js';
 import { KEY_POINTS } from '../lib/mapLabels.js';
-import { saveAndUpload, caps, canCreate, email, state as cloud } from '../cloud.js';
+import { saveAndUpload, caps, canCreate, email, isStaff, inPractice, state as cloud } from '../cloud.js';
 import { isClosed } from '../lib/caseAccess.js';
 import { readOnlyBanner } from './caseaccess.js';
+import { copyRate } from '../attendance.js';
+import * as log from '../log.js';
 import { watchPhotos, PARTIAL_TEXT, personLabel, deletePhoto, setSensitive, photoImg, swapHtml, sensLabel, openLightbox, releaseUrls, pickAndUpload } from '../photos.js';
 
 const MARKER_TYPES = ['ipp', 'camp', 'cp', 'poi'];
@@ -589,6 +591,8 @@ export async function render(el, app) {
         draw(); // 留在這一頁，草稿也還在
         return toast(r.reason, 8000);
       }
+      // 幹部開案時把補貼單價抄到案件。失敗不影響開案：出勤頁可以再套用一次
+      if (!original && r.uploaded && isStaff() && !inPractice()) copyRate(out.id).catch((e) => log.warn('出勤', '開案時沒有抄到單價', e.code));
       await kv.del(DRAFT_KEY);
       await app.select(out.id);
       toast(r.uploaded ? '已儲存並上傳' : r.reason, r.uploaded ? 2400 : 6000);
