@@ -5,8 +5,8 @@ import { TOURS, GROUPS, OPEN_ACTIONS, CLEANUPS, NEEDS, menuGroups, tourById, blo
 
 const guide = readFileSync(new URL('../guide.html', import.meta.url), 'utf8');
 
-test('教學目錄第 3 到 16 節都有導覽，順序和目錄一樣，代號不重複', () => {
-  assert.deepEqual(TOURS.map((t) => t.guide), ['s3', 's4', 's5', 's6', 's7', 's8', 's9', 's10', 's11', 's12', 's13', 's14', 's15', 's16']);
+test('教學目錄第 3 到 16 節和召集、出勤都有導覽，順序和目錄一樣，代號不重複', () => {
+  assert.deepEqual(TOURS.map((t) => t.guide), ['s3', 's4', 's5', 's6', 's7', 's8', 's9', 's10', 's11', 's12', 's13', 's14', 's15', 's16', 's22', 's23', 's25']);
   assert.equal(new Set(TOURS.map((t) => t.id)).size, TOURS.length);
   for (const t of TOURS) assert.ok(GROUPS.includes(t.group), t.id);
 });
@@ -21,7 +21,7 @@ test('每段都有標題、說明、至少 3 步，每步都有標題和說明',
 
 test('第一步一定先切到這段導覽的頁面', () => {
   for (const t of TOURS) assert.equal(t.steps[0].page, t.page, t.id);
-  for (const t of TOURS) assert.ok(['summary', 'map', 'gps', 'tasks', 'list', 'cases', 'admin', 'report', 'backup'].includes(pageName(t.page)), t.id);
+  for (const t of TOURS) assert.ok(['summary', 'map', 'gps', 'tasks', 'list', 'cases', 'admin', 'report', 'backup', 'callout', 'attendance'].includes(pageName(t.page)), t.id);
 });
 
 test('對應的教學章節存在，而且有「在 App 裡帶我看一次」按鈕', () => {
@@ -60,7 +60,13 @@ test('menuGroups：只列目前可以用的，照目錄分組', () => {
   const staff = ids({ hasCase: true, signedIn: true, role: 'staff' });
   assert.ok(staff.includes('export') && staff.includes('backup') && !staff.includes('members'));
   // 管理員、有案件：全部
-  assert.equal(ids({ hasCase: true, signedIn: true, role: 'admin' }).length, TOURS.length);
+  assert.equal(ids({ hasCase: true, signedIn: true, role: 'admin', leads: true, records: true }).length, TOURS.length);
+  // 召集與出勤：一般隊員只有報名；記錄人多出勤；學員都沒有
+  const callouts = (ctx) => ids({ hasCase: true, signedIn: true, ...ctx }).filter((x) => ['join', 'callout', 'attendance'].includes(x));
+  assert.deepEqual(callouts({ role: 'member' }), ['join']);
+  assert.deepEqual(callouts({ role: 'member', records: true }), ['join', 'attendance']);
+  assert.deepEqual(callouts({ role: 'member', leads: true, records: true }), ['join', 'callout', 'attendance']);
+  assert.deepEqual(callouts({ role: 'trainee' }), []);
   // 學員：沒有練習模式（本來就在裡面）
   assert.ok(!ids({ hasCase: true, signedIn: true, role: 'trainee' }).includes('practice'));
   // 分組順序照目錄，沒有導覽的分組不列
@@ -87,6 +93,10 @@ test('blockedReason：前提不符時用白話說原因', () => {
   assert.equal(blockedReason(tourById('map'), { hasCase: true }), null);
   assert.match(blockedReason(tourById('members'), { signedIn: true, role: 'member' }), /管理員/);
   assert.equal(blockedReason(tourById('members'), { signedIn: true, role: 'admin' }), null);
+  assert.match(blockedReason(tourById('join'), {}), /登入/);
+  assert.match(blockedReason(tourById('join'), { signedIn: true, role: 'trainee' }), /搜救員/);
+  assert.match(blockedReason(tourById('callout'), { hasCase: true, signedIn: true, role: 'member' }), /帶隊官/);
+  assert.match(blockedReason(tourById('attendance'), { hasCase: true, signedIn: true, role: 'member' }), /記錄人/);
   assert.match(blockedReason(tourById('practice'), { signedIn: false }), /登入/);
   assert.match(blockedReason(tourById('practice'), { signedIn: true, role: 'trainee' }), /學員/);
   assert.equal(blockedReason(tourById('practice'), { signedIn: true, role: 'member' }), null);

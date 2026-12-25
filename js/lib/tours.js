@@ -2,9 +2,10 @@
 // 每段導覽對應 guide.html 目錄的一節（guide），由 js/tour.js 用 driver.js 顯示。
 // 選單照 guide.html 目錄的分組與順序列出，只列目前權限可以用的。
 // 步驟欄位：
-//   page  先切到這一頁（map、cases、admin…；{case} 會換成目前案件的代號），沒寫就沿用前一步
+//   page  先切到這一頁（map、cases、admin…；{case} 會換成目前案件的代號，{callout} 是案件目錄上第一則召集），沒寫就沿用前一步
 //   open  顯示這一步之前，導覽先幫忙打開的東西：layers（圖層清單）、route（畫路線工具列）、batch（批次加入）、closeSheet
 //   el    要框住的元素（CSS 選擇器）；沒寫就是畫面中間的說明卡
+//   keep  找不到元素時不跳過，改成畫面中間的說明卡（例如現在沒有召集）
 //   title / text  說明（白話）；side 說明卡放在元素的哪一邊（可不寫）
 // 導覽只會「打開」東西給你看，不會按任何會改資料的按鈕。
 // 範例一律用虛構的，不可用真實案件。
@@ -234,19 +235,72 @@ export const TOURS = [
       { title: '上完課記得關掉', text: '上完課把練習模式取消勾選，就回到正式案件。管理員可以在管理頁一次清空練習資料。' },
     ],
   },
+  {
+    id: 'join',
+    group: '其他',
+    title: '看召集、報名任務',
+    desc: '有任務時怎麼報名、怎麼知道有沒有核准',
+    page: 'list',
+    guide: 's22',
+    needs: ['rescuer'],
+    steps: [
+      { page: 'list', keep: true, el: '[data-callouts]', title: '召集在這裡', text: '有任務時，案件目錄最上面會出現<b>召集</b>，點一下就打開。也可以直接點 LINE 群組裡的報名連結。', side: 'bottom' },
+      { page: 'callout?id={callout}', keep: true, el: '[data-tour="meet"]', title: '先看集合資訊', text: '這裡有集合時間、集合地點、大概地區，還有各組需要幾人。<b>案情要核准後才看得到。</b>', side: 'bottom' },
+      { keep: true, el: '#coForm [data-fld="group"]', title: '選組別', text: '在「我要報名」選一個組別。名額已滿也可以報名，會列為候補。' },
+      { keep: true, el: '#coForm [data-fld="dates"]', title: '選日期', text: '勾可以出勤的日期，只去其中幾天也可以。' },
+      { keep: true, el: '#coForm #coSend', title: '看投保內容並簽名', text: '按「下一步：看內容並簽名」，看完投保內容，用手指簽名後送出。還沒填保險資料時，App 會先帶你去填。', side: 'top' },
+      { keep: true, el: '#coMine', title: '看到「已核准」才算數', text: '送出後，「我的報名」會寫現在的狀態。<b>還沒看到「已核准」，請不要前往集合。</b>要改日期或取消報名，也在這裡。', side: 'top' },
+    ],
+  },
+  {
+    id: 'callout',
+    group: '其他',
+    title: '發送召集、審核報名（帶隊官、幹部）',
+    desc: '填召集、通知大家、決定核准誰',
+    page: 'callout?id={case}',
+    guide: 's23',
+    needs: ['case', 'leads'],
+    steps: [
+      { page: 'callout?id={case}', keep: true, el: '#view a[href^="#/notice"]', title: '從這裡填召集', text: '打開案件，在「摘要」頁最下面按<b>召集</b>，就會到這一頁。還沒發送過的按「建立召集」，發送過的按「修改召集」。' },
+      { page: 'notice?id={case}', keep: true, el: '[data-fld="title"]', title: '填任務內容', text: '填案名、大概地區、類別和日期。全隊都看得到，也會貼到 LINE，<b>不要寫失蹤者的姓名、電話和座標</b>。', side: 'bottom' },
+      { keep: true, el: '[data-fld="meetPlace"]', title: '集合時間和地點', text: '地點寫停車場、路標或里程。要給精確位置，就把<b>集合地點</b>的 Google 地圖網址貼在下一格，不要貼失蹤者的位置。' },
+      { keep: true, el: '[data-fld="groups"]', title: '各組需要幾人', text: '填現場、後勤、空拍各要幾人，不需要的填 0。後面可以寫這一組要做什麼。' },
+      { keep: true, el: '#noSend', title: '先預覽，再發送', text: '按「預覽並發送」，看清楚內容和會通知幾個人，再按「發送召集」。還沒填完可以先存草稿。', side: 'top' },
+      { page: 'callout?id={case}', keep: true, el: '[data-act="copy"]', title: '貼到 LINE 群組', text: '發送後按「複製 LINE 通知」，貼到群組。<b>沒有開啟手機通知的人，只能靠這個知道。</b>', side: 'top' },
+      { page: 'signups?id={case}', keep: true, el: '.review-list li', title: '審核報名', text: '從召集頁按「審核報名、加入人員」就會到這裡。看過每個人的日期後，按「核准…」或「不採用」。App <b>不會自動核准</b>。' },
+      { keep: true, el: '.card:has(> .btn-row > #addMember)', title: '替別人加入', text: '沒辦法自己報名的人，由你在這裡加入，再把手機交給本人看投保內容、簽名。', side: 'top' },
+    ],
+  },
+  {
+    id: 'attendance',
+    group: '其他',
+    title: '確認出勤、核定（帶隊官、記錄人、幹部）',
+    desc: '記下誰哪幾天到，核定後自動加積分',
+    page: 'attendance?id={case}',
+    guide: 's25',
+    needs: ['case', 'records'],
+    steps: [
+      { page: 'attendance?id={case}', keep: true, el: '#attSum', title: '出勤總覽', text: '從「案件設定」的「出勤」進來。這裡會寫有幾個人、記錄了幾個、核定了幾個。', side: 'bottom' },
+      { keep: true, el: '.att .att-head', title: '一個人一張卡片', text: '還沒記過的人，會先帶入核准的日子。還沒到的日子不會列出來。', side: 'bottom' },
+      { keep: true, el: '.att .att-days', title: '改成實際的情況', text: '打開「哪幾天到、在哪一組」，每一天選<b>沒到</b>、<b>現場</b>、<b>後勤</b>或<b>空拍</b>。' },
+      { keep: true, el: '.att .att-act', title: '確認這個人的出勤', text: '確認沒錯就儲存。沒有網路也可以先記，連上網路後會自動送出。' },
+      { keep: true, el: '#attAdd', title: '召集日期以外的出勤', text: '有人提早到或延後離開，在這裡加那一天，每個人就會多那天可以選。', side: 'top' },
+      { keep: true, el: '#attSum', title: '最後由帶隊官核定', text: '出勤都記好後，由<b>帶隊官或幹部</b>核定。核定後 App 會自動加積分、算出補貼。之後改了出勤，要再核定一次。', side: 'bottom' },
+    ],
+  },
 ];
 
 export const OPEN_ACTIONS = ['layers', 'route', 'batch', 'closeSheet'];
 export const CLEANUPS = ['closeSheet', 'cancelRoute'];
-export const NEEDS = ['case', 'signedIn', 'staff', 'admin', 'notTrainee'];
+export const NEEDS = ['case', 'signedIn', 'staff', 'admin', 'notTrainee', 'rescuer', 'leads', 'records'];
 
 export const tourById = (id) => TOURS.find((t) => t.id === id) || null;
 
 // 頁面名稱（不含 ? 後面的參數），例如 'report?id={case}' → 'report'
 export const pageName = (page) => String(page || '').split('?')[0];
 
-// 不能開始這段導覽的原因（白話）；可以開始就回 null
-export function blockedReason(tour, { hasCase = false, signedIn = false, role = null } = {}) {
+// 不能開始這段導覽的原因（白話）；可以開始就回 null。leads／records：能不能管目前案件的召集／出勤
+export function blockedReason(tour, { hasCase = false, signedIn = false, role = null, leads = false, records = false } = {}) {
   for (const n of tour.needs || []) {
     if (n === 'staff' && !signedIn) return '這一段只有幹部和管理員用得到，要先用幹部或管理員的 Google 帳號登入。';
     if (n === 'staff' && !['admin', 'staff'].includes(role)) return '這一段只有幹部和管理員用得到。';
@@ -254,6 +308,10 @@ export function blockedReason(tour, { hasCase = false, signedIn = false, role = 
     if (n === 'admin' && role !== 'admin') return '這一段只有管理員用得到。';
     if (n === 'case' && !hasCase) return '要先選一個案件（在「案件」頁點一下案件），再開始這段導覽。';
     if (n === 'signedIn' && !signedIn) return '要先用 Google 登入，才有練習模式。請到「案件」頁的「同步與登入」登入。';
+    if (n === 'rescuer' && !signedIn) return '要先用 Google 登入，才看得到召集。請到「案件」頁的「同步與登入」登入。';
+    if (n === 'rescuer' && (!role || role === 'trainee')) return '這一段只有搜救員用得到。';
+    if (n === 'leads' && !leads) return '這一段只有這個案件的帶隊官和幹部用得到。請先登入，並切換到你帶隊的案件。';
+    if (n === 'records' && !records) return '這一段只有這個案件的帶隊官、記錄人和幹部用得到。請先登入，並切換到那個案件。';
     if (n === 'notTrainee' && role === 'trainee') return '你是學員帳號，本來就一直在練習模式裡，不用另外打開。';
   }
   return null;
