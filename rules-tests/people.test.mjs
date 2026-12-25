@@ -144,7 +144,8 @@ test('peoplePrivate：本人不能替自己建一份', async () => {
 
 test('insurance：只有保險承辦人讀得到完整資料，本人、幹部、其他管理員都讀不到；不完整的資料只有保險承辦人能寫', async () => {
   for (const who of [OWNER, INSURER]) await assertSucceeds(getDoc(ref(as(who), 'insurance/p-valid')));
-  await assertSucceeds(getDocs(collection(as(INSURER), 'insurance')));
+  await assertSucceeds(getDocs(collection(as(OWNER), 'insurance')));
+  await assertFails(getDocs(collection(as(INSURER), 'insurance'))); // 裡面有封存的非搜救員，只能一個一個讀
   for (const who of [ADMIN, STAFF, VALID, OTHER, LAPSED, TRAINEE, STRANGER]) {
     await assertFails(getDoc(ref(as(who), 'insurance/p-valid')));
     await assertFails(getDocs(collection(as(who), 'insurance')));

@@ -8,6 +8,9 @@ export const DEBRIEF_MS = 30 * 86400000; // 結案後，行後檢討還可以改
 const listOf = (c, key) => (Array.isArray(c?.[key]) ? c[key] : []);
 const isIn = (c, key, pid) => !!pid && listOf(c, key).includes(pid);
 export const isClosed = (c) => c?.closedAtMs != null;
+// 結案 30 天後，非搜救員的聯絡與保險資料封存，只有管理員看得到。和 firestore.rules 的 archived 相同
+const ARCHIVE_MS = 30 * 86400000;
+export const isArchived = (c, now = Date.now()) => isClosed(c) && now - c.closedAtMs >= ARCHIVE_MS;
 export const hasPeople = (c) => listOf(c, 'aclPeople').length > 0;
 
 // restricted：已經切換成只有參與的人看得到；practice：練習資料，或還沒上過雲端、只在這支手機的案件

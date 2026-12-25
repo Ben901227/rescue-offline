@@ -19,7 +19,7 @@ export function leakErrors(notice, subject = '') {
     const value = String(input ?? '').normalize('NFKC');
     if (names.some((x) => squash(value).includes(x))) errors[key] = '不能寫失蹤者的姓名，請刪掉';
     else if (PHONE.test(value)) errors[key] = '不能寫電話號碼，請刪掉';
-    else if (COORD.test(value)) errors[key] = '不能寫精確座標，請改用地名、停車場或路標';
+    else if (COORD.test(value)) errors[key] = key === 'meetPlace' ? '這一格寫地名、停車場或路標，座標請改貼到下面的 Google 地圖網址' : '不能寫精確座標，請改用地名、停車場或路標';
   };
   look('title', notice.title);
   look('area', notice.area);
@@ -40,6 +40,11 @@ export function newNotice(c, today) {
     leaderNames: leaderNames(c), audience: ['all'], drill: false,
   };
 }
+
+// 案件目錄要列哪些召集：過了結束日的不列；結束報名的只留給有報名的人看集合資訊；已結案的都不列。mine：編號 → 自己的報名
+export const boardNotices = (list, { today, closed = new Set(), mine = new Map() }) => (list || [])
+  .filter((n) => n.endDate >= today && !closed.has(n.id) && (n.status !== 'ended' || isActive(mine.get(n.id))))
+  .sort((a, b) => (b.status === 'open') - (a.status === 'open'));
 
 // 核准之後本人又增加、還沒審的日期
 export const extraDates = (s) => (s.status === 'approved' ? s.dates.filter((d) => !s.approvedDates.includes(d)) : []);
@@ -95,5 +100,5 @@ export function signupState(s, notice, queued = null) {
   return { label, tone: 'muted', text: why };
 }
 
-// 手機上還沒有案件時，打開 App 要不要留在網址指定的頁面。召集連結會傳到 LINE，收到的人多半沒有這個案件
-export const staysWithoutCase = (hash) => /^#\/(cases|list)/.test(hash) || /^#\/(callout|notice|signups)(\?|$)/.test(hash);
+// 手機上還沒有案件時，打開 App 要不要留在網址指定的頁面。召集連結會傳到 LINE，收到的人多半沒有這個案件；手機通知也會打開設定、管理頁
+export const staysWithoutCase = (hash) => /^#\/(cases|list)/.test(hash) || /^#\/(callout|notice|signups|settings|admin)(\?|$)/.test(hash);

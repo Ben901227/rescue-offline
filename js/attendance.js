@@ -141,6 +141,9 @@ export async function listAttendance(pid = null) {
 // 這支手機排隊中的寫入都有結果之後
 export const whenSent = () => waitForPendingWrites(fs).catch(() => {});
 
+// 這支手機還有沒有沒送達的寫入（離線記的出勤、案件修改）。登出會清掉，所以登出前要先問
+export const hasUnsent = () => soon(whenSent().then(() => 'none'), 800).then((r) => r !== 'none');
+
 // 幾秒內讀不到就算了，是 null
 const soon = (p, ms = 4000) => {
   let timer;

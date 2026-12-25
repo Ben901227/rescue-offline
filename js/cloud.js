@@ -1645,7 +1645,8 @@ export async function restoreRev(id, rev, { paths = [], routeIds = [], ask = res
 }
 
 // ---------- 參與的人、結案（要連線，等伺服器確認） ----------
-async function changeCase(id, kind, build) {
+// also(batch)：把要一起寫的其他文件加進同一批
+async function changeCase(id, kind, build, also = null) {
   if (!state.user) throw new Error('請先登入');
   if (!navigator.onLine) throw new Error('要連上網路才能修改，請到訊號好的地方再試一次');
   if (HELD || casesRoot() !== 'cases') throw new Error(HELD ? '雲端已更換，請先切換並重新登入' : '練習資料沒有這個功能');
@@ -1656,6 +1657,7 @@ async function changeCase(id, kind, build) {
   const may = caps({ ...latest, _sync: { source: 'cloud' } });
   const fields = build(latest, may);
   const batch = writeBatch(fs);
+  await also?.(batch);
   const all = Object.entries(fields).filter(([k]) => !k.startsWith('updated')).map(([k, v]) => ({ path: k.split('.'), value: v }));
   const changes = all.filter((x) => !sameValue(getIn(latest, x.path), x.value));
   if (!changes.length) return; // 改了又改回來：雲端已經是這樣
@@ -1686,11 +1688,31 @@ export async function setCaseAccess(id, picked, { names = {}, base = null } = {}
   });
   log.info('案件', '已更新參與的人', id);
 }
+// 結案。還在讓人報名的召集一起結束，不另外通知
 export async function closeCase(id) {
-  await changeCase(id, 'close', (latest, may) => {
-    if (!may.close) throw new Error(isClosed(latest) ? '這個案件已經結案' : '只有幹部和帶隊官能結案');
-    return { 'meta.status': '結案', closedAtMs: Date.now(), updatedAt: new Date().toISOString(), updatedBy: email() };
+  const notice = doc(fs, 'notices', id);
+  // 沒有召集、或規則還沒部署就是 null；其他原因讀不到就不結案，免得召集還開著
+  const read = () => within(getDocFromServer(notice), 15000).then((d) => (d.exists() ? d.data() : null), (e) => {
+    if (e.code === 'permission-denied') return null;
+    throw new Error('讀不到這個案件的召集，沒有結案。請到訊號好的地方再試一次', { cause: e });
   });
+  for (let turn = 1; ; turn++) {
+    let seen = null;
+    try {
+      await changeCase(id, 'close', (latest, may) => {
+        if (!may.close) throw new Error(isClosed(latest) ? '這個案件已經結案' : '只有幹部和帶隊官能結案');
+        return { 'meta.status': '結案', closedAtMs: Date.now(), updatedAt: new Date().toISOString(), updatedBy: email() };
+      }, async (batch) => {
+        seen = await read();
+        if (seen?.status === 'open') batch.update(notice, { status: 'ended', rev: seen.rev + 1, updatedAt: serverTimestamp(), by: email() });
+      });
+      break;
+    } catch (e) {
+      // 剛好有人報名審核，召集的 rev 變了：重讀再做
+      const moved = e.cause?.code === 'permission-denied' && seen && turn < 4 && (await read().catch(() => null))?.rev !== seen.rev;
+      if (!moved) throw e;
+    }
+  }
   log.info('案件', '結案', id);
 }
 export async function reopenCase(id) {

@@ -178,16 +178,20 @@ test('帶隊官核准自己、再取消自己，仍是帶隊官', async () => {
 });
 
 const guest = { personId: 'guest-abc', name: '虛構外部人員', group: 'field', dates: D, reason: '直升機公司', signature: IMG, contact, insurance };
-test('加入隊員：報名與核准分兩步完成；效期已過要填原因', async () => {
+test('加入隊員：報名與核准分兩步完成；不用寫原因，效期已過也一樣', async () => {
   assert.deepEqual(await co.addPerson('c1', { personId: 'p4', group: 'field', dates: D, reason: '支援', signature: IMG }), { status: 'approved', over: false });
   assert.deepEqual([mine('p4').kind, mine('p4').status, mine('p4').reason, theCase().aclPeople], ['added', 'approved', '支援', ['p1', 'p4']]);
-  await assert.rejects(co.addPerson('c1', { personId: 'p5', group: 'field', dates: D, signature: IMG }), /原因/); // 帶隊官看不到效期，一律要填
+  await co.addPerson('c1', { personId: 'p5', group: 'field', dates: D, signature: IMG });
+  assert.deepEqual([mine('p5').status, 'reason' in mine('p5')], ['approved', false]);
+  await co.withdrawSignup('c1', 'p5', '改組別');
   await signIn(STAFF);
   await co.addPerson('c1', { personId: 'p5', group: 'support', dates: D, signature: IMG });
   assert.equal(mine('p5').status, 'approved');
   assert.deepEqual(get('cases/c1/contacts/p5'), { ...contact, expiry: day(300) });
   remote.set('peoplePrivate/p3', { ...contact, expiry: day(-1) });
-  await assert.rejects(co.addPerson('c1', { personId: 'p3', group: 'field', dates: D, signature: IMG }), /原因/);
+  await co.addPerson('c1', { personId: 'p3', group: 'field', dates: D, signature: IMG });
+  assert.equal(mine('p3').status, 'approved');
+  await assert.rejects(co.withdrawSignup('c1', 'p3', ' '), /原因/);
 });
 
 test('加入非搜救員：不進案件權限、沒有通知', async () => {

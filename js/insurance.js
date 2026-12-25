@@ -139,7 +139,14 @@ export async function insuredList(caseId) {
   for (let i = 0; i < people.length; i += 5) {
     rows.push(...(await Promise.all(people.slice(i, i + 5).map(async (s) => {
       const id = `${caseId}_${s.id}_${s.signSeq}`;
-      const [copied, full, signature, image] = await Promise.all([`cases/${caseId}/contacts/${s.id}`, `insurance/${s.id}`, `signatures/${id}`, `signatureImages/${id}`].map(read));
+      // 非搜救員的資料在結案 30 天後封存，只有管理員讀得到
+      let archived = false;
+      const own = (path) => (s.kind !== 'guest' ? read(path) : readSensitive(path, { uid }).catch((e) => {
+        if (e.kind !== 'denied' || isAdmin()) throw explain(e);
+        archived = true;
+        return null;
+      }));
+      const [copied, full, signature, image] = await Promise.all([own(`cases/${caseId}/contacts/${s.id}`), own(`insurance/${s.id}`), read(`signatures/${id}`), read(`signatureImages/${id}`)]);
       // 帶隊官加入的隊員，聯絡資料可能還沒抄過來；幹部可以直接看人員檔
       const contact = copied || (s.kind !== 'guest' && isStaff() ? await read(`peoplePrivate/${s.id}`) : null);
       const row = {
@@ -147,7 +154,7 @@ export async function insuredList(caseId) {
         phone: contact?.phone || '', emergency: contact?.emergency || {}, idNo: full?.idNo || '', birthday: full?.birthday || '', beneficiary: full?.beneficiary || '', beneficiaryId: full?.beneficiaryId || '',
         signedAt: signature?.at || null, image: image?.image || null,
       };
-      return { ...row, missing: missingFields({ ...row, insurance: row }) };
+      return { ...row, archived, missing: archived ? [] : missingFields({ ...row, insurance: row }) };
     }))));
   }
   return rows;

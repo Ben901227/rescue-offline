@@ -85,7 +85,7 @@ export async function render(el, app) {
     <div class="btn-row">${canCreate() ? `<a class="btn" href="#/edit">${icon('plus', { size: 18 })}新增案件</a>` : ''}<a class="btn" href="#/cases">${icon('cloud', { size: 18 })}同步與登入</a></div>`;
 
   bindLostCard(root);
-  showCallouts(root);
+  showCallouts(root, app.cases);
   const list = root.querySelector('#dirList');
   const pick = root.querySelector('#dirNoPeople');
   const emptyText = () => {

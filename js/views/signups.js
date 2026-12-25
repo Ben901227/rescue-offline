@@ -1,14 +1,14 @@
 // 審核報名與個別加入（#/signups?id=…）。帶隊官與幹部用；電話、緊急聯絡人、效期只有他們看得到。
 import { esc, sheet, closeSheet, toast, confirmBox } from '../ui.js';
 import { icon } from '../icons.js';
-import { isStaff } from '../cloud.js';
+import { isStaff, isAdmin } from '../cloud.js';
 import { listPeople, getPerson } from '../people.js';
 import { pendingSignups, dropSignup } from '../insurance.js';
 import * as co from '../callout.js';
 import { GROUPS, dateRange, seat, signupErrors } from '../lib/callout.js';
 import { daysText, reviewGroups, extraDates, isActive } from '../lib/calloutView.js';
 import { cohortText, contactErrors, peopleRows, todayTW } from '../lib/roster.js';
-import { isClosed } from '../lib/caseAccess.js';
+import { isClosed, isArchived } from '../lib/caseAccess.js';
 import { askSignature, askInsurance } from './insurance.js';
 import { errBox, showErrors, fld, card, busy } from './people.js';
 import { startPage, destroy, hashId, leads, calloutHref, chip, noticeChips, seatText, askReason, groupField, datesField, readPick, groupsOf } from './callout.js';
@@ -27,6 +27,7 @@ function open(p, app) {
   if (!leads(c)) return p.paint(`<h1 ${H1}>審核報名</h1>${card('<p>只有這個案件的帶隊官和幹部可以審核報名。</p>')}${back}`);
   const d = { notice: undefined, list: null, contacts: [], error: null, roster: [], queue: [] };
   const closed = isClosed(c) && !isStaff();
+  const archived = isArchived(c) && !isAdmin(); // 非搜救員的聯絡資料讀不到了
   const draw = () => p.alive() && p.paint(html());
   const contactOf = (pid) => d.contacts.find((x) => x.id === pid);
   const cohortOf = (pid) => d.roster.find((x) => x.id === pid)?.cohort;
@@ -41,8 +42,8 @@ function open(p, app) {
       <dl class="kv"><dt>${s.status === 'approved' ? '已核准' : '出勤日期'}</dt><dd>${daysText(s.status === 'approved' ? s.approvedDates : s.dates)}</dd>
         ${extra.length ? `<dt>想增加</dt><dd><b>${daysText(extra)}</b> ${chip('等待審核', 'warn')}</dd>` : ''}
         <dt>報名時間</dt><dd>${timeText(s.at)}</dd>
-        ${k ? `<dt>電話</dt><dd>${phone(k.phone)}</dd><dt>緊急聯絡人</dt><dd>${esc(k.emergency?.name || '')}${k.emergency?.relation ? `（${esc(k.emergency.relation)}）` : ''} ${phone(k.emergency?.phone || '')}</dd>` : '<dt>電話</dt><dd class="muted small">還沒有聯絡資料。幹部打開這一頁就會補上</dd>'}
-        ${expiry ? `<dt>到期日</dt><dd>${expiry}</dd>` : ''}${s.reason ? `<dt>加入原因</dt><dd>${esc(s.reason)}</dd>` : ''}</dl>
+        ${k ? `<dt>電話</dt><dd>${phone(k.phone)}</dd><dt>緊急聯絡人</dt><dd>${esc(k.emergency?.name || '')}${k.emergency?.relation ? `（${esc(k.emergency.relation)}）` : ''} ${phone(k.emergency?.phone || '')}</dd>` : `<dt>電話</dt><dd class="muted small">${s.kind === 'guest' && archived ? '結案滿 30 天，資料已封存，只有管理員看得到' : '還沒有聯絡資料。幹部打開這一頁就會補上'}</dd>`}
+        ${expiry ? `<dt>到期日</dt><dd>${expiry}</dd>` : ''}${s.reason ? `<dt>${s.kind === 'guest' ? '加入原因' : '備註'}</dt><dd>${esc(s.reason)}</dd>` : ''}</dl>
       <div class="btn-row">${buttons}</div></li>`;
   }
   const btn = (act, s, text, cls = '') => `<button type="button" class="btn small ${cls}" id="${act}-${esc(s.id)}" data-act="${act}" data-id="${esc(s.id)}" data-net aria-label="${text}：${esc(s.name)}">${text}</button>`;
@@ -145,17 +146,16 @@ function open(p, app) {
 
   function memberForm(who, priv) {
     const expired = isStaff() && !(priv?.expiry >= todayTW());
-    const must = !isStaff() || expired;
     const el = sheet(formHtml(`加入 ${esc(who.name)}`, `
-      ${expired ? `<p class="banner note" role="note"><span><b>${priv?.expiry ? `效期已過（${esc(priv.expiry)}），沒有補貼。` : priv === false ? '現在讀不到對方的效期。' : '沒有效期資料，沒有補貼。'}</b>要加入請寫原因。</span></p>` : isStaff() ? `<p class="small">到期日 ${esc(priv.expiry)}</p>` : '<p class="small">你看不到對方的效期，所以一律要寫原因。<b>效期已過的人沒有補貼。</b></p>'}
+      ${expired ? `<p class="banner note" role="note"><span><b>${priv?.expiry ? `效期已過（${esc(priv.expiry)}），沒有補貼。` : priv === false ? '現在讀不到對方的效期。' : '沒有效期資料，沒有補貼。'}</b></span></p>` : isStaff() ? `<p class="small">到期日 ${esc(priv.expiry)}</p>` : '<p class="small">你看不到對方的效期。<b>效期已過的人沒有補貼。</b></p>'}
       ${navigator.onLine ? '' : '<p class="banner note" role="note"><span><b>現在離線，還不知道對方的保險資料齊不齊全。</b>不齊全的話，連上網路後會退回，要由本人補好再重新簽名。</span></p>'}
-      ${reasonFld(must ? '加入的原因' : '加入的原因（可不填）', '例如：熟悉這一帶地形')}`));
+      ${reasonFld('備註（可不填）', '例如：熟悉這一帶地形')}`));
     const f = el.querySelector('form');
     el.querySelector('[data-back]').onclick = pickMember;
     f.onsubmit = async (e) => {
       e.preventDefault();
       const v = { ...readPick(f), reason: f.querySelector('#f-reason').value.trim() };
-      if (showErrors(f, { ...(must && !v.reason ? { reason: '請填加入的原因' } : {}), ...pickErrors(v) })) return;
+      if (showErrors(f, pickErrors(v))) return;
       const next = f.querySelector('[type=submit]');
       next.disabled = true;
       let insured = null;
@@ -266,19 +266,25 @@ function open(p, app) {
     d.queue = (await pendingSignups().catch(() => [])).filter((x) => x.caseId === id && x.kind !== 'self');
     draw();
   };
+  let asked = false;
   const got = (key) => (v, error) => {
     if (error) {
       if (key !== 'contacts') d.error = error;
     } else {
       d[key] = v;
       if (key === 'contacts') d.contactsRead = true;
+      if (key === 'list' && archived && !asked) {
+        asked = true;
+        co.contactsOf(id, v.filter((s) => s.kind !== 'guest').map((s) => s.id)).then((list) => got('contacts')(list, null), () => { asked = false; });
+      }
       fill();
     }
     draw();
   };
   p.keep(co.watchNotice(id, got('notice')));
   p.keep(co.watchSignups(id, got('list')));
-  p.keep(co.watchContacts(id, got('contacts')));
+  // 封存之後不能一次讀整份，改成名單到了再一個一個讀隊員的
+  if (!archived) p.keep(co.watchContacts(id, got('contacts')));
   window.addEventListener('signup-outbox', loadQueue);
   p.keep(() => window.removeEventListener('signup-outbox', loadQueue));
   listPeople().then((list) => {

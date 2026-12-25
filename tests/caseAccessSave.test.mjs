@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { cloud, importBackup, ME, BOSS, PID, MINE, acl, demo, wait, signIn, ids, server, online, mode, edit, actAs } from './fixtures/accessEnv.mjs';
-import { remote, calls, listening, offline, recheckRules } from './fixtures/fakeFirebase.mjs';
+import { remote, rules, calls, listening, offline, recheckRules } from './fixtures/fakeFirebase.mjs';
 import { db } from './fixtures/memoryDb.mjs';
 import { encode } from '../js/lib/fsCodec.js';
 
@@ -148,4 +148,45 @@ test('練習資料與學員不受影響', async () => {
   assert.equal(cloud.caps(await db.get('cases', 'practice')).edit, true);
   const r = await cloud.saveAndUpload({ ...demo('practice2', '練習二') });
   assert.equal(r.uploaded, true, r.reason);
+});
+
+test('結案時，還在讓人報名的召集一起結束，不通知；草稿、已取消、沒有召集的不動', async () => {
+  actAs(BOSS);
+  await mode('restricted');
+  await signIn(BOSS);
+  const at = `notices/${MINE}`;
+  for (const [status, want, rev] of [['open', 'ended', 4], ['cancelled', 'cancelled', 3], ['draft', 'draft', 3]]) {
+    remote.set(at, { title: '示範山', status, rev: 3, approved: { field: 1, support: 0, drone: 0 } });
+    await cloud.closeCase(MINE);
+    assert.deepEqual([remote.get(at).status, remote.get(at).rev, remote.get(at).approved.field], [want, rev, 1]);
+    assert.ok(server().closedAtMs);
+    await cloud.reopenCase(MINE);
+    assert.equal(remote.get(at).status, want, '重新開案不會重新開放報名');
+  }
+  assert.deepEqual(remote.ids('pushJobs'), []);
+  remote.delete(at);
+  await cloud.closeCase(MINE);
+  assert.equal(remote.get(at), undefined);
+});
+
+test('結案時剛好有人審核報名：重讀召集再做，不會結案卻留著召集', async () => {
+  actAs(BOSS);
+  await mode('restricted');
+  await signIn(BOSS);
+  const at = `notices/${MINE}`;
+  remote.set(at, { title: '示範山', status: 'open', rev: 3, approved: { field: 1, support: 0, drone: 0 } });
+  const usual = { ...rules };
+  let refused = false;
+  rules.write = (path) => {
+    if (refused || path !== at) return true;
+    refused = true;
+    return false;
+  };
+  rules.read = (ref) => {
+    if (refused && ref.path === at && remote.get(at).rev === 3) remote.set(at, { ...remote.get(at), rev: 4 }); // 別人剛審核完
+    return true;
+  };
+  await cloud.closeCase(MINE).finally(() => Object.assign(rules, usual));
+  assert.deepEqual([remote.get(at).status, remote.get(at).rev], ['ended', 5]);
+  assert.ok(server().closedAtMs);
 });

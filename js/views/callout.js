@@ -6,12 +6,14 @@ import { state as cloud, caps, isStaff, isTrainee, email, inPractice, onChange, 
 import { getPerson, listPeople } from '../people.js';
 import { isInsured, submitSignup, pendingSignups, dropSignup } from '../insurance.js';
 import * as co from '../callout.js';
-import { GROUPS, noticeErrors, signupErrors, needsNewSignature, canSelfCancel, seat, shownStatus, lineText, dateRange } from '../lib/callout.js';
-import { dayText, daysText, meetText, leakErrors, newNotice, leaderNames, subjectNames, joinBlock, signupState, isActive } from '../lib/calloutView.js';
+import { GROUPS, isMapUrl, mapUrlOf, noticeErrors, signupErrors, needsNewSignature, canSelfCancel, seat, shownStatus, lineText, dateRange } from '../lib/callout.js';
+import { dayText, daysText, meetText, leakErrors, newNotice, leaderNames, subjectNames, joinBlock, signupState, isActive, boardNotices } from '../lib/calloutView.js';
 import { isClosed } from '../lib/caseAccess.js';
 import { CATEGORIES, cohortText, peopleRows, todayTW } from '../lib/roster.js';
 import { askSignature } from './insurance.js';
 import { page, leave, busy, errBox, showErrors, fld, card } from './people.js';
+import { pushCardHtml, bindPushCard, watchPushJob } from './push.js';
+import { pushOffered } from '../push.js';
 
 const H1 = 'class="page-title"';
 const link = (path, id) => `#/${path}?id=${encodeURIComponent(id)}`;
@@ -177,6 +179,8 @@ export const readPick = (form) => ({
 });
 export const groupsOf = (n, always = '') => Object.keys(GROUPS).filter((g) => seat(n, g).need || g === always).map((g) => ({ g, note: n.groups[g]?.note, seats: seatText(n, g) }));
 
+const sentChange = new Map(); // 案件編號 → 這次開 App 期間最後一次「集合變更」通知的 rev，用來看發送結果
+
 // ---------- 簡要資訊與報名（#/callout） ----------
 let picking = null; // 選到一半的報名 { id, group, dates, editing }：去填保險資料再回來時還在
 export const detail = {
@@ -191,7 +195,27 @@ function openDetail(p, app) {
   const d = { notice: undefined, error: null, mine: undefined, priv: undefined, insured: null, queued: null, waiting: 0 };
   if (picking?.id !== id || picking.who !== email()) picking = null;
 
-  const draw = () => p.alive() && p.paint(html());
+  // 通知卡片與發送結果有自己的狀態：整頁重畫時放回同一個元素，不重做
+  const slots = { push: document.createElement('div'), job: document.createElement('div') };
+  slots.push.innerHTML = pushCardHtml();
+  bindPushCard(slots.push, { onlyOff: true });
+  const jobs = { key: '', stop: () => {} };
+  p.keep(() => jobs.stop());
+  const watchJob = () => {
+    const n = d.notice;
+    const key = !leader() || !pushOffered() || !n ? '' : n.status === 'cancelled' ? `cancel~${id}` : n.status === 'open' ? (sentChange.has(id) ? `change~${id}~${sentChange.get(id)}` : `call~${id}`) : '';
+    if (key === jobs.key) return;
+    jobs.stop();
+    slots.job.innerHTML = '';
+    jobs.key = key;
+    jobs.stop = key ? watchPushJob(slots.job, key) : () => {};
+  };
+  const draw = () => {
+    if (!p.alive()) return;
+    watchJob();
+    p.paint(html());
+    for (const [k, node] of Object.entries(slots)) p.root.querySelector(`[data-slot="${k}"]`)?.replaceWith(node);
+  };
   const html = () => {
     const n = d.notice;
     if (n === undefined && !d.error) return `<h1 ${H1}>召集</h1><p class="muted" role="status">讀取中…</p>`;
@@ -203,10 +227,11 @@ function openDetail(p, app) {
       ${n.drill ? '<p class="banner note">這是演練，不會有積分與補貼。</p>' : ''}
       ${leader() ? leaderCard(n) : ''}
       <section class="card"><h2>集合與任務</h2>
-        <dl class="kv"><dt>集合時間</dt><dd><b>${esc(meetText(n))}</b></dd><dt>集合地點</dt><dd><b>${esc(n.meetPlace)}</b></dd><dt>大概地區</dt><dd>${esc(n.area)}</dd><dt>期間</dt><dd>${periodText(n)}（${dateRange(n.startDate, n.endDate).length} 天）</dd>
+        <dl class="kv"><dt>集合時間</dt><dd><b>${esc(meetText(n))}</b></dd><dt>集合地點</dt><dd><b>${esc(n.meetPlace)}</b>${isMapUrl(n.mapUrl) ? `<br><a class="btn small map-link" href="${esc(n.mapUrl)}" target="_blank" rel="noopener noreferrer">在 Google 地圖開啟</a>` : ''}</dd><dt>大概地區</dt><dd>${esc(n.area)}</dd><dt>期間</dt><dd>${periodText(n)}（${dateRange(n.startDate, n.endDate).length} 天）</dd>
           <dt>類別</dt><dd>${CATEGORIES[n.category]}</dd><dt>帶隊官</dt><dd>${esc(n.leaderNames.join('、'))}</dd><dt>補貼天數上限</dt><dd>${n.drill || !n.capDays ? '這次沒有補貼' : `${n.capDays} 天`}</dd></dl></section>
       <section class="card"><h2>需要的人</h2><ul class="acl-list">${groupsOf(n).map(({ g, note, seats }) => `<li><span class="acl-name"><b>${GROUPS[g]}</b><br><span class="small">${seats}</span>${note ? `<br><span class="small">工作：${esc(note)}</span>` : ''}</span></li>`).join('')}</ul></section>
       ${mineHtml(n)}
+      <div data-slot="push"></div>
       <a class="btn" href="#/list">← 回案件目錄</a>`;
   };
   const missing = () => {
@@ -225,6 +250,7 @@ function openDetail(p, app) {
   };
   const leaderCard = (n) => `<section class="card accent"><h2>帶隊官</h2>
       <div class="stack">${d.waiting ? `<p role="status"><b>${d.waiting} 人在等審核</b></p>` : ''}${n.status === 'open' && isClosed(theCase()) ? '<p class="banner note" role="note">案件已結案，但召集還在讓人報名。請按「結束報名」。</p>' : ''}
+      <div data-slot="job"></div>
       <a class="btn primary" href="${signupsHref(id)}">審核報名、加入人員</a>
       <div class="btn-row"><button type="button" class="btn" data-act="copy">複製 LINE 通知</button><button type="button" class="btn" data-act="share">分享</button></div>
       ${n.status === 'cancelled' ? '' : `<div class="btn-row"><a class="btn" href="${link('notice', id)}">修改召集</a>${n.status === 'open' ? '<button type="button" class="btn" id="coEnd" data-act="end" data-net>結束報名</button>' : ''}<button type="button" class="btn danger" id="coCancel" data-act="cancel" data-net>取消召集</button></div>`}
@@ -408,7 +434,7 @@ async function openEditor(p, app) {
     ${changed ? '<div class="banner note" role="alert"><span><b>別人也改過這次召集。</b>下面是你填的，儲存後會蓋掉對方改的。<br><button type="button" class="btn" id="noTheirs" style="margin-top:8px">改用對方的內容</button></span></div>' : ''}
     ${!sent && !cloud.restricted ? `<p class="banner note" role="note">${esc(co.NOT_RESTRICTED)}</p>` : ''}
     ${!sent && closed ? '<p class="banner note" role="note">案件已結案，不能發送召集。</p>' : ''}
-    <p class="banner plain">${icon('alert')}<span>召集會通知全隊，也會貼到 LINE。<b>不要寫失蹤者的姓名、電話和精確座標。</b></span></p>
+    <p class="banner plain">${icon('alert')}<span>召集會通知全隊，也會貼到 LINE。<b>不要寫失蹤者的姓名、電話和位置座標。</b></span></p>
     <form id="noForm" class="stack" novalidate>
       <section class="card"><h2>任務</h2>
         ${fld('title', '案名', text('title', 60), '隊員會看到這個名稱，不要寫失蹤者的姓名')}
@@ -419,7 +445,8 @@ async function openEditor(p, app) {
         ${fld('leaderNames', '帶隊官', `<input type="text" id="f-leaderNames" readonly value="${esc(v.leaderNames.join('、'))}">`, `從「<a href="#/access?id=${encodeURIComponent(id)}">參與的人</a>」帶入，要換人請到那裡改`)}</section>
       <section class="card"><h2>集合</h2>
         ${fld('meetAt', '集合時間', `<input type="datetime-local" id="f-meetAt" value="${esc(v.meetAt)}">`)}
-        ${fld('meetPlace', '集合地點', text('meetPlace', 100), '寫清楚停車場、路標或里程，不要寫座標')}</section>
+        ${fld('meetPlace', '集合地點', text('meetPlace', 100), '寫清楚停車場、路標或里程，不要寫座標')}
+        ${fld('mapUrl', 'Google 地圖網址（可不填）', '<input type="text" id="f-mapUrl" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false">', '在 Google 地圖找到集合地點，按「分享」複製後貼在這裡。全隊和 LINE 群組都看得到這個位置，請不要貼失蹤者的位置')}</section>
       <section class="card"><h2>需要的人</h2><fieldset class="fld" data-fld="groups"><legend>各組需要幾人</legend><small id="f-groups-hint">不需要的組填 0</small>
         ${Object.entries(GROUPS).map(([g, name]) => `<div class="need-row"><label for="n-${g}">${name}</label><input type="number" id="n-${g}" min="0" max="999" inputmode="numeric" value="${v.groups[g]?.need || 0}"><input type="text" id="w-${g}" maxlength="200" value="${esc(v.groups[g]?.note || '')}" placeholder="工作說明（可不填）" aria-label="${name}的工作說明" autocomplete="off"></div>`).join('')}</fieldset>
         ${fld('capDays', '補貼天數上限', `<input type="number" id="f-capDays" min="0" max="30" inputmode="numeric" value="${v.capDays ?? ''}">`, '每人最多補貼幾天；這次沒有補貼就填 0')}</section>
@@ -432,12 +459,13 @@ async function openEditor(p, app) {
       <a class="btn" href="${calloutHref(id)}">← 回召集</a></form>`);
   const f = p.root.querySelector('#noForm');
   const $ = (k) => f.querySelector(k);
+  $('#f-mapUrl').value = v.mapUrl || '';
   const num = (s) => (s.trim() === '' ? null : Number(s));
   const values = () => {
     const drill = sent ? v.drill : !!$('#f-drill')?.checked;
     return {
       title: $('#f-title').value, area: $('#f-area').value, category: $('#f-category').value, startDate: $('#f-startDate').value, endDate: $('#f-endDate').value,
-      meetAt: $('#f-meetAt').value.slice(0, 16), meetPlace: $('#f-meetPlace').value, capDays: num($('#f-capDays').value),
+      meetAt: $('#f-meetAt').value.slice(0, 16), meetPlace: $('#f-meetPlace').value, mapUrl: mapUrlOf($('#f-mapUrl').value), capDays: num($('#f-capDays').value),
       groups: Object.fromEntries(Object.keys(GROUPS).map((g) => [g, { need: num($(`#n-${g}`).value) ?? 0, note: $(`#w-${g}`).value }])),
       leaderNames: v.leaderNames, drill, audience: sent ? v.audience : drill ? [...audience] : ['all'],
     };
@@ -498,11 +526,12 @@ async function openEditor(p, app) {
     if (showErrors(f, { ...noticeErrors(next), ...leakErrors(next, subjectNames(c)) })) return;
     if (sent) {
       const people = Object.values(notice.approved).reduce((a, b) => a + b, 0);
-      const moved = notice.status === 'open' && people > 0 && (next.meetAt !== notice.meetAt || next.meetPlace.trim() !== notice.meetPlace);
+      const moved = notice.status === 'open' && people > 0 && (next.meetAt !== notice.meetAt || next.meetPlace.trim() !== notice.meetPlace || next.mapUrl !== (notice.mapUrl || ''));
       if (moved && !(await confirmBox(`集合時間或地點改了，會通知已核准的 ${people} 人。要儲存嗎？`, { ok: '儲存並通知' }))) return;
       let r;
       if (await p.run($('#noSave'), '儲存中…', async () => { r = await co.updateNotice(id, next, { base }); })) {
         dirty = false;
+        if (r.notified) sentChange.set(id, r.rev);
         go(r.notified ? '已儲存，會通知已核准的人' : '已儲存，這次修改不會發通知');
       }
       return;
@@ -545,7 +574,7 @@ async function openEditor(p, app) {
 
 // ---------- 案件目錄上的「召集中」 ----------
 // 監聽只有一份，換頁或重畫時沿用，才不會每次都閃一下
-const board = { who: '', list: null, mine: new Map(), subs: [], boxes: new Set() };
+const board = { who: '', list: null, closed: new Set(), mine: new Map(), subs: [], boxes: new Set() };
 function boardReset() {
   const ok = cloud.user && cloud.role && !isTrainee() && !inPractice() && (cloud.personId || isStaff());
   const who = ok ? [email(), cloud.role, cloud.personId].join('|') : '';
@@ -558,7 +587,7 @@ function boardReset() {
     board.subs.push(() => watching.forEach((off) => off()));
     board.subs.push(co.watchNotices((list) => {
       const today = todayTW();
-      board.list = (list || []).filter((n) => n.endDate >= today).sort((a, b) => (b.status === 'open') - (a.status === 'open'));
+      board.list = (list || []).filter((n) => n.endDate >= today);
       for (const n of board.list) if (cloud.personId && !watching.has(n.id)) {
         watching.set(n.id, co.watchMySignup(n.id, cloud.personId, (s) => {
           board.mine.set(n.id, s);
@@ -570,7 +599,7 @@ function boardReset() {
   }
   boardDraw();
 }
-const boardHtml = () => (board.list?.length ? `<h2>召集</h2>${board.list.map((n) => {
+const boardHtml = (list = boardNotices(board.list, { today: todayTW(), closed: board.closed, mine: board.mine })) => (list.length ? `<h2>召集</h2>${list.map((n) => {
   const s = board.mine.get(n.id);
   const mine = s && n.status !== 'cancelled' ? shownStatus(s, n) : '';
   return `<a class="card callout-card ${n.status === 'open' ? 'accent' : ''}" href="${calloutHref(n.id)}"><span><b>${esc(n.title)}</b> ${noticeChips(n)}${mine ? ` ${chip(`我：${mine}`, mine === '已核准' ? 'ok' : mine === '等待審核' || mine === '候補' ? 'warn' : 'muted')}` : ''}<br><span class="small">${n.status === 'cancelled' ? '請不要前往集合' : `集合：${esc(meetText(n))} ${esc(n.meetPlace)}`}</span><br><span class="muted small">${esc(n.area)}・${periodText(n)}</span></span><span aria-hidden="true">›</span></a>`;
@@ -588,9 +617,10 @@ function boardDraw() {
 }
 let watchingBoard = false;
 // 放在頁面裡的 <section class="stack" data-callouts hidden>
-export function showCallouts(root) {
+export function showCallouts(root, cases = []) {
   const box = root.querySelector('[data-callouts]');
   if (!box) return;
+  board.closed = new Set(cases.filter(isClosed).map((c) => c.id));
   if (!watchingBoard) onChange(boardReset);
   watchingBoard = true;
   board.boxes.add(box);

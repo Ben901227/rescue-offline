@@ -37,7 +37,7 @@ test('存草稿：可以不完整，不產生通知，也不帶多餘的欄位',
   await co.saveNotice('c1', { ...N, title: '', meetAt: '', capDays: null, missing: '王大明', status: 'open', rev: 9 });
   const { updatedAt, ...n } = get();
   assert.ok(updatedAt);
-  assert.deepEqual(n, { ...N, title: '', meetAt: '', capDays: null, status: 'draft', approved: { field: 0, support: 0, drone: 0 }, rev: 1, by: LEAD });
+  assert.deepEqual(n, { ...N, title: '', meetAt: '', mapUrl: '', capDays: null, status: 'draft', approved: { field: 0, support: 0, drone: 0 }, rev: 1, by: LEAD });
   await co.saveNotice('c1', N);
   assert.deepEqual([get().title, get().rev, get().status], ['示範山', 2, 'draft']);
   assert.deepEqual(jobs(), []);
@@ -75,7 +75,7 @@ test('修改：只有集合時間、地點變了才通知，而且要有人已�
   const groups = { ...N.groups, support: { need: 1, note: '改成搬運' } };
   assert.deepEqual(await co.updateNotice('c1', { ...N, groups }), { notified: false });
   assert.deepEqual([get().rev, get().groups.support.note, jobs()], [5, '改成搬運', []]);
-  assert.deepEqual(await co.updateNotice('c1', { ...N, groups, meetPlace: '虛構車站' }), { notified: true });
+  assert.deepEqual(await co.updateNotice('c1', { ...N, groups, meetPlace: '虛構車站' }), { notified: true, rev: 6 });
   assert.deepEqual([get().rev, jobs(), get().approved.field], [6, ['change~c1~6'], 1]);
   assert.deepEqual(await co.updateNotice('c1', { ...N, groups, meetPlace: '虛構車站' }), { notified: false }); // 沒有改就不寫
   assert.equal(get().rev, 6);
@@ -190,4 +190,12 @@ test('兩個人同時建立：後存的人會被提醒，不會蓋掉；內容�
 test('草稿的數字填錯時說出是哪一欄', async () => {
   await assert.rejects(co.saveNotice('c1', { ...N, capDays: 1.5 }), /補貼天數/);
   await assert.rejects(co.saveNotice('c1', { ...N, groups: { ...N.groups, field: { need: 1000, note: '' } } }), /名額/);
+});
+
+test('只改地圖網址也算集合地點變更；網址不對就不存', async () => {
+  open();
+  const url = 'https://maps.app.goo.gl/AbC123';
+  assert.deepEqual(await co.updateNotice('c1', { ...N, mapUrl: `虛構停車場 ${url}` }), { notified: true, rev: 5 });
+  assert.deepEqual([get().mapUrl, jobs()], [url, ['change~c1~5']]);
+  await assert.rejects(co.updateNotice('c1', { ...N, mapUrl: 'https://example.com' }), /Google 地圖/);
 });

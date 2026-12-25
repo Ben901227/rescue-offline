@@ -30,6 +30,13 @@ export function dateRange(startDate, endDate) {
   return Array.from({ length: to - from + 1 }, (_, i) => new Date((from + i) * 86400000).toISOString().slice(0, 10));
 }
 
+// 集合地點的 Google 地圖網址，可以不填。從手機「分享」貼上的內容會連地名一起帶進來，只留網址
+export const mapUrlOf = (s) => (typeof s === 'string' ? /https?:\/\/\S+/.exec(s)?.[0] ?? s.trim() : '');
+// 和 firestore.rules 的 okMap 相同：連結會給全隊點，只收 Google 地圖
+const MAP_URL = /^https:\/\/(maps\.app\.goo\.gl|goo\.gl\/maps|maps\.google\.com(\.tw)?|(www\.)?google\.com(\.tw)?\/maps)([/?#]\S*)?$/;
+const MAP_LIMIT = 500;
+export const isMapUrl = (s) => typeof s === 'string' && s.length <= MAP_LIMIT && MAP_URL.test(s);
+
 function groupsError(groups) {
   const list = Object.entries(groups || {});
   if (list.some(([g, v]) => !Object.hasOwn(GROUPS, g) || !isCount(v?.need))) return '名額要填 0 以上的整數';
@@ -48,6 +55,7 @@ export function noticeErrors(notice) {
     if (!s) errors[k] = `請填${label[k]}`;
     else if (s.length > max) errors[k] = `${label[k]}最多 ${max} 字`;
   }
+  if (n.mapUrl && !isMapUrl(n.mapUrl)) errors.mapUrl = n.mapUrl.length > MAP_LIMIT ? '網址太長，請在 Google 地圖按「分享」再複製' : '只能貼 Google 地圖的網址';
   if (dayIndex(n.startDate) === null) errors.startDate = '請選開始日期';
   if (dayIndex(n.endDate) === null) errors.endDate = '請選結束日期';
   if (!errors.startDate && !errors.endDate) {
@@ -125,7 +133,7 @@ export function canSelfCancel(signup, today) {
 }
 
 // ---- 通知文字 ----
-// 只取用下面寫明的欄位，不展開整個物件：召集資訊以外的內容（失蹤者、電話、座標、金額）不能帶出去
+// 只取用下面寫明的欄位，不展開整個物件：召集資訊以外的內容（失蹤者、電話、金額）不能帶出去
 
 const drillMark = (n) => (n.drill ? '【演練】' : '');
 const meetText = (n) => oneLine(n.meetAt).replace('T', ' ');
@@ -142,6 +150,7 @@ export function lineText(notice, url) {
   const rows = [
     ['地區', oneLine(notice.area)],
     ['集合', [meetText(notice), oneLine(notice.meetPlace)].filter(Boolean).join(' ')],
+    ['地圖', isMapUrl(notice.mapUrl) ? notice.mapUrl : ''],
     ['期間', period[0] === period[1] ? period[0] : period.join('～')],
     ['帶隊官', (notice.leaderNames || []).map(oneLine).filter(Boolean).join('、')],
   ];

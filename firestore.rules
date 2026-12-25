@@ -275,6 +275,12 @@ service cloud.firestore {
       return m.role in ['admin', 'staff']
         || (m.role == 'member' && m.get('personId', null) != null && m.personId in get(caseDoc(c)).data.get(role, []));
     }
+    // 結案滿 30 天：非搜救員的聯絡與保險資料封存，只有管理員讀得到，不會刪除；重新開案就恢復。
+    // 案件已經刪除時讀不到案件，等於拒絕，也只剩管理員。畫面用的同一套規定在 js/lib/caseAccess.js 的 isArchived
+    function archived(c) {
+      let closed = get(caseDoc(c)).data.get('closedAtMs', null);
+      return closed != null && request.time.toMillis() >= closed + 2592000000;
+    }
     function stamped(d) { return d.by == myEmail() && d.updatedAt == request.time; }
     function text(s, min, max) { return s is string && s.size() >= min && s.size() <= max; }
     function count(n) { return n is int && n >= 0; }
@@ -318,15 +324,20 @@ service cloud.firestore {
       }
       // 欄位是固定的：失蹤者資料、金額放不進來。草稿可以不完整，發送出去的一定要完整
       function okNotice(d) {
-        return d.keys().hasOnly(['title', 'area', 'meetAt', 'meetPlace', 'startDate', 'endDate', 'category', 'groups', 'capDays', 'leaderNames',
+        return d.keys().hasOnly(['title', 'area', 'meetAt', 'meetPlace', 'mapUrl', 'startDate', 'endDate', 'category', 'groups', 'capDays', 'leaderNames',
             'audience', 'drill', 'status', 'cancelReason', 'approved', 'last', 'rev', 'updatedAt', 'by'])
-          && stamped(d) && text(d.get('cancelReason', ''), 0, 200)
+          && stamped(d) && text(d.get('cancelReason', ''), 0, 200) && okMap(d.get('mapUrl', ''))
           && d.audience is list && d.audience.size() <= 200
           && (d.drill == true ? d.audience.size() > 0 && !('all' in d.audience) : d.drill == false && d.audience == ['all'])
           && d.approved.size() == 3 && count(d.approved.field) && count(d.approved.support) && count(d.approved.drone)
           && d.leaderNames is list && d.leaderNames.size() <= 20
           && okGroups(d.groups, d.status)
           && (d.status == 'draft' ? okDraft(d) : complete(d));
+      }
+      // 集合地點的地圖網址，可以不填。全隊都會點，只收 Google 地圖（和 js/lib/callout.js 的 isMapUrl 相同）
+      function okMap(s) {
+        return s == '' || (text(s, 1, 500)
+          && s.matches('^https://(maps[.]app[.]goo[.]gl|goo[.]gl/maps|maps[.]google[.]com([.]tw)?|(www[.])?google[.]com([.]tw)?/maps)([/?#][^\\s]*)?$'));
       }
       function okGroups(all, status) {
         let field = all.get('field', null);
@@ -471,7 +482,7 @@ service cloud.firestore {
           && (b.status == 'pending' || (request.time < dayStart(b.approvedDates[0]) && (b.actual.size() > 0 || gone()) && counted(b.group, -1)));
       }
 
-      // 帶隊官替別人加入，之後還要另外核准。過期、沒有效期的人和非搜救員都要寫原因
+      // 帶隊官替別人加入，之後還要另外核准。過期的人也可以加，只是沒有補貼；非搜救員要寫原因
       function leaderAdd(d) {
         let n = get(noticeDoc(caseId)).data;
         return mayAddPeople(caseId) && fresh(d) && n.status in ['open', 'ended'] && inPeriod(d, n)
@@ -486,8 +497,7 @@ service cloud.firestore {
       function okAdded(d) {
         let p = get(privatePath(pid)).data;
         return !isGuest(pid) && d.name == get(/databases/$(database)/documents/people/$(pid)).data.name && reachable(p)
-          && text(d.get('reason', ''), 0, 200)
-          && (d.get('reason', '') != '' || (isDay(p.get('expiry', null)) && request.time < dayStart(p.expiry) + duration.value(1, 'd')));
+          && text(d.get('reason', ''), 0, 200);
       }
 
       // 日期沒有增加
@@ -574,7 +584,9 @@ service cloud.firestore {
         let s = getAfter(signupPath(caseId, pid)).data;
         return s.status in ['pending', 'approved'] || s.actual.size() > 0;
       }
-      allow read: if leads(caseId) || isInsurer();
+      allow get: if (leads(caseId) || isInsurer()) && (isAdmin() || !isGuest(pid) || !archived(caseId));
+      // 整份名單裡可能有非搜救員，封存後就不能一次讀
+      allow list: if (leads(caseId) || isInsurer()) && (isAdmin() || !archived(caseId));
       // 本人不能報名後又把電話或緊急聯絡人清空
       function filled(d) { return text(d.phone, 1, 20) && text(d.emergency.name, 1, 60) && text(d.emergency.phone, 1, 20); }
       allow create, update: if (isStaff() || (isMe(pid) && filled(request.resource.data))) && !isGuest(pid) && active()
@@ -669,7 +681,8 @@ service cloud.firestore {
       function matchesMine(d, m) {
         return m.last4 == d.idNo[6:10] && m.beneficiaryLast4 == d.beneficiaryId[6:10] && m.birthday == d.birthday && m.beneficiary == d.beneficiary;
       }
-      allow read: if isInsurer();
+      allow get: if isInsurer() && (isAdmin() || !isGuest(pid) || resource == null || !archived(resource.data.caseId));
+      allow list: if isInsurer() && isAdmin();
       allow create, update: if (isMe(pid) || isInsurer()) && okFull(request.resource.data);
       // 承辦人可以先存一部分，但不能標成已填
       allow create, update: if isInsurer()
@@ -682,7 +695,8 @@ service cloud.firestore {
       allow delete: if mayClear(pid) && !existsAfter(minePath(pid)) && !existsAfter(filledPath(pid));
     }
     match /insuranceMine/{pid} {
-      allow read: if isMe(pid) || isInsurer();
+      allow get: if isMe(pid) || (isInsurer() && (isAdmin() || !isGuest(pid) || resource == null || !archived(get(insurancePath(pid)).data.caseId)));
+      allow list: if isInsurer() && isAdmin();
       allow create, update: if wroteInsurance(pid) && getAfter(filledPath(pid)).data.filled == true
         && request.resource.data.keys().hasOnly(['last4', 'birthday', 'beneficiary', 'beneficiaryLast4', 'consentAt', 'consentVersion'])
         && request.resource.data.consentVersion is int

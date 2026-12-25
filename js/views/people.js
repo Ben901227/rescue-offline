@@ -334,8 +334,11 @@ export const person = {
         ${mine ? contactForm(priv) : priv ? contactHtml(priv) : ''}
         ${isAdmin() && p ? `<section class="card"><h2>管理員</h2><div class="btn-row"><button type="button" class="btn" id="pEdit" data-net>修改姓名、期別</button><button type="button" class="btn" id="pReset" data-net>調整效期</button>${mine ? '' : '<button type="button" class="btn danger" id="pLeave" data-net>辦理離隊</button>'}</div></section>` : ''}
         <section class="card"><h2>積分紀錄${points?.length ? ` <span class="chip muted">${points.length}</span>` : ''}</h2>${pointsHtml(points)}</section>
+        <section class="card" id="pAtt"></section>
         ${back}`;
       refresh();
+      const att = root.querySelector('#pAtt');
+      import('./attendance.js').then((m) => m.showAttendanceHistory(att, pid)).catch(() => (att.hidden = true)); // 出勤頁也用到這個檔案，用到時才載入
       if (mine) {
         const n = await unseen('me', pid, data);
         if (!alive()) return;
@@ -613,6 +616,7 @@ export const activity = {
           <div id="pickErr" aria-live="polite"></div>
           <div class="pick-list" id="pickList"></div>
         </fieldset>
+        <p class="banner plain">App 裡有召集的任務，核定出勤時就會自動加分，<b>不要在這裡再登記一次</b>。</p>
         <section class="card">
           <p id="actSum" aria-live="polite"></p>
           <p class="small muted" id="actNames"></p>

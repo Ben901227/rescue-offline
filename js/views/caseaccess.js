@@ -234,10 +234,10 @@ export async function render(el, app) {
     }
     if (b.id === 'caseClose') {
       if (dirty) return toast('名單改過還沒儲存，請先按「儲存名單」', 5000);
-      if (await confirmBox(`「${c.meta.name}」要結案嗎？結案後大家只能看，不能再改。有召集報名的案件，簽名圖檔會在一天內刪除，請先確認保險已辦好。`, { ok: '結案' })) await run(() => closeCase(c.id), '已結案');
+      if (await confirmBox(`「${c.meta.name}」要結案嗎？結案後大家只能看，不能再改。還在收報名的召集會一起結束。有召集報名的案件，簽名圖檔會在一天內刪除，請先確認保險已辦好。`, { ok: '結案' })) await run(() => closeCase(c.id), '已結案');
       return;
     }
-    if (b.id === 'caseReopen' && (await confirmBox(`「${c.meta.name}」要重新開案嗎？`, { ok: '重新開案' }))) await run(() => reopenCase(c.id), '已重新開案');
+    if (b.id === 'caseReopen' && (await confirmBox(`「${c.meta.name}」要重新開案嗎？已經結束的召集不會重新開放報名，要加人請在審核頁個別加入。`, { ok: '重新開案' }))) await run(() => reopenCase(c.id), '已重新開案');
   });
 
   // 名單改到一半時不換內容，免得剛選的人不見；按儲存時會再和雲端核對

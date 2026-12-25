@@ -15,10 +15,9 @@ const three = (pid) => ['insurance', 'insuranceMine', 'insuranceStatus'].map((c)
 const clear = (pid) => k.seed(async (db) => { for (const [, p] of three(pid)) await deleteDoc(ref(db, p)); });
 
 test('完整資料：只有保險承辦人讀得到；幹部、其他管理員、帶隊官、本人都讀不到', async () => {
-  for (const n of ['insurer', 'owner']) {
-    await assertSucceeds(getDoc(ref(k.as(n), 'insurance/p4')));
-    await assertSucceeds(getDocs(collection(k.as(n), 'insurance')));
-  }
+  for (const n of ['insurer', 'owner']) await assertSucceeds(getDoc(ref(k.as(n), 'insurance/p4')));
+  await assertSucceeds(getDocs(collection(k.as('owner'), 'insurance')));
+  await assertFails(getDocs(collection(k.as('insurer'), 'insurance'))); // 裡面有封存的非搜救員，只能一個一個讀
   for (const n of ['admin', 'staff', 'leader', 'fresh', 'other', 'lapsed', 'trainee', null]) {
     await assertFails(getDoc(ref(k.as(n), 'insurance/p4')));
     await assertFails(getDocs(collection(k.as(n), 'insurance')));

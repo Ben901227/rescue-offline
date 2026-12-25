@@ -63,7 +63,9 @@ test('notices：內容不對、夾帶其他欄位（金額、失蹤者資料）�
   const up = (x) => [['update', 'notices/c1', { rev: 2, updatedAt: now(), by: mail('leader'), ...x }]];
   for (const x of [{ title: '' }, { title: 'x'.repeat(61) }, { meetAt: '明天' }, { startDate: '2030/01/01' }, { endDate: day(1) }, { category: 'coach' }, { capDays: '3' }, { capDays: -1 }, { audience: ['p4'] }, { audience: [] },
     { groups: { field: { need: '2', note: '' } } }, { groups: { field: { need: 2, note: '', phone: '0900000000' } } }, { groups: { cook: { need: 2, note: '' } } }, { allowance: 700 }, { missing: '虛構' }, { approved: { field: -1, support: 0, drone: 0 } }]) await no('leader', up(x));
-  await ok('leader', up({ meetPlace: '新的地點' }));
+  for (const mapUrl of ['https://example.com/maps', 'http://maps.app.goo.gl/a', 'https://maps.app.goo.gl.example.com/a', 'https://www.google.com/search?q=a', 'javascript:alert(1)', 'https://maps.app.goo.gl/a b', `https://maps.app.goo.gl/${'a'.repeat(500)}`, 3]) await no('leader', up({ mapUrl }));
+  await ok('leader', up({ meetPlace: '新的地點', mapUrl: 'https://maps.app.goo.gl/AbC123' }));
+  await ok('leader', up({ mapUrl: '', rev: 3 }));
 });
 
 test('notices：演練只有幹部能設定，發出後不能換成演練或改對象；還沒切換成 restricted 不能發送', async () => {
@@ -236,14 +238,13 @@ test('contacts：改自己的電話時，同一批更新報名中的聯絡資料
 });
 
 // ---------- 個別加入 ----------
-test('個別加入：帶隊官可以；過期的人要有原因；一定要有保險資料、電話與當面簽名', async () => {
+test('個別加入：帶隊官可以，過期的人也不用寫原因；一定要有保險資料、電話與當面簽名', async () => {
   await ok('leader', addOps('leader', 'p5'));
-  await no('leader', addOps('leader', 'p6'));
-  await no('leader', addOps('leader', 'p6', { x: { reason: '' } }));
   for (const n of ['recorder', 'joined', 'fresh', 'other']) await no(n, addOps(n, 'p6', { x: { reason: '熟悉地形' } }));
   await no('leader', tweak(addOps('leader', 'p6', { x: { reason: '熟悉地形' } }), { signatures: null }));
   await no('leader', tweak(addOps('leader', 'p6', { x: { reason: '熟悉地形' } }), { signatures: { onBehalf: false } }));
-  await ok('leader', addOps('leader', 'p6', { x: { reason: '熟悉地形' } }));
+  await no('leader', addOps('leader', 'p6', { x: { reason: 'x'.repeat(201) } }));
+  await ok('leader', addOps('leader', 'p6'));
   await k.put({ 'insuranceStatus/p4': { filled: false, at: Timestamp.now() } });
   await no('leader', addOps('leader', 'p4'));
   await k.put({ 'insuranceStatus/p4': { filled: true, at: Timestamp.now() }, 'peoplePrivate/p4': { ...kit.privOf('p4'), phone: '' } });
@@ -525,4 +526,46 @@ test('報名：把兩天接成一個字串、不存在的日期都不收', async
   await ok('fresh', signup('fresh', { dates: ['2027-02-28', '2027-03-01'] }));
   await k.put({ 'notices/c1': noticeOf('leader', { startDate: '2028-02-20', endDate: '2028-03-05', meetAt: '2028-02-20T08:00' }) });
   await ok('other', signup('other', { dates: ['2028-02-28', '2028-02-29', '2028-03-01'] }));
+});
+
+// ---------- 結案 ----------
+test('結案：同一批可以一起結束召集；召集的 rev 對不上就整批不寫', async () => {
+  const close = (rev) => [
+    ['update', 'cases/c1', { closedAtMs: Date.now(), lastRev: 'close1' }],
+    ['set', 'cases/c1/history/close1', { by: mail('leader'), byName: '', at: now(), kind: 'close', changes: [{ path: ['closedAtMs'], before: null, after: 1 }], routes: [] }],
+    ['update', 'notices/c1', { status: 'ended', rev, updatedAt: now(), by: mail('leader') }],
+  ];
+  await no('leader', close(3));
+  await ok('leader', close(2));
+  assert.equal((await k.read('notices/c1')).status, 'ended');
+});
+
+test('封存：結案滿 30 天，非搜救員的聯絡與保險資料只有管理員讀得到；隊員的不受影響；重新開案就恢復', async () => {
+  await ok('leader', guest('leader'));
+  await ok('fresh', signup('fresh'));
+  const G = ['cases/c1/contacts/guest-1', 'insurance/guest-1', 'insuranceMine/guest-1'];
+  const read = (who, path) => getDoc(ref(k.as(who), path));
+  const list = (who) => getDocs(collection(k.as(who), 'cases/c1/contacts'));
+  const closed = async (days) => k.seed((db) => updateDoc(ref(db, 'cases/c1'), { closedAtMs: days === null ? null : Date.now() - days * 86400000 }));
+  for (const days of [null, 29, null]) {
+    await closed(days);
+    for (const p of G) await assertSucceeds(read('insurer', p));
+    for (const who of ['leader', 'staff']) await assertSucceeds(read(who, G[0]));
+    await assertSucceeds(list('leader'));
+    await closed(31);
+    for (const p of G) {
+      await assertFails(read('insurer', p));
+      await assertSucceeds(read('owner', p));
+    }
+    for (const who of ['leader', 'staff']) {
+      await assertFails(read(who, G[0]));
+      await assertFails(list(who));
+      await assertSucceeds(read(who, 'cases/c1/contacts/p4'));
+    }
+    await assertSucceeds(list('owner'));
+    await assertSucceeds(read('insurer', 'insurance/p4'));
+  }
+  await k.seed((db) => deleteDoc(ref(db, 'cases/c1')));
+  await assertFails(read('insurer', 'insurance/guest-1'));
+  await assertSucceeds(read('owner', 'insurance/guest-1'));
 });

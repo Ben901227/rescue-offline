@@ -141,6 +141,7 @@ export class FieldPath {
 }
 // 和真的一樣：文件不存在時失敗，不會建立；案件規則會先擋下，所以錯誤是 permission-denied（見 rules-tests）
 export async function updateDoc(ref, ...args) {
+  if (args.length === 1) args = Object.entries(args[0]).flat(); // 也可以給一個物件
   const fields = [];
   for (let i = 0; i < args.length; i += 2) fields.push([args[i] instanceof FieldPath ? args[i].path : args[i].split('.'), args[i + 1]]);
   calls.push({ op: 'update', path: ref.path, fields: fields.map(([p]) => p.join('.')) });

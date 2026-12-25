@@ -5,6 +5,7 @@ import { APP_VERSION, APP_CHANNEL, APP_DATE } from '../version.js';
 import { checkUpdate, applyUpdate } from '../update.js';
 import { state as cloud, signOut, isAdmin, isStaff, isTrainee, isInsurer, roleChipHtml } from '../cloud.js';
 import { pendingSignups } from '../insurance.js';
+import { hasUnsent } from '../attendance.js';
 import { pushCardHtml, bindPushCard } from './push.js';
 
 export async function render(el, app) {
@@ -68,7 +69,8 @@ export async function render(el, app) {
   el.querySelector('#signOutBtn').onclick = async () => {
     const waiting = (await pendingSignups()).filter((x) => !x.error).length;
     const lose = waiting ? `還有 ${waiting} 筆報名沒有送達，登出後會刪掉，等於沒有報名。建議先連上網路，等報名送達再登出。` : '';
-    if (!(await confirmBox(`${lose}登出後，這支手機上的雲端案件與照片會一併清除（離線準備要重做）。確定登出？`))) return;
+    const unsent = (await hasUnsent()) ? '這支手機還有修改沒有送達（例如離線記的出勤），登出後會不見。建議先連上網路，等一下再登出。' : '';
+    if (!(await confirmBox(`${lose}${unsent}登出後，這支手機上的雲端案件與照片會一併清除（離線準備要重做）。確定登出？`))) return;
     await signOut();
     toast('已登出');
     app.go('cases');

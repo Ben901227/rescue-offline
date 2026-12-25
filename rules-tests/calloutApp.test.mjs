@@ -76,7 +76,7 @@ test('核准、換組、改集合地點通知、核准與不同意新日期、�
   be('leader');
   assert.deepEqual(await co.approveSignup('c1', 'p4', { group: 'field', dates: DATES.slice(0, 1) }), { over: false });
   assert.deepEqual([(await theCase()).aclPeople, (await notice()).approved.field, (await t.read('cases/c1/team/p4')).dates], [[...ACL.aclPeople, 'p4'], 1, DATES.slice(0, 1)]);
-  assert.deepEqual(await co.updateNotice('c1', { ...N(), meetPlace: '虛構車站' }), { notified: true });
+  assert.deepEqual(await co.updateNotice('c1', { ...N(), meetPlace: '虛構車站' }), { notified: true, rev: 3 });
   await co.approveSignup('c1', 'p4', { group: 'support', dates: DATES.slice(0, 1) });
   assert.deepEqual((await notice()).approved, { field: 0, support: 1, drone: 0 });
   await t.put({ 'cases/c1/signups/p4': { ...(await s('p4')), dates: DATES, signedDates: DATES } }); // 本人增加日期後的樣子

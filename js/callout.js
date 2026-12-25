@@ -10,7 +10,7 @@ import { fail, fresh, iso, ref, sendOps, saveMyContact, myPid } from './people.j
 import { submitSignup, isInsured } from './insurance.js';
 import { pokeBackend } from './backend.js';
 import { contactErrors, todayTW } from './lib/roster.js';
-import { GROUPS, noticeErrors, canSelfCancel, seat } from './lib/callout.js';
+import { GROUPS, mapUrlOf, noticeErrors, canSelfCancel, seat } from './lib/callout.js';
 import { extraDates, isActive } from './lib/calloutView.js';
 import { buildRev } from './lib/caseHistory.js';
 import { sameValue } from './lib/caseDiff.js';
@@ -50,7 +50,14 @@ export const watchSignups = (caseId, cb) => watch(collection(fs, 'cases', caseId
 // 同案的人看得到的名單：[{ id, name, group, dates }]
 export const watchTeam = (caseId, cb) => watch(collection(fs, 'cases', caseId, 'team'), cb, (snap) => snap.docs.map(rowOf));
 // 電話、緊急聯絡人、效期：只有帶隊官與幹部讀得到
+// 結案 30 天後，非搜救員的聯絡與保險資料封存，只有管理員讀得到；整份名單就不能一次讀，改用 contactsOf
 export const watchContacts = (caseId, cb) => watch(collection(fs, 'cases', caseId, 'contacts'), cb, (snap) => snap.docs.map(rowOf));
+
+// 只讀這幾個人的，讀不到的略過
+export async function contactsOf(caseId, pids) {
+  const got = await Promise.all(pids.map((pid) => getDocFromServer(at('cases', caseId, 'contacts', pid)).catch(noAccess)));
+  return got.filter((d) => d.exists?.()).map(rowOf);
+}
 
 // ---------- 寫入 ----------
 // 待發通知。編號固定，重送不會變成兩筆；內容只有種類與編號，文字由後端組
@@ -107,10 +114,10 @@ async function change(caseId, what, body, { denied = DENIED, blind = false } = {
 }
 
 // ---------- 召集 ----------
-const LABEL = { title: '案名', area: '大概地區', meetAt: '集合時間', meetPlace: '集合地點', startDate: '開始日期', endDate: '結束日期', category: '任務類別', capDays: '補貼天數上限', groups: '各組名額', leaderNames: '帶隊官', drill: '演練', audience: '通知對象' };
+const LABEL = { title: '案名', area: '大概地區', meetAt: '集合時間', meetPlace: '集合地點', mapUrl: '地圖網址', startDate: '開始日期', endDate: '結束日期', category: '任務類別', capDays: '補貼天數上限', groups: '各組名額', leaderNames: '帶隊官', drill: '演練', audience: '通知對象' };
 // 只拿召集該有的欄位：表單或案件的其他內容不能跟著存進去
 const pickNotice = (n) => ({
-  title: line(n.title), area: line(n.area), meetAt: n.meetAt || '', meetPlace: line(n.meetPlace), startDate: n.startDate || '', endDate: n.endDate || '', category: n.category || '',
+  title: line(n.title), area: line(n.area), meetAt: n.meetAt || '', meetPlace: line(n.meetPlace), mapUrl: mapUrlOf(n.mapUrl), startDate: n.startDate || '', endDate: n.endDate || '', category: n.category || '',
   capDays: n.capDays ?? null,
   groups: Object.fromEntries(Object.keys(GROUPS).map((g) => [g, { need: n.groups?.[g]?.need ?? 0, note: line(n.groups?.[g]?.note) }])),
   leaderNames: (n.leaderNames || []).map(line).filter(Boolean),
@@ -119,7 +126,7 @@ const pickNotice = (n) => ({
 // 草稿可以沒填完，但填了的不能太長或格式不對
 function draftError(n) {
   const errors = noticeErrors(n);
-  return ['title', 'area', 'meetPlace'].map((k) => n[k] && errors[k]).find(Boolean) || (n.drill && errors.audience) || (/^(名額|工作)/.test(errors.groups || '') && errors.groups) || (n.capDays !== null && errors.capDays) || '';
+  return ['title', 'area', 'meetPlace', 'mapUrl'].map((k) => n[k] && errors[k]).find(Boolean) || (n.drill && errors.audience) || (/^(名額|工作)/.test(errors.groups || '') && errors.groups) || (n.capDays !== null && errors.capDays) || '';
 }
 // 這次改的欄位疊到雲端最新的上面。base 是打開表單時的內容；別人也改了同一欄就先擋下
 function changedFrom(latest, next, base) {
@@ -173,10 +180,10 @@ export async function updateNotice(caseId, input, { base = null } = {}) {
     const wrong = first(noticeErrors({ ...notice, ...diff }));
     if (wrong) throw fail(wrong);
     const rev = notice.rev + 1;
-    const notified = notice.status === 'open' && ('meetAt' in diff || 'meetPlace' in diff) && Object.values(notice.approved).some((n) => n > 0);
+    const notified = notice.status === 'open' && ['meetAt', 'meetPlace', 'mapUrl'].some((k) => k in diff) && Object.values(notice.approved).some((n) => n > 0);
     tx.update(at('notices', caseId), { ...diff, rev, ...stamp() });
     if (notified) job('change', { rev });
-    return { notified };
+    return notified ? { notified, rev } : { notified };
   });
 }
 
@@ -316,12 +323,7 @@ export async function addPerson(caseId, { personId: pid, name = '', group, dates
   const why = line(reason);
   const guest = isGuest(pid);
   if (why.length > REASON_MAX) throw fail(`原因最多 ${REASON_MAX} 字`);
-  if (!why) {
-    if (guest) throw fail('非搜救員要填加入的原因');
-    if (!isStaff()) throw fail('請填加入的原因（你看不到對方的效期，所以一律要填）');
-    const priv = await fresh(() => getDocFromServer(ref('peoplePrivate', pid)));
-    if (!(priv.exists() && priv.data().expiry >= todayTW())) throw fail('對方的效期已過或沒有效期，請填加入的原因');
-  }
+  if (guest && !why) throw fail('非搜救員要填加入的原因');
   if (!guest && insurance && (await insuranceState(pid)) === 'partial') throw fail(`對方的保險資料不完整。${WHO_FILLS}`, 'insured');
   const sent = await submitSignup({ caseId, personId: pid, kind: guest ? 'guest' : 'added', group, dates, reason: why, signature, ...(guest ? { name: line(name), contact } : {}), insurance }).catch((e) => {
     // 帶隊官讀不到對方的聯絡資料，只能提醒可能是這個原因

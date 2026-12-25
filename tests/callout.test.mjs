@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { toScript } from '../scripts/build-gas.mjs';
-import { GROUPS, dateRange, noticeErrors, signupErrors, needsNewSignature, seat, shownStatus, canSelfCancel, lineText, pushText } from '../js/lib/callout.js';
+import { GROUPS, mapUrlOf, isMapUrl, dateRange, noticeErrors, signupErrors, needsNewSignature, seat, shownStatus, canSelfCancel, lineText, pushText } from '../js/lib/callout.js';
 
 const notice = (x = {}) => ({
   id: 'c1', title: '甲案', area: '虛構山區', meetAt: '2030-01-01T08:30', meetPlace: '虛構停車場', startDate: '2030-01-01', endDate: '2030-01-03',
@@ -174,3 +174,18 @@ test('合成後端時，共用檔案的頂層名稱不會互相覆蓋', () => {
 });
 
 test('GROUPS：三組', () => assert.deepEqual(GROUPS, { field: '現場', support: '後勤', drone: '空拍' }));
+
+test('地圖網址：只收 Google 地圖，可以不填；分享時連地名一起貼上只留網址；放進 LINE 通知，不放進推播', () => {
+  const url = 'https://maps.app.goo.gl/AbC123';
+  for (const ok of [url, 'https://goo.gl/maps/abc', 'https://www.google.com/maps/place/x', 'https://www.google.com.tw/maps?q=1', 'https://maps.google.com/?q=1']) assert.equal(isMapUrl(ok), true, ok);
+  for (const bad of ['', null, 'http://maps.app.goo.gl/a', 'https://maps.app.goo.gl.example.com/a', 'https://example.com/https://maps.app.goo.gl/a', 'https://www.google.com/search?q=a', 'javascript:alert(1)', `${url} x`, `${url}${'a'.repeat(500)}`]) assert.equal(isMapUrl(bad), false, String(bad));
+  assert.equal(mapUrlOf(`虛構停車場\n${url}`), url);
+  assert.equal(mapUrlOf('  虛構停車場 '), '虛構停車場');
+  assert.equal(noticeErrors(notice()).mapUrl, undefined);
+  assert.equal(noticeErrors(notice({ mapUrl: url })).mapUrl, undefined);
+  assert.match(noticeErrors(notice({ mapUrl: 'https://example.com' })).mapUrl, /Google 地圖/);
+  assert.match(noticeErrors(notice({ mapUrl: url + 'a'.repeat(500) })).mapUrl, /太長/);
+  assert.match(lineText(notice({ mapUrl: url }), 'u'), new RegExp(`^地圖：${url}$`, 'm'));
+  assert.doesNotMatch(lineText(notice({ mapUrl: 'https://example.com' }), 'u'), /地圖/);
+  for (const type of ['call', 'change']) assert.doesNotMatch(JSON.stringify(pushText(type, notice({ mapUrl: url }))), /goo/);
+});

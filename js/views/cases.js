@@ -56,7 +56,7 @@ export async function render(el, app) {
     </div>`;
 
   bindLostCard(el);
-  showCallouts(el);
+  showCallouts(el, app.cases);
   bindCloudCard(el.querySelector('#syncCard'), () => render(el, app));
   stopBind();
   stopBind = bindCard(el.querySelector('#bindCard'));

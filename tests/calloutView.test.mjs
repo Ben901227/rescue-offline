@@ -1,7 +1,7 @@
 // 召集畫面的判斷與文字（js/lib/calloutView.js）。人物與案件都是虛構的
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { daysText, leakErrors, newNotice, extraDates, reviewGroups, joinBlock, signupState } from '../js/lib/calloutView.js';
+import { boardNotices, daysText, leakErrors, newNotice, extraDates, reviewGroups, joinBlock, signupState } from '../js/lib/calloutView.js';
 
 const D = ['2030-01-05', '2030-01-06', '2030-01-07'];
 const notice = { title: '示範山', status: 'open', drill: false, startDate: D[0], endDate: D[2], groups: { field: { need: 1, note: '' }, support: { need: 1, note: '準備餐點' }, drone: { need: 0, note: '' } }, approved: { field: 1, support: 0, drone: 0 } };
@@ -81,7 +81,7 @@ test('報名狀態：還在手機上的優先說明', () => {
 
 test('手機上沒有案件時，從召集連結進來要留在那一頁；其他頁照舊回目錄', async () => {
   const { staysWithoutCase } = await import('../js/lib/calloutView.js');
-  for (const h of ['#/callout?id=c1', '#/signups?id=c1', '#/notice?id=c1', '#/cases', '#/list']) assert.equal(staysWithoutCase(h), true, h);
+  for (const h of ['#/callout?id=c1', '#/signups?id=c1', '#/notice?id=c1', '#/cases', '#/list', '#/settings', '#/admin']) assert.equal(staysWithoutCase(h), true, h);
   for (const h of ['', '#/', '#/map', '#/summary', '#/calloutx']) assert.equal(staysWithoutCase(h), false, h);
 });
 
@@ -103,4 +103,12 @@ test('召集取消後，報名狀態不能再說可以出勤或等審核', () =>
 test('效期過了看不到召集時，仍說得出自己的報名狀態，不會誤報候補', () => {
   assert.equal(signupState(s('p1'), null).label, '等待審核');
   assert.match(signupState(s('p1', { status: 'approved', approvedDates: D }), null).text, /可以出勤/);
+});
+
+test('案件目錄的召集：召集中的在前；結束報名的只留給有報名的人；已結案、過期的不列', () => {
+  const n = (id, x = {}) => ({ id, status: 'open', endDate: D[2], ...x });
+  const list = [n('end', { status: 'ended' }), n('mine', { status: 'ended' }), n('off', { status: 'cancelled' }), n('open'), n('closed'), n('old', { endDate: '2029-12-31' })];
+  const mine = new Map([['mine', s('p1', { status: 'approved' })], ['end', s('p1', { status: 'cancelled' })], ['closed', s('p1', { status: 'approved' })]]);
+  assert.deepEqual(boardNotices(list, { today: D[0], closed: new Set(['closed']), mine }).map((x) => x.id), ['open', 'mine', 'off']);
+  assert.deepEqual(boardNotices(null, { today: D[0] }), []);
 });
