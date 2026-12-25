@@ -679,4 +679,5 @@ input[type="search"] { -webkit-appearance: none; appearance: none; }
 .push-state { display: flex; align-items: center; gap: 6px; }
 .push-state .ico { flex: none; color: var(--ok); }
 .push-steps { margin: 6px 0 0; padding-left: 1.4em; }
+.push-guide { display: inline-flex; align-items: center; min-height: 44px; }
 .push-steps li { margin-top: 4px; }

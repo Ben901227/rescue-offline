@@ -11,7 +11,7 @@ import { collection, doc, getDocFromServer, getDocsFromServer, onSnapshot } from
 
 const apple = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const steps = (list) => `<ol class="push-steps">${list.map((s) => `<li>${s}</li>`).join('')}</ol>`;
-const GUIDE = '<p class="small" style="margin-top:8px"><a href="guide.html#s22">看圖文說明</a></p>';
+const GUIDE = '<p class="small"><a class="push-guide" href="guide.html#s22">看圖文說明</a></p>';
 const WHAT = '有任務召集、報名結果、集合時間或地點變更時，手機會跳出通知。';
 
 const BODY = {
@@ -108,7 +108,7 @@ export async function pushAdmin(box) {
       box.innerHTML = `<h2>手機通知</h2>
         ${r ? `<p role="status">有效搜救員 ${r.total} 人，<b>${r.on} 人已開啟</b>，${r.missing.length} 人還沒開啟。</p>
           <p class="muted small" style="margin-top:4px">還沒綁定 Gmail 的人不在這裡，他們也收不到通知。</p>
-          ${r.missing.length ? `<details class="fold" style="margin-top:10px"><summary><span><b>還沒開啟的人</b> <span class="chip muted">${r.missing.length}</span></span></summary><div class="fold-body"><ul class="member-list">${r.missing.map((m) => `<li><div style="flex:1;min-width:0"><b>${esc(m.name || m.email.split('@')[0])}</b><br><span class="muted small mono">${esc(m.email)}</span></div></li>`).join('')}</ul></div></details>` : ''}` : ''}
+          ${r.missing.length ? `<details class="fold" style="margin-top:10px"><summary style="min-height:44px"><span><b>還沒開啟的人</b> <span class="chip muted">${r.missing.length}</span></span></summary><div class="fold-body"><ul class="member-list">${r.missing.map((m) => `<li><div style="flex:1;min-width:0"><b>${esc(m.name || m.email.split('@')[0])}</b><br><span class="muted small mono">${esc(m.email)}</span></div></li>`).join('')}</ul></div></details>` : ''}` : ''}
         ${stale ? `<p class="banner note" role="status" style="margin-top:10px">後端沒有在執行，通知不會發出，請用 LINE 通知。已結案案件的簽名圖檔也不會自動刪除，可以在這裡刪。</p>
           <div class="btn-row" style="margin-top:10px"><button type="button" class="btn danger" data-act="purge">刪除已結案的簽名圖檔</button></div>` : ''}
         <div class="btn-row" style="margin-top:10px"><button type="button" class="btn small" data-act="reload">重新整理</button></div>`;
