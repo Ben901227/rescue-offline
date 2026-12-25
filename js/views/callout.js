@@ -6,7 +6,7 @@ import { state as cloud, caps, isStaff, isTrainee, email, inPractice, onChange, 
 import { getPerson, listPeople } from '../people.js';
 import { isInsured, submitSignup, pendingSignups, dropSignup } from '../insurance.js';
 import * as co from '../callout.js';
-import { GROUPS, isMapUrl, mapUrlOf, noticeErrors, signupErrors, needsNewSignature, canSelfCancel, seat, shownStatus, lineText, dateRange, periodText, tripText } from '../lib/callout.js';
+import { GROUPS, isMapUrl, mapUrlOf, noticeErrors, signupErrors, needsNewSignature, canSelfCancel, seat, shownStatus, lineText, dateRange, periodText } from '../lib/callout.js';
 import { dayText, daysText, meetText, leakErrors, newNotice, leaderNames, subjectNames, joinBlock, signupState, isActive, boardNotices } from '../lib/calloutView.js';
 import { isClosed } from '../lib/caseAccess.js';
 import { CATEGORIES, cohortText, peopleRows, todayTW } from '../lib/roster.js';
@@ -173,7 +173,7 @@ export const groupField = (groups, picked, { label = '組別', fixed = false } =
 export const datesField = (dates, picked, { label = '可以出勤的日期', locked = [], hint = '' } = {}) => `<fieldset class="fld" data-fld="dates"><legend>${label}</legend>${hint ? `<small id="f-dates-hint">${hint}</small>` : ''}
   <div class="day-grid">${dates.map((d) => `<label class="check"><input type="checkbox" name="date" id="d-${d}" value="${d}" ${picked.includes(d) ? 'checked' : ''} ${locked.includes(d) ? 'disabled' : ''}><span>${dayText(d)}${locked.includes(d) ? '<br><span class="muted small">已核准</span>' : ''}</span></label>`).join('')}</div></fieldset>`;
 // 要全程參加：不用選，日期照樣放在表單裡
-const wholeField = (n, dates) => `<fieldset class="fld" data-fld="dates"><legend>2. 出勤日期</legend><p><b>${periodText(n)}</b></p><small>這次要全程參加。不能全程的話，請先聯絡帶隊官。</small>${dates.map((d) => `<input type="checkbox" name="date" value="${d}" checked hidden>`).join('')}</fieldset>`;
+const wholeField = (n, dates) => `<fieldset class="fld" data-fld="dates"><legend>2. 出勤日期</legend><p><b>${periodText(n)}</b></p>${dates.length > 1 ? '<small>這次要全程參加。不能全程的話，請先聯絡帶隊官。</small>' : ''}${dates.map((d) => `<input type="checkbox" name="date" value="${d}" checked hidden>`).join('')}</fieldset>`;
 export const readPick = (form) => ({
   group: form.querySelector('[name=group]:checked')?.value || '',
   dates: [...form.querySelectorAll('[name=date]:checked')].map((x) => x.value).sort(),
@@ -228,7 +228,7 @@ function openDetail(p, app) {
       ${n.drill ? '<p class="banner note">這是演練，不會有積分與補貼。</p>' : ''}
       ${leader() ? leaderCard(n) : ''}
       <section class="card"><h2>集合與任務</h2>
-        <dl class="kv" data-tour="meet"><dt>集合時間</dt><dd><b>${esc(meetText(n))}</b></dd><dt>集合地點</dt><dd><b>${esc(n.meetPlace)}</b>${isMapUrl(n.mapUrl) ? `<br><a class="btn small map-link" href="${esc(n.mapUrl)}" target="_blank" rel="noopener noreferrer">在 Google 地圖開啟</a>` : ''}</dd><dt>大概地區</dt><dd>${esc(n.area)}</dd><dt>期間</dt><dd>${periodText(n)}${n.whole ? '<br><b>要全程參加</b>' : ''}</dd>
+        <dl class="kv" data-tour="meet"><dt>集合時間</dt><dd><b>${esc(meetText(n))}</b></dd><dt>集合地點</dt><dd><b>${esc(n.meetPlace)}</b>${isMapUrl(n.mapUrl) ? `<br><a class="btn small map-link" href="${esc(n.mapUrl)}" target="_blank" rel="noopener noreferrer">在 Google 地圖開啟</a>` : ''}</dd><dt>大概地區</dt><dd>${esc(n.area)}</dd><dt>期間</dt><dd>${periodText(n)}${n.whole && n.startDate !== n.endDate ? '<br><b>要全程參加</b>' : ''}</dd>
           <dt>類別</dt><dd>${CATEGORIES[n.category]}</dd><dt>帶隊官</dt><dd>${esc(n.leaderNames.join('、'))}</dd><dt>補貼天數上限</dt><dd>${n.drill || !n.capDays ? '這次沒有補貼' : `${n.capDays} 天`}</dd></dl></section>
       <section class="card"><h2>需要的人</h2><ul class="acl-list">${groupsOf(n).map(({ g, note, seats }) => `<li><span class="acl-name"><b>${GROUPS[g]}</b><br><span class="small">${seats}</span>${note ? `<br><span class="small">工作：${esc(note)}</span>` : ''}</span></li>`).join('')}</ul></section>
       ${n.info ? `<section class="card"><h2>給大家的說明</h2><p style="white-space:pre-line">${esc(n.info)}</p></section>` : ''}
@@ -457,9 +457,9 @@ async function openEditor(p, app) {
         ${fld('area', '大概地區', text('area', 60), '例如「花蓮秀林山區」，不要寫精確座標')}
         ${fld('category', '類別', `<select id="f-category"><option value="">請選擇</option>${['mission', 'official'].map((k) => `<option value="${k}" ${v.category === k ? 'selected' : ''}>${CATEGORIES[k]}</option>`).join('')}</select>`)}
         ${fld('startDate', '開始日期', `<input type="date" id="f-startDate" value="${esc(v.startDate)}">`)}
-        ${fld('trip', '去幾天', `<select id="f-trip">${[1, 2, 3, 4, 5].map((x) => `<option value="${x}">${tripText(x)}</option>`).join('')}<option value="">其他（自己選結束日期）</option></select>`, '選了會自動算出結束日期')}
         ${fld('endDate', '結束日期', `<input type="date" id="f-endDate" value="${esc(v.endDate)}">`, '最多 30 天')}
-        <label class="check"><input type="checkbox" id="f-whole" ${v.whole ? 'checked' : ''}><span><b>要全程參加</b><br><span class="small">隊員報名就是全部日期，不能只選幾天。${sent ? '已經報名的人不會自動改。' : '沒有勾的話，隊員可以只去其中幾天。'}</span></span></label>
+        <p id="noTrip" role="status" style="font-weight:700"></p>
+        <label class="check"><input type="checkbox" id="f-whole" ${v.whole ? 'checked' : ''}><span><b>要全程參加</b><br><span class="small">隊員報名就是全部日期。可以只去其中幾天的話，請把勾拿掉。${sent ? '已經報名的人不會自動改。' : ''}</span></span></label>
         ${fld('leaderNames', '帶隊官', `<input type="text" id="f-leaderNames" readonly value="${esc(v.leaderNames.join('、'))}">`, `從「<a href="#/access?id=${encodeURIComponent(id)}">參與的人</a>」帶入，要換人請到那裡改`)}</section>
       <section class="card"><h2>集合</h2>
         ${fld('meetAt', '集合時間', `<input type="datetime-local" id="f-meetAt" value="${esc(v.meetAt)}">`)}
@@ -480,19 +480,8 @@ async function openEditor(p, app) {
   const $ = (k) => f.querySelector(k);
   $('#f-mapUrl').value = v.mapUrl || '';
   $('#f-info').value = v.info || '';
-  // 「去幾天」和結束日期互相對上：選天數就算出結束日期，改結束日期就換成對應的天數
-  const tripDays = () => {
-    try {
-      return dateRange($('#f-startDate').value, $('#f-endDate').value).length;
-    } catch {
-      return 0;
-    }
-  };
-  const showTrip = (days = tripDays()) => ($('#f-trip').value = days >= 1 && days <= 5 ? String(days) : '');
-  const setEnd = () => {
-    const from = $('#f-startDate').value;
-    if (from && $('#f-trip').value) $('#f-endDate').value = new Date(Date.parse(from) + (Number($('#f-trip').value) - 1) * 86400000).toISOString().slice(0, 10);
-  };
+  // 選好日期就說出是幾天幾夜
+  const showTrip = () => ($('#noTrip').textContent = periodText({ startDate: $('#f-startDate').value, endDate: $('#f-endDate').value }).split('，')[1] || '');
   showTrip();
   const num = (s) => (s.trim() === '' ? null : Number(s));
   const values = () => {
@@ -529,7 +518,6 @@ async function openEditor(p, app) {
       e.target.checked ? audience.add(e.target.value) : audience.delete(e.target.value);
       $('#noCount').textContent = audience.size;
     }
-    if (['f-trip', 'f-startDate'].includes(e.target.id)) setEnd();
     if (['f-startDate', 'f-endDate'].includes(e.target.id)) showTrip();
     if (e.target.id === 'f-drill') $('#noWho').hidden = !e.target.checked;
   });

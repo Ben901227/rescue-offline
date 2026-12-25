@@ -41,7 +41,7 @@ export function newNotice(c, today) {
     title: leakErrors({ title }, subjectNames(c)).title ? '' : title.slice(0, 60),
     batch: '', info: DEFAULT_INFO, area: '', meetAt: '', meetPlace: '', startDate: today, endDate: today, category: '', capDays: null,
     groups: Object.fromEntries(Object.keys(GROUPS).map((g) => [g, { need: 0, note: '' }])),
-    leaderNames: leaderNames(c), audience: ['all'], drill: false, whole: false,
+    leaderNames: leaderNames(c), audience: ['all'], drill: false, whole: true,
   };
 }
 

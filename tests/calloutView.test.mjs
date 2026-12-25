@@ -120,7 +120,8 @@ test('leakErrors：第幾梯和給大家的說明也不能寫失蹤者姓名、�
 });
 
 test('新召集先帶入給大家的說明，內容本身合格', () => {
-  const { info } = newNotice({ meta: { name: '示範山' } }, '2030-01-01');
+  const { info, whole } = newNotice({ meta: { name: '示範山' } }, '2030-01-01');
+  assert.equal(whole, true); // 預設要全程參加
   assert.match(info, /離線地圖/);
   assert.deepEqual(leakErrors({ info }), {});
   assert.ok(info.length <= 300);
