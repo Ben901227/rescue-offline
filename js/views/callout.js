@@ -7,7 +7,7 @@ import { getPerson, listPeople } from '../people.js';
 import { isInsured, submitSignup, pendingSignups, dropSignup } from '../insurance.js';
 import * as co from '../callout.js';
 import { GROUPS, noticeErrors, signupErrors, needsNewSignature, canSelfCancel, seat, shownStatus, lineText, dateRange } from '../lib/callout.js';
-import { dayText, daysText, meetText, leakErrors, newNotice, leaderNames, joinBlock, signupState, isActive } from '../lib/calloutView.js';
+import { dayText, daysText, meetText, leakErrors, newNotice, leaderNames, subjectNames, joinBlock, signupState, isActive } from '../lib/calloutView.js';
 import { isClosed } from '../lib/caseAccess.js';
 import { CATEGORIES, cohortText, peopleRows, todayTW } from '../lib/roster.js';
 import { askSignature } from './insurance.js';
@@ -214,6 +214,10 @@ function openDetail(p, app) {
       return `<h1 ${H1}>召集</h1>${card(`<p><b>「${esc(theCase()?.meta.name || '這個案件')}」還沒有召集</b></p><p class="small">填好集合時間、地點和各組需要幾人，就可以通知隊員報名。</p>${showCallout(theCase()) ? `<a class="btn primary" href="${link('notice', id)}">${icon('plus', { size: 18 })}建立召集</a>` : ''}`)}`;
     }
     const expired = d.priv && !(d.priv.expiry >= todayTW());
+    // 效期過了由帶隊官加入、或核准後才過期的人：看不到召集，仍要看得到自己的報名，也能取消
+    if (isActive(d.mine) && (!d.error || d.error.code === 'permission-denied')) {
+      return `<h1 ${H1}>召集</h1>${card(`<p><b>${expired ? '你的效期已過，看不到召集內容。' : '你看不到這次召集的內容。'}</b></p><p class="small">你的報名還在。集合時間、地點請問帶隊官。</p>`)}${mineHtml(null)}<a class="btn" href="#/list">← 回案件目錄</a>`;
+    }
     const text = d.error && d.error.code !== 'permission-denied' ? '<p>現在讀不到這次召集，請到訊號好的地方再打開。</p>'
       : expired ? `<p><b>你的效期已過${d.priv.expiry ? `（${esc(d.priv.expiry)}）` : ''}，看不到召集。</b></p><p class="small">要參加請聯絡帶隊官，由帶隊官把你加入。</p><a class="btn" href="#/person">看我的效期</a>`
       : '<p><b>找不到這次召集</b></p><p class="small">可能已經刪除，或這是演練、你不在這次的名單裡。</p>';
@@ -229,8 +233,8 @@ function openDetail(p, app) {
   function mineHtml(n) {
     const s = d.mine;
     const st = signupState(s, n, d.queued);
-    const open = !joinWhy(n);
-    const editing = picking?.editing;
+    const open = n && !joinWhy(n);
+    const editing = n && picking?.editing;
     const canQuit = isActive(s) && !d.queued && canSelfCancel(s, todayTW());
     const status = st ? `<p style="margin-bottom:6px">${chip(st.label, st.tone)}</p>${st.text ? `<p role="status">${esc(st.text)}</p>` : ''}
       ${(d.queued || isActive(s)) ? `<dl class="kv" style="margin-top:10px"><dt>組別</dt><dd>${GROUPS[(d.queued || s).group] || ''}</dd><dt>報名日期</dt><dd>${daysText((d.queued || s).dates)}</dd></dl>` : ''}
@@ -239,7 +243,7 @@ function openDetail(p, app) {
     if (isActive(s) && !editing) {
       return box(`${status}<div class="btn-row" style="margin-top:12px">${open ? `<button type="button" class="btn" id="coEdit" data-act="edit">${s.status === 'approved' ? '增加日期' : '改組別或日期'}</button>` : ''}
         ${canQuit ? '<button type="button" class="btn danger" id="coQuit" data-act="quit" data-net>取消我的報名</button>' : ''}</div>
-        ${canQuit || n.status === 'cancelled' ? '' : '<p class="muted small" style="margin-top:8px">第一個出勤日已經到了，要取消請聯絡帶隊官。</p>'}`);
+        ${canQuit || n?.status === 'cancelled' ? '' : '<p class="muted small" style="margin-top:8px">第一個出勤日已經到了，要取消請聯絡帶隊官。</p>'}`);
     }
     const why = joinWhy(n);
     if (d.mine === undefined && pid && !why) return box('<p class="muted">讀取中…</p>');
@@ -268,7 +272,7 @@ function openDetail(p, app) {
   };
   const loadMe = async () => {
     if (!pid) return;
-    const [priv, insured] = await Promise.all([getPerson(pid).then((x) => x.priv, () => null), navigator.onLine ? isInsured(pid).catch(() => null) : null]);
+    const [priv, insured] = await Promise.all([getPerson(pid).then((x) => x.priv, () => false), navigator.onLine ? isInsured(pid).catch(() => null) : null]);
     d.priv = priv;
     d.insured = insured;
     draw();
@@ -358,7 +362,7 @@ function openDetail(p, app) {
     const reason = await askReason(quit ? { title: '取消我的報名？', hint: d.mine.status === 'approved' ? '取消後就看不到案情。要再參加得重新報名、等審核。' : '要再參加得重新報名。', ok: '取消報名' }
       : { title: '取消這次召集？', hint: '會通知收到召集的人。取消後不能復原，也不能再報名。原因大家都看得到，請不要寫失蹤者的姓名、電話。', ok: '取消召集' });
     if (!reason || !p.alive()) return;
-    const leak = !quit && leakErrors({ title: reason }, theCase()?.subject?.name).title;
+    const leak = !quit && leakErrors({ title: reason }, subjectNames(theCase())).title;
     if (leak) return toast(`沒有取消：原因${leak}`, 7000);
     if (await p.run(p.root.querySelector(quit ? '#coQuit' : '#coCancel'), '處理中…', () => (quit ? co.cancelMySignup(id, reason) : co.cancelCallout(id, reason)))) toast(quit ? '已取消報名' : '召集已取消');
     draw();
@@ -387,10 +391,12 @@ async function openEditor(p, app) {
   if (!p.alive()) return;
   if (error) return p.paint(`${title}${errBox(new Error('現在讀不到召集內容，請連上網路後重新打開這一頁。'))}`);
   if (notice?.status === 'cancelled') return p.paint(`${title}${card(`<p>這次召集已經取消，不能再改。</p><a class="btn" href="${calloutHref(id)}">看召集</a>`)}`);
+  if (notice?.status === 'draft' && notice.drill && !isStaff()) return p.paint(`${title}${card(`<p><b>這是幹部準備的演練，還沒有發送。</b></p><p class="small">只有幹部能改和發送演練。要發正式召集，請先和幹部確認。</p><a class="btn" href="${calloutHref(id)}">← 回召集</a>`)}`);
   const kept = unsaved?.id === id && unsaved.who === email() ? unsaved : null;
   unsaved = null;
   const sent = !!notice && notice.status !== 'draft';
-  let base = kept ? kept.base : notice;
+  let base = notice;
+  const changed = kept && (kept.base?.rev ?? null) !== (notice?.rev ?? null); // 填到一半時，別人存了別的內容
   const names = leaderNames(c);
   const v = { ...(kept?.values || notice || newNotice(c, todayTW())), leaderNames: names.length ? names : notice?.leaderNames || [] };
   const audience = new Set(v.drill ? v.audience : []);
@@ -399,6 +405,7 @@ async function openEditor(p, app) {
   const text = (key, max) => `<input type="text" id="f-${key}" maxlength="${max}" value="${esc(v[key])}" autocomplete="off">`;
   p.paint(`${title}<p class="muted">${esc(c.meta.name)}${notice ? ` ${noticeChips(notice)}` : ''}</p>
     ${kept ? '<p class="banner note" role="status">上次填到一半、還沒儲存的內容還在。</p>' : ''}
+    ${changed ? '<div class="banner note" role="alert"><span><b>別人也改過這次召集。</b>下面是你填的，儲存後會蓋掉對方改的。<br><button type="button" class="btn" id="noTheirs" style="margin-top:8px">改用對方的內容</button></span></div>' : ''}
     ${!sent && !cloud.restricted ? `<p class="banner note" role="note">${esc(co.NOT_RESTRICTED)}</p>` : ''}
     ${!sent && closed ? '<p class="banner note" role="note">案件已結案，不能發送召集。</p>' : ''}
     <p class="banner plain">${icon('alert')}<span>召集會通知全隊，也會貼到 LINE。<b>不要寫失蹤者的姓名、電話和精確座標。</b></span></p>
@@ -412,7 +419,7 @@ async function openEditor(p, app) {
         ${fld('leaderNames', '帶隊官', `<input type="text" id="f-leaderNames" readonly value="${esc(v.leaderNames.join('、'))}">`, `從「<a href="#/access?id=${encodeURIComponent(id)}">參與的人</a>」帶入，要換人請到那裡改`)}</section>
       <section class="card"><h2>集合</h2>
         ${fld('meetAt', '集合時間', `<input type="datetime-local" id="f-meetAt" value="${esc(v.meetAt)}">`)}
-        ${fld('meetPlace', '集合地點', text('meetPlace', 100), '寫清楚停車場或路標；集合點可以附座標')}</section>
+        ${fld('meetPlace', '集合地點', text('meetPlace', 100), '寫清楚停車場、路標或里程，不要寫座標')}</section>
       <section class="card"><h2>需要的人</h2><fieldset class="fld" data-fld="groups"><legend>各組需要幾人</legend><small id="f-groups-hint">不需要的組填 0</small>
         ${Object.entries(GROUPS).map(([g, name]) => `<div class="need-row"><label for="n-${g}">${name}</label><input type="number" id="n-${g}" min="0" max="999" inputmode="numeric" value="${v.groups[g]?.need || 0}"><input type="text" id="w-${g}" maxlength="200" value="${esc(v.groups[g]?.note || '')}" placeholder="工作說明（可不填）" aria-label="${name}的工作說明" autocomplete="off"></div>`).join('')}</fieldset>
         ${fld('capDays', '補貼天數上限', `<input type="number" id="f-capDays" min="0" max="30" inputmode="numeric" value="${v.capDays ?? ''}">`, '每人最多補貼幾天；這次沒有補貼就填 0')}</section>
@@ -467,9 +474,13 @@ async function openEditor(p, app) {
   });
   const save = async (next) => {
     await co.saveNotice(id, next, { base });
-    base = next;
+    base = { ...next, rev: (base?.rev || 0) + 1 };
     dirty = false;
   };
+  p.root.querySelector('#noTheirs')?.addEventListener('click', () => {
+    dirty = false;
+    p.again();
+  });
   const go = (msg) => {
     toast(msg, 5000);
     if (p.alive()) location.hash = calloutHref(id);
@@ -477,14 +488,14 @@ async function openEditor(p, app) {
   $('#noSave').onclick = async (e) => {
     if (sent) return;
     const next = values();
-    if (showErrors(f, leakErrors(next, c.subject?.name))) return;
+    if (showErrors(f, leakErrors(next, subjectNames(c)))) return;
     if (await p.run(e.currentTarget, '儲存中…', () => save(next))) toast('草稿已儲存，還沒有通知任何人');
   };
   f.onsubmit = async (e) => {
     e.preventDefault();
     if (noSend) return;
     const next = values();
-    if (showErrors(f, { ...noticeErrors(next), ...leakErrors(next, c.subject?.name) })) return;
+    if (showErrors(f, { ...noticeErrors(next), ...leakErrors(next, subjectNames(c)) })) return;
     if (sent) {
       const people = Object.values(notice.approved).reduce((a, b) => a + b, 0);
       const moved = notice.status === 'open' && people > 0 && (next.meetAt !== notice.meetAt || next.meetPlace.trim() !== notice.meetPlace);
@@ -520,6 +531,11 @@ async function openEditor(p, app) {
         closeSheet();
         go('召集已發送。請按「複製 LINE 通知」貼到群組');
       } catch (err) {
+        if (err.code === 'clash' && p.alive()) { // 自己的已經存好了；重新讀進合在一起的內容再看一次
+          closeSheet();
+          toast(err.message, 7000);
+          return p.again();
+        }
         s.querySelector('.form-msg').innerHTML = errBox(err);
       }
       back.disabled = false;
@@ -556,7 +572,7 @@ function boardReset() {
 }
 const boardHtml = () => (board.list?.length ? `<h2>召集</h2>${board.list.map((n) => {
   const s = board.mine.get(n.id);
-  const mine = s ? shownStatus(s, n) : '';
+  const mine = s && n.status !== 'cancelled' ? shownStatus(s, n) : '';
   return `<a class="card callout-card ${n.status === 'open' ? 'accent' : ''}" href="${calloutHref(n.id)}"><span><b>${esc(n.title)}</b> ${noticeChips(n)}${mine ? ` ${chip(`我：${mine}`, mine === '已核准' ? 'ok' : mine === '等待審核' || mine === '候補' ? 'warn' : 'muted')}` : ''}<br><span class="small">${n.status === 'cancelled' ? '請不要前往集合' : `集合：${esc(meetText(n))} ${esc(n.meetPlace)}`}</span><br><span class="muted small">${esc(n.area)}・${periodText(n)}</span></span><span aria-hidden="true">›</span></a>`;
 }).join('')}` : '');
 function boardDraw() {

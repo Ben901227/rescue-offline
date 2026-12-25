@@ -21,6 +21,7 @@ import * as bind from './views/bind.js';
 import * as insurance from './views/insurance.js';
 import * as callout from './views/callout.js';
 import * as signups from './views/signups.js';
+import { staysWithoutCase } from './lib/calloutView.js';
 import { flushSignups, pendingSignups } from './insurance.js';
 import { checkUpdate, applyUpdate } from './update.js';
 import * as cloud from './cloud.js';
@@ -347,7 +348,7 @@ cloud.start(app);
   later();
 }
 
-if (!app.current && !/^#\/(cases|list)/.test(location.hash)) app.go(app.cases.length ? 'list' : 'cases');
+if (!app.current && !staysWithoutCase(location.hash)) app.go(app.cases.length ? 'list' : 'cases');
 else await route();
 
 // 從教學網頁的「在 App 裡帶我看一次」進來（./?tour=route#/map）：開始那段導覽，並把參數從網址拿掉

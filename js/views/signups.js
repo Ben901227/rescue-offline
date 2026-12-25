@@ -59,7 +59,7 @@ function open(p, app) {
       ${n.status === 'cancelled' ? '<p class="banner plain">召集已取消，不能再核准或加人。</p>' : ''}
       ${closed ? '<p class="banner note">案件已結案。要核准、加人或移除，請找幹部處理。</p>' : ''}
       <p class="muted small" data-offline hidden>現在離線，連上網路才能審核。加入有保險資料的隊員可以先簽名，連上網路後自動送出。</p>
-      ${d.queue.length ? `<section class="card" role="status"><h2>還在這支手機的加入</h2><ul class="acl-list">${d.queue.map((q) => `<li><span class="acl-name"><b>${esc(q.name || d.roster.find((x) => x.id === q.personId)?.name || '隊員')}</b><br><span class="small">${q.error ? esc(q.error) : '尚未送達，連上網路後自動送出。送達後還要核准。'}</span></span><button type="button" class="btn small" data-act="drop" data-id="${esc(q.personId)}">${q.error ? '知道了' : '不送了'}</button></li>`).join('')}</ul></section>` : ''}
+      ${d.queue.length ? `<section class="card" role="status"><h2>還在這支手機的加入</h2><ul class="acl-list">${d.queue.map((q) => `<li><span class="acl-name"><b>${esc(q.name || d.roster.find((x) => x.id === q.personId)?.name || '隊員')}</b><br><span class="small">${q.error ? `${esc(q.error)}${/保險/.test(q.error) && !q.personId.startsWith('guest-') ? `。${co.WHO_FILLS}填好後要重新加入、重新簽名。` : ''}` : '尚未送達，連上網路後自動送出。送達後還要核准。'}</span></span><button type="button" class="btn small" data-act="drop" data-id="${esc(q.personId)}">${q.error ? '知道了' : '不送了'}</button></li>`).join('')}</ul></section>` : ''}
       ${groups.map((g) => `<section class="card"><h2>${GROUPS[g.group]}</h2><p class="small">${seatText(n, g.group)}</p>
         ${g.waiting.length ? `<h3 class="review-head">${g.full ? '候補' : '等待審核'}（${g.waiting.length} 人）</h3><ul class="review-list">${g.waiting.map((s) => person(s, `${live && !closed ? btn('approve', s, '核准…', 'primary') : ''}${closed ? '' : btn('remove', s, '不採用', 'danger')}`)).join('')}</ul>` : ''}
         ${g.approved.length ? `<h3 class="review-head">已核准（${g.approved.length} 人）</h3><ul class="review-list">${g.approved.map((s) => person(s, closed ? '' : `${live ? extraDates(s).length ? `${btn('approve', s, '審核新日期…', 'primary')}${btn('decline', s, '不同意新日期')}` : btn('approve', s, '改組別或日期…') : ''}${btn('remove', s, '移除', 'danger')}`)).join('')}</ul>` : ''}
@@ -101,10 +101,12 @@ function open(p, app) {
       const v = readPick(f);
       if (showErrors(f, v.dates.length ? {} : { dates: '至少要核准一個日期' })) return;
       try {
-        const { over } = await busy(f.querySelector('[type=submit]'), '儲存中…', () => co.approveSignup(id, s.id, v));
+        const { over } = await busy(f.querySelector('[type=submit]'), '儲存中…', () => co.approveSignup(id, s.id, { ...v, seen: s }));
         closeSheet();
         toast(`${s.name}${wasIn ? '已更新' : '已核准'}${over ? `，${GROUPS[v.group]}目前超額` : ''}`, 5000);
       } catch (err) {
+        // 內容已經變了：關掉舊的，名單上看得到新的組別與日期，再按一次核准
+        if (err.code === 'clash' && el.isConnected) closeSheet();
         if (el.isConnected) el.querySelector('.form-msg').innerHTML = errBox(err);
         else toast(err.message, 8000);
       }
@@ -129,7 +131,7 @@ function open(p, app) {
       b.disabled = true;
       const who = d.roster.find((x) => x.id === b.dataset.pid);
       // 幹部看得到效期；帶隊官看不到，只能請他一律寫原因
-      const priv = isStaff() ? await getPerson(who.id).then((x) => x.priv, () => null) : null;
+      const priv = isStaff() ? await getPerson(who.id).then((x) => x.priv, () => false) : null; // false：讀不到
       if (el.isConnected) memberForm(who, priv);
     };
   }
@@ -145,7 +147,8 @@ function open(p, app) {
     const expired = isStaff() && !(priv?.expiry >= todayTW());
     const must = !isStaff() || expired;
     const el = sheet(formHtml(`加入 ${esc(who.name)}`, `
-      ${expired ? `<p class="banner note" role="note"><span><b>${priv?.expiry ? `效期已過（${esc(priv.expiry)}）` : '沒有效期資料'}，沒有補貼。</b>要加入請寫原因。</span></p>` : isStaff() ? `<p class="small">到期日 ${esc(priv.expiry)}</p>` : '<p class="small">你看不到對方的效期，所以一律要寫原因。<b>效期已過的人沒有補貼。</b></p>'}
+      ${expired ? `<p class="banner note" role="note"><span><b>${priv?.expiry ? `效期已過（${esc(priv.expiry)}），沒有補貼。` : priv === false ? '現在讀不到對方的效期。' : '沒有效期資料，沒有補貼。'}</b>要加入請寫原因。</span></p>` : isStaff() ? `<p class="small">到期日 ${esc(priv.expiry)}</p>` : '<p class="small">你看不到對方的效期，所以一律要寫原因。<b>效期已過的人沒有補貼。</b></p>'}
+      ${navigator.onLine ? '' : '<p class="banner note" role="note"><span><b>現在離線，還不知道對方的保險資料齊不齊全。</b>不齊全的話，連上網路後會退回，要由本人補好再重新簽名。</span></p>'}
       ${reasonFld(must ? '加入的原因' : '加入的原因（可不填）', '例如：熟悉這一帶地形')}`));
     const f = el.querySelector('form');
     el.querySelector('[data-back]').onclick = pickMember;

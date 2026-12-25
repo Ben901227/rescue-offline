@@ -256,3 +256,15 @@ test('幹部打開審核頁：帶隊官加入的隊員補上聯絡資料；其�
   assert.equal(get('cases/c1/contacts/p5'), undefined);
   assert.equal(rest.commits.length, 0);
 });
+
+test('審核時本人剛改過日期或組別：不能核准舊的內容，也不能默默丟掉新日期', async () => {
+  signup('p3', { dates: D.slice(0, 1) });
+  const seen = { dates: D.slice(0, 1), group: 'field' };
+  signup('p3');
+  await assert.rejects(co.approveSignup('c1', 'p3', { group: 'field', dates: D.slice(0, 1), seen }), /剛改過/);
+  assert.deepEqual([mine('p3').status, mine('p3').dates], ['pending', D]);
+  signup('p3', { group: 'support', dates: D.slice(0, 1) });
+  await assert.rejects(co.approveSignup('c1', 'p3', { group: 'field', dates: D.slice(0, 1), seen }), /剛改過/);
+  await co.approveSignup('c1', 'p3', { group: 'field', dates: D.slice(0, 1), seen: { dates: D.slice(0, 1), group: 'support' } });
+  assert.equal(mine('p3').status, 'approved');
+});

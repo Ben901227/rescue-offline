@@ -96,6 +96,8 @@ test('只有增加日期才要重簽；沒報過、取消或被移除後都要�
   assert.equal(needsNewSignature({ ...prev, status: 'removed' }, ['2030-01-01']), true);
   assert.equal(needsNewSignature(null, ['2030-01-01']), true);
   assert.equal(needsNewSignature({ status: 'pending' }, ['2030-01-01']), true);
+  // 簽過但後來拿掉的日期，再加回來也要重簽（firestore.rules 的 selfEdit 只看現在的日期）
+  assert.equal(needsNewSignature({ ...prev, dates: ['2030-01-01'] }, ['2030-01-01', '2030-01-02']), true);
 });
 
 test('seat：剛好額滿不算超額，再多一位才算', () => {

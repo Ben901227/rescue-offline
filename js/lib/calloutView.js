@@ -7,30 +7,34 @@ export const dayText = (d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8))}（
 export const daysText = (list) => (list || []).map(dayText).join('、');
 export const meetText = (n) => (n.meetAt ? `${dayText(n.meetAt.slice(0, 10))} ${n.meetAt.slice(11)}` : '');
 
-const PHONE = /(?<!\d)09\d{2}[-\s]?\d{3}[-\s]?\d{3}(?!\d)/;
-const COORD = /\d{2,3}\.\d{4,}|\d{2,3}\s*°\s*\d{1,2}/;
-// 召集會推播給全隊，也會貼到 LINE：不能有失蹤者姓名、電話、精確座標。回傳 { 欄位: 說明 }
+const PHONE = /(?<![\d.])\(?(?:\+?886[-\s]?|0)[2-9]\)?(?:[-\s]?\d){7,8}(?!\d)/; // 手機、市話、+886
+const COORD = /\d{2,3}\.\d{4,}|\d{2,3}\s*°\s*\d{1,2}|(?<!\d)\d{6}(?:\.\d+)?[,，、/\s]+\d{7}(?!\d)/; // 經緯度、度分秒、TWD97
+// 欄位裡可能寫了好幾個人，或附上年紀、綽號：拆開來一個一個比對
+const namesIn = (subject) => [subject].flat().flatMap((x) => String(x ?? '').normalize('NFKC').replace(/\d+\s*歲/g, '').split(/[、,;/()\n]+/)).map(squash).filter((x) => x.length > 1);
+// 召集會推播給全隊，也會貼到 LINE：不能有失蹤者姓名、電話、精確座標。回傳 { 欄位: 說明 }。subject 是姓名，或 [姓名, 綽號]
 export function leakErrors(notice, subject = '') {
-  const name = squash(subject);
+  const names = namesIn(subject);
   const errors = {};
-  const look = (key, value, coord) => {
-    if (name.length > 1 && squash(value).includes(name)) errors[key] = '不能寫失蹤者的姓名，請刪掉';
-    else if (PHONE.test(value || '')) errors[key] = '不能寫電話號碼，請刪掉';
-    else if (coord && COORD.test(value || '')) errors[key] = '不能寫精確座標，請改寫大概的地區';
+  const look = (key, input) => {
+    const value = String(input ?? '').normalize('NFKC');
+    if (names.some((x) => squash(value).includes(x))) errors[key] = '不能寫失蹤者的姓名，請刪掉';
+    else if (PHONE.test(value)) errors[key] = '不能寫電話號碼，請刪掉';
+    else if (COORD.test(value)) errors[key] = '不能寫精確座標，請改用地名、停車場或路標';
   };
-  look('title', notice.title, true);
-  look('area', notice.area, true);
-  look('meetPlace', notice.meetPlace, false); // 集合點要讓人找得到，可以給座標
-  for (const g of Object.keys(GROUPS)) if (!errors.groups) look('groups', notice.groups?.[g]?.note, true);
+  look('title', notice.title);
+  look('area', notice.area);
+  look('meetPlace', notice.meetPlace);
+  for (const g of Object.keys(GROUPS)) if (!errors.groups) look('groups', notice.groups?.[g]?.note);
   return errors;
 }
 
+export const subjectNames = (c) => [c?.subject?.name, c?.subject?.nickname];
 export const leaderNames = (c) => (c?.aclLeaders || []).map((id) => c.aclNames?.[id]).filter(Boolean);
 // 還沒有召集時，表單先帶入的內容
 export function newNotice(c, today) {
   const title = c?.meta?.name || '';
   return {
-    title: leakErrors({ title }, c?.subject?.name).title ? '' : title.slice(0, 60),
+    title: leakErrors({ title }, subjectNames(c)).title ? '' : title.slice(0, 60),
     area: '', meetAt: '', meetPlace: '', startDate: today, endDate: today, category: '', capDays: null,
     groups: Object.fromEntries(Object.keys(GROUPS).map((g) => [g, { need: 0, note: '' }])),
     leaderNames: leaderNames(c), audience: ['all'], drill: false,
@@ -58,7 +62,7 @@ export function reviewGroups(signups, notice) {
   };
 }
 
-// 本人現在不能報名的原因：{ text, href?, link? }，可以報名是 null。insured 是 null 表示離線、還不知道
+// 本人現在不能報名的原因：{ text, href?, link? }，可以報名是 null。insured 是 null 表示離線、還不知道；priv 是 false 表示讀不到
 export function joinBlock({ notice, closed, pid, staff, priv, insured, today }) {
   const go = (text, href, link) => ({ text, href, link });
   if (notice.status === 'cancelled') return { text: '這次召集已取消，不能報名。' };
@@ -66,13 +70,14 @@ export function joinBlock({ notice, closed, pid, staff, priv, insured, today }) 
   if (closed) return { text: '這個案件已結案，不能報名。' };
   if (!pid) return go('你的帳號還沒有連到名冊，連好之後才能報名。', '#/bind', '申請綁定');
   if (notice.drill && !notice.audience.includes(pid)) return { text: '這是演練，你不在這次的名單裡。' };
+  if (priv === false) return { text: '現在讀不到你的資料，還不能報名。請到訊號好的地方重新打開這一頁。' };
   if (!staff && !(priv?.expiry && today <= priv.expiry)) return { text: '你的效期已過，不能自己報名。要參加請聯絡帶隊官，由帶隊官把你加入。' };
   if (!(priv?.phone && priv.emergency?.name && priv.emergency?.phone)) return go('要先填好電話與緊急聯絡人，才能報名。', '#/person', '去填電話與緊急聯絡人');
   if (insured === false) return go('要先填好保險資料，才能報名。填完會回到這裡。', '#/insurance', '去填保險資料');
   return null;
 }
 
-// 本人的報名狀態：{ label, tone, text }，還沒報名是 null。queued 是還在手機上的那一筆（js/insurance.js 的 pendingSignups）
+// 本人的報名狀態：{ label, tone, text }，還沒報名是 null。notice 是 null 表示看不到召集（效期已過、不在演練名單）。queued 是還在手機上的那一筆（js/insurance.js 的 pendingSignups）
 export function signupState(s, notice, queued = null) {
   if (queued) {
     return queued.error
@@ -80,7 +85,8 @@ export function signupState(s, notice, queued = null) {
       : { label: '尚未送達', tone: 'warn', text: '報名還在這支手機，還不算報名成功。連上網路後打開 App 會自動送出。' };
   }
   if (!s) return null;
-  const label = shownStatus(s, notice);
+  if (notice?.status === 'cancelled' && isActive(s)) return { label: '召集已取消', tone: 'muted', text: '不用前往集合。' };
+  const label = shownStatus(s, notice || { groups: { [s.group]: { need: 1 } } });
   const why = s.cancelReason ? `原因：${s.cancelReason}` : '';
   const more = extraDates(s);
   if (label === '已核准') return { label, tone: 'ok', text: `可以出勤：${daysText(s.approvedDates)}${more.length ? `。${daysText(more)} 還在等待審核` : ''}` };
@@ -88,3 +94,6 @@ export function signupState(s, notice, queued = null) {
   if (label === '等待審核') return { label, tone: 'warn', text: '已送到，等帶隊官審核。核准前請不要前往集合。' };
   return { label, tone: 'muted', text: why };
 }
+
+// 手機上還沒有案件時，打開 App 要不要留在網址指定的頁面。召集連結會傳到 LINE，收到的人多半沒有這個案件
+export const staysWithoutCase = (hash) => /^#\/(cases|list)/.test(hash) || /^#\/(callout|notice|signups)(\?|$)/.test(hash);

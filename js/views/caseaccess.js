@@ -4,9 +4,9 @@ import { esc, sheet, closeSheet, toast, confirmBox } from '../ui.js';
 import { icon } from '../icons.js';
 import { state as cloud, caps, isStaff, email, setCaseAccess, closeCase, reopenCase, onChange } from '../cloud.js';
 import { listPeople } from '../people.js';
-import { watchTeam } from '../callout.js';
+import { watchTeam, watchSignups } from '../callout.js';
 import { GROUPS as TEAMS } from '../lib/callout.js';
-import { daysText } from '../lib/calloutView.js';
+import { daysText, isActive } from '../lib/calloutView.js';
 import { peopleRows, cohortText } from '../lib/roster.js';
 import { isClosed, accessPeople, DEBRIEF_MS } from '../lib/caseAccess.js';
 
@@ -77,6 +77,9 @@ export async function render(el, app) {
   let roster = null; // null：讀取中；false：讀不到
   let team = []; // 召集核准的人：[{ id, name, group, dates }]。沒有召集過的案件是空的
   const inTeam = (pid) => team.find((t) => t.id === pid);
+  // 有出勤紀錄的人被移除後仍留在名單：這時可以在這裡收回檢視權，其他人要到審核頁移除
+  let left = new Set();
+  const seated = (pid) => !!inTeam(pid) && !left.has(pid);
   const teamText = (t) => `<br><span class="small">${TEAMS[t.group] || ''}・${esc(daysText(t.dates))}</span>`;
   const root = document.createElement('div');
   root.className = 'stack';
@@ -90,7 +93,7 @@ export async function render(el, app) {
   const row = (key, pid, i, edit) => `<li>
       <span class="acl-name"><b>${esc(nameOf(pid))}</b>${cohortOf(pid)}${key === 'leaders' ? ` <span class="chip ${i ? 'muted' : ''}">${i ? '副' : '主'}</span>` : ''}${inTeam(pid) ? teamText(inTeam(pid)) : ''}</span>
       ${edit && key === 'leaders' && i ? `<button type="button" class="btn small" data-main="${esc(pid)}" aria-label="把「${esc(nameOf(pid))}」改為主帶隊官">改為主</button>` : ''}
-      ${edit && !(key === 'people' && inTeam(pid)) ? `<button type="button" class="btn small danger" data-out="${key}" data-id="${esc(pid)}" aria-label="把「${esc(nameOf(pid))}」移出${key === 'people' ? '參與的人' : GROUPS.find(([k]) => k === key)[1]}">${icon('x')}</button>` : ''}</li>`;
+      ${edit && !(key === 'people' && seated(pid)) ? `<button type="button" class="btn small danger" data-out="${key}" data-id="${esc(pid)}" aria-label="把「${esc(nameOf(pid))}」移出${key === 'people' ? '參與的人' : GROUPS.find(([k]) => k === key)[1]}">${icon('x')}</button>` : ''}</li>`;
 
   function draw() {
     if (!c) {
@@ -258,10 +261,16 @@ export async function render(el, app) {
   let offTeam = null;
   const loadTeam = () => {
     if (offTeam || !cloud.role || !c || !showAccess(c)) return;
-    offTeam = watchTeam(c.id, (list) => {
+    const show = () => !busy && !document.querySelector('.sheet') && draw();
+    const offs = [watchTeam(c.id, (list) => {
       team = list || [];
-      if (!busy && !document.querySelector('.sheet')) draw();
-    });
+      show();
+    })];
+    if (caps(c).manage) offs.push(watchSignups(c.id, (list) => {
+      left = new Set((list || []).filter((s) => !isActive(s)).map((s) => s.id));
+      show();
+    }));
+    offTeam = () => offs.forEach((stopOne) => stopOne());
   };
 
   draw();

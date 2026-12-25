@@ -17,7 +17,13 @@ test('召集資訊放了失蹤者姓名、電話、精確座標就指出是哪�
   assert.deepEqual(bad({ area: '24°07\'24.4"N 121°32\'35.5"E' }), ['area']);
   assert.deepEqual(bad({ meetPlace: '到了打 0912-345-678' }), ['meetPlace']);
   assert.deepEqual(bad({ groups: { ...notice.groups, support: { need: 1, note: '王大明家屬接待' } } }), ['groups']);
-  assert.deepEqual(bad({ meetPlace: '停車場 24.12345, 121.54321' }), []); // 集合點可以給座標
+  assert.deepEqual(bad({ meetPlace: '停車場 24.12345, 121.54321' }), ['meetPlace']);
+  for (const meetPlace of ['03-8123456', '(03) 812-3456', '+886 912 345 678', '０９１２３４５６７８', '02-27208889']) assert.deepEqual(bad({ meetPlace }), ['meetPlace'], meetPlace);
+  assert.deepEqual(bad({ area: 'TWD97 305123, 2654321' }), ['area']);
+  assert.deepEqual(bad({ meetPlace: '台8線 105.5K 停車場，2030-01-01 0800 集合' }), []);
+  // 欄位裡寫了好幾個人、年紀或綽號，也要比對得到
+  for (const who of ['王大明、李小華', '王大明 (72歲)', '李小華 72歲/王大明', ['李小華', '王大明']]) assert.deepEqual(bad({ title: '搜尋王大明' }, who), ['title'], String(who));
+  assert.deepEqual(bad({ title: '72歲長者走失' }, '王大明 (72歲)'), []);
   assert.deepEqual(bad({ title: '林口示範' }, '林'), []); // 只有一個字的姓名不比對
 });
 
@@ -71,4 +77,30 @@ test('報名狀態：還在手機上的優先說明', () => {
   assert.equal(signupState(s('p1', { status: 'approved', approvedDates: [D[0]] }), notice).label, '已核准');
   assert.match(signupState(s('p1', { status: 'approved', approvedDates: [D[0]] }), notice).text, /1\/6.*等待/);
   assert.match(signupState(s('p1', { status: 'removed', cancelReason: '人數調整' }), notice).text, /人數調整/);
+});
+
+test('手機上沒有案件時，從召集連結進來要留在那一頁；其他頁照舊回目錄', async () => {
+  const { staysWithoutCase } = await import('../js/lib/calloutView.js');
+  for (const h of ['#/callout?id=c1', '#/signups?id=c1', '#/notice?id=c1', '#/cases', '#/list']) assert.equal(staysWithoutCase(h), true, h);
+  for (const h of ['', '#/', '#/map', '#/summary', '#/calloutx']) assert.equal(staysWithoutCase(h), false, h);
+});
+
+test('讀不到本人的資料時照實說，不能說成效期已過或沒填資料', () => {
+  const at = { notice, closed: false, pid: 'p1', priv: false, insured: true, today: D[0] };
+  for (const staff of [false, true]) assert.match(joinBlock({ ...at, staff }).text, /讀不到你的資料/);
+});
+
+test('召集取消後，報名狀態不能再說可以出勤或等審核', () => {
+  const off = { ...notice, status: 'cancelled' };
+  for (const x of [{}, { status: 'approved', approvedDates: D }]) {
+    const st = signupState(s('p1', x), off);
+    assert.equal(st.label, '召集已取消');
+    assert.doesNotMatch(st.text, /可以出勤|審核/);
+  }
+  assert.equal(signupState(s('p1', { status: 'cancelled', cancelReason: '有事' }), off).label, '已取消');
+});
+
+test('效期過了看不到召集時，仍說得出自己的報名狀態，不會誤報候補', () => {
+  assert.equal(signupState(s('p1'), null).label, '等待審核');
+  assert.match(signupState(s('p1', { status: 'approved', approvedDates: D }), null).text, /可以出勤/);
 });

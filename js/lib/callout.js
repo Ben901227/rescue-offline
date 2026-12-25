@@ -33,6 +33,7 @@ export function dateRange(startDate, endDate) {
 function groupsError(groups) {
   const list = Object.entries(groups || {});
   if (list.some(([g, v]) => !Object.hasOwn(GROUPS, g) || !isCount(v?.need))) return '名額要填 0 以上的整數';
+  if (list.some(([, v]) => v.need > 999)) return '名額最多 999 人';
   if (list.some(([, v]) => oneLine(v.note).length > NOTE_LIMIT)) return `工作說明最多 ${NOTE_LIMIT} 字`;
   return list.some(([, v]) => v.need > 0) ? '' : '至少一組要有名額';
 }
@@ -70,10 +71,11 @@ export function noticeErrors(notice) {
   return errors;
 }
 
-// 要不要重新簽名：第一次報名、取消或移除後再報、增加了上次沒簽到的日期
+// 要不要重新簽名：第一次報名、取消或移除後再報、增加了現在報名沒有的日期。
+// 簽過但後來拿掉的日期，再加回來也要重簽，和 firestore.rules 的 selfEdit 相同
 export function needsNewSignature(prev, dates) {
   if (!prev || !['pending', 'approved'].includes(prev.status)) return true;
-  const signed = prev.signedDates || [];
+  const signed = (prev.signedDates || []).filter((d) => !prev.dates || prev.dates.includes(d));
   return dates.some((d) => !signed.includes(d));
 }
 

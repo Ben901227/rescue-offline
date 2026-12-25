@@ -1935,7 +1935,7 @@ export async function deleteCase(id, root = casesRoot()) {
     return refs.slice(0, max);
   };
   const first = writeBatch(fs).delete(doc(fs, root, id));
-  const notice = root === 'cases' && (await getDoc(doc(fs, 'notices', id)).catch(() => null));
+  const notice = root === 'cases' && (await getDoc(doc(fs, 'notices', id)).catch((e) => noRules(e) && null));
   if (notice?.exists()) first.delete(notice.ref);
   for (const r of await rest(498)) first.delete(r);
   await first.commit();

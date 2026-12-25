@@ -171,3 +171,23 @@ test('案件備份不含召集、報名、聯絡資料與補貼，說明檔有�
   assert.doesNotMatch(JSON.stringify(await gatherCase('c1')), /機密/);
   assert.match(NEVER_INCLUDED.join(), /召集、報名、聯絡資料與補貼/);
 });
+
+test('幹部準備的演練草稿：帶隊官不能改也不能發，不會變成通知全隊', async () => {
+  remote.set('notices/c1', { ...N, drill: true, audience: ['p3'], status: 'draft', approved: { field: 0, support: 0, drone: 0 }, rev: 1, updatedAt: '2030', by: 'x' });
+  await assert.rejects(co.saveNotice('c1', { ...N, drill: false, audience: ['all'] }), /演練.*幹部/);
+  await assert.rejects(co.sendCallout('c1'), /演練.*幹部/);
+  assert.deepEqual([get().drill, get().audience, get().status, jobs()], [true, ['p3'], 'draft', []]);
+});
+
+test('兩個人同時建立：後存的人會被提醒，不會蓋掉；內容相同就不算', async () => {
+  await co.saveNotice('c1', { ...N, area: '甲寫的地區' }, { base: null });
+  await assert.rejects(co.saveNotice('c1', { ...N, area: '' }, { base: null }), /別人剛/);
+  assert.equal(get().area, '甲寫的地區');
+  await co.saveNotice('c1', { ...N, area: '甲寫的地區' }, { base: null });
+  assert.equal(get().rev, 1);
+});
+
+test('草稿的數字填錯時說出是哪一欄', async () => {
+  await assert.rejects(co.saveNotice('c1', { ...N, capDays: 1.5 }), /補貼天數/);
+  await assert.rejects(co.saveNotice('c1', { ...N, groups: { ...N.groups, field: { need: 1000, note: '' } } }), /名額/);
+});

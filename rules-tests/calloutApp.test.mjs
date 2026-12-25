@@ -170,6 +170,27 @@ test('各種身分的監聽都讀得到該看的', async () => {
   assert.deepEqual(await once(co.watchTeam, 'c1'), []);
 });
 
+test('效期過了、或不在演練名單的人，仍能取消自己的報名', async () => {
+  const doc6 = (x) => ({ ...signupDoc('lapsed', 'p6'), kind: 'added', reason: '支援', ...x });
+  await t.put({ 'cases/c1/signups/p6': doc6({}) });
+  be('lapsed');
+  await co.cancelMySignup('c1', '臨時有事');
+  assert.equal((await s('p6')).status, 'cancelled');
+  const again = approvedDocs('p6');
+  again['cases/c1/signups/p6'].signSeq = 2;
+  await t.put(again);
+  await co.cancelMySignup('c1', '臨時有事');
+  assert.deepEqual([(await s('p6')).status, (await theCase()).aclPeople, (await notice()).approved.field], ['cancelled', ACL.aclPeople, 0]);
+});
+
+test('有出勤紀錄的人移除後，帶隊官仍能在參與的人收回檢視權', async () => {
+  await t.put(approvedDocs('p4', { actual: { [DATES[0]]: 'field' } }));
+  be('leader');
+  await co.withdrawSignup('c1', 'p4', '提早下山');
+  await cloud.setCaseAccess('c1', { leaders: ['p1'], recorders: ['p2'], people: ['p3'] }, { names: ACL.aclNames });
+  assert.deepEqual((await theCase()).aclPeople, ACL.aclPeople);
+});
+
 test('管理員刪除案件：召集、報名與底下的資料都刪掉', async () => {
   await t.put(approvedDocs('p4'));
   be('admin');
