@@ -39,6 +39,9 @@ export function caseCaps({ role, pid, restricted, practice }, c, now = Date.now(
   };
 }
 
+// 確定不在名單裡，手機上還沒刪掉的案件不顯示案情。名冊編號或案件名單還不知道時不算，免得在山上離線時誤擋參與的人
+export const isShutOut = (me, c, now = Date.now()) => !!me.pid && hasPeople(c) && !caseCaps(me, c, now).read;
+
 // 整理成要存的名單：參與者一定包含帶隊官與記錄人；names 是 { 人員編號: 姓名 }
 export function accessPeople({ leaders = [], recorders = [], people = [] }, names = {}) {
   const uniq = (list) => [...new Set(list.filter(Boolean))];

@@ -1,7 +1,7 @@
 // 某人對某案能做什麼（切換成「只有參與的人看得到」以後，以及切換之前）
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { caseCaps, accessPeople, omitAccess, pickAccess, ACCESS_KEYS, DEBRIEF_MS } from '../js/lib/caseAccess.js';
+import { caseCaps, isShutOut, accessPeople, omitAccess, pickAccess, ACCESS_KEYS, DEBRIEF_MS } from '../js/lib/caseAccess.js';
 
 const NOW = 1_800_000_000_000;
 const DAY = 86400000;
@@ -87,4 +87,14 @@ test('權限欄位可以拿掉，也可以單獨取出', () => {
   assert.deepEqual(omitAccess(full), { id: 'demo', meta: { name: '示範山' } });
   assert.deepEqual(Object.keys(pickAccess(full)).sort(), [...ACCESS_KEYS].sort());
   assert.deepEqual(pickAccess(undefined), {});
+});
+
+test('isShutOut：確定不在名單才收起案情；身分或名單還不知道、還沒切換、練習資料都照常顯示', () => {
+  const out = (name, rec = c, extra = {}) => isShutOut({ ...who[name], restricted: true, practice: false, ...extra }, rec, NOW);
+  assert.equal(out('其他隊員'), true);
+  assert.equal(out('其他隊員', { ...c, closedAtMs: NOW - DAY }), true);
+  for (const n of ['管理員', '幹部', '帶隊官', '記錄人', '參與者', '沒有編號的隊員']) assert.equal(out(n), false, n);
+  assert.equal(out('其他隊員', { id: 'old' }), false); // 手機上的舊版本還沒有名單
+  assert.equal(out('其他隊員', c, { restricted: false }), false);
+  assert.equal(out('其他隊員', c, { practice: true }), false); // 還沒確認角色、練習資料、只在手機的案件
 });

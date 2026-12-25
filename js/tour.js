@@ -37,7 +37,7 @@ async function waitFor(sel, ms = 3000) {
   }
 }
 
-const context = (app) => ({ hasCase: !!app.current, signedIn: !!cloud.state.user, role: cloud.state.role, leads: showCallout(app.current), records: showAttendance(app.current) });
+const context = (app) => ({ hasCase: !!app.current && !cloud.shutOut(app.current), signedIn: !!cloud.state.user, role: cloud.state.role, leads: showCallout(app.current), records: showAttendance(app.current) });
 
 // ---- 導覽幫忙打開／收回的東西（重複呼叫也沒關係）----
 const routeOn = () => visible(document.getElementById('routeBar'));

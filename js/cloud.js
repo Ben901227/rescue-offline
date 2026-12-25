@@ -26,7 +26,7 @@ import { pickName } from './lib/people.js';
 import { planRoutes } from './lib/route.js';
 import { planSave, applyChanges, changedFields, sameValue, baseOf, fieldLabels } from './lib/caseDiff.js';
 import { buildRev, isEmptyRev, tidyRev, restoreChanges, restoreRoutes, TooBig } from './lib/caseHistory.js';
-import { caseCaps, accessPeople, omitAccess, pickAccess, isClosed } from './lib/caseAccess.js';
+import { caseCaps, isShutOut, accessPeople, omitAccess, pickAccess, isClosed } from './lib/caseAccess.js';
 import { isLiveCase, nextLoaded, mirrorRoutes, copyRoutes, phoneCopySync, freshenRoutes, ALL_LOADED } from './lib/liveCase.js';
 import { sendLog, TEXT_MAX } from './lib/logUpload.js';
 import { checkAccess } from './memberCheck.js';
@@ -85,8 +85,9 @@ export const inPractice = () => casesRoot() === PRACTICE_ROOT;
 // 只能看自己參與的案件：已經切換成 restricted 的隊員
 const mineOnly = (root = casesRoot()) => root === 'cases' && state.restricted && !!state.role && !isStaff();
 // 自己對這個案件能做什麼（js/lib/caseAccess.js）。角色還沒讀到、練習資料、只在這支手機的案件：和以前一樣
-export const caps = (c) =>
-  caseCaps({ role: state.role, pid: state.personId, restricted: state.restricted, practice: !state.role || c?._sync?.source !== 'cloud' || (c._sync.root || 'cases') !== 'cases' }, c);
+const meFor = (c) => ({ role: state.role, pid: state.personId, restricted: state.restricted, practice: !state.role || c?._sync?.source !== 'cloud' || (c._sync.root || 'cases') !== 'cases' });
+export const caps = (c) => caseCaps(meFor(c), c);
+export const shutOut = (c) => isShutOut(meFor(c), c);
 // 隊員在切換成 restricted 之後不能新增正式案件
 export const canCreate = () => !mineOnly();
 

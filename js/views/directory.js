@@ -5,7 +5,7 @@ import { icon } from '../icons.js';
 import { db, kv } from '../db.js';
 import { caseStatus, foundDays } from '../lib/caseSchema.js';
 import { isLoaded } from '../lib/liveCase.js';
-import { isAdmin, isStaff, deleteCase, saveAndUpload, caps, canCreate, inPractice, lostCardHtml, bindLostCard, state as cloud } from '../cloud.js';
+import { isAdmin, isStaff, deleteCase, saveAndUpload, caps, canCreate, inPractice, lostCardHtml, bindLostCard, state as cloud, shutOut } from '../cloud.js';
 import { hasPeople } from '../lib/caseAccess.js';
 import { hasHistory, historyHref } from './history.js';
 import { showAccess, accessHref } from './caseaccess.js';
@@ -95,17 +95,18 @@ export async function render(el, app) {
   };
   const more = root.querySelector('#dirMore');
   const draw = () => {
+    const all = app.cases.filter((c) => !shutOut(c)); // 確定不在名單、還沒從手機移除的不列
     const lacking = isStaff() && !inPractice() ? app.cases.filter(lacksPeople).length : 0;
     if (!lacking) noPeople = false;
     pick.classList.toggle('hidden', !lacking);
     pick.setAttribute('aria-pressed', String(noPeople));
     pick.textContent = noPeople ? '顯示全部案件' : `還沒設定參與者（${lacking}）`;
-    const matched = app.cases.filter(matches);
+    const matched = all.filter(matches);
     const shown = matched.slice(0, limit);
     const rest = matched.length - shown.length;
     more.classList.toggle('hidden', rest <= 0);
     more.textContent = `顯示更多（還有 ${rest} 個案件）`;
-    list.innerHTML = app.cases.length
+    list.innerHTML = all.length
       ? shown.length
         ? shown.map((c) => cardHtml(c, app.current?.id === c.id)).join('') + (matched.length > PAGE ? `<p class="muted small" style="text-align:center">顯示 ${shown.length} / ${matched.length} 個案件</p>` : '')
         : '<p class="muted" style="text-align:center">沒有符合的案件</p>'

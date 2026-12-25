@@ -2,7 +2,7 @@
 // 人員從名冊（js/people.js）挑選，案件裡只存人員編號和姓名。
 import { esc, sheet, closeSheet, toast, confirmBox } from '../ui.js';
 import { icon } from '../icons.js';
-import { state as cloud, caps, isStaff, email, setCaseAccess, closeCase, reopenCase, onChange } from '../cloud.js';
+import { state as cloud, caps, shutOut, isStaff, email, setCaseAccess, closeCase, reopenCase, onChange } from '../cloud.js';
 import { listPeople } from '../people.js';
 import { watchTeam, watchSignups } from '../callout.js';
 import { GROUPS as TEAMS } from '../lib/callout.js';
@@ -11,14 +11,17 @@ import { peopleRows, cohortText } from '../lib/roster.js';
 import { isClosed, accessPeople, DEBRIEF_MS } from '../lib/caseAccess.js';
 
 // 案件頁要不要放「參與的人」的入口。還沒切換成只有參與的人看得到時，只有幹部看得到（先把名單補好）
-export const showAccess = (c) => c?._sync?.source === 'cloud' && (c._sync.root || 'cases') === 'cases' && !!cloud.role && (cloud.restricted || isStaff());
+export const showAccess = (c) => c?._sync?.source === 'cloud' && (c._sync.root || 'cases') === 'cases' && !!cloud.role && (cloud.restricted || isStaff()) && !shutOut(c);
 export const accessHref = (c) => `#/access?id=${encodeURIComponent(c.id)}`;
+
+// 不在參與名單的人看到的畫面，不含任何案情
+export const lockedHtml = () => `<div class="card empty"><p><b>你不在這個案件的參與名單，看不到內容</b></p><p class="small">連上網路後，這個案件會從手機移除。如果你應該要參與，請找帶隊官或幹部。</p><a class="btn primary" href="#/list">回案件目錄</a></div>`;
 
 // 結案後只能看的說明；還能改就回傳空字串
 export function readOnlyBanner(c) {
   const can = caps(c);
   if (can.edit) return '';
-  if (!can.read) return `<div class="banner plain" role="note">${icon('alert')}<span><b>你不在這個案件的參與名單</b>，只能看手機上原有的內容。</span></div>`;
+  if (!can.read) return `<div class="banner plain" role="note">${icon('alert')}<span><b>你不在這個案件的參與名單</b>。</span></div>`;
   const until = new Date(c.closedAtMs + DEBRIEF_MS);
   return `<div class="banner plain" role="note">${icon('alert')}<span><b>已結案，只能看</b>${can.debrief ? `。行後檢討可以補寫到 ${until.getMonth() + 1} 月 ${until.getDate()} 日。` : '。要修改請找幹部。'}</span></div>`;
 }
@@ -96,7 +99,7 @@ export async function render(el, app) {
       ${edit && !(key === 'people' && seated(pid)) ? `<button type="button" class="btn small danger" data-out="${key}" data-id="${esc(pid)}" aria-label="把「${esc(nameOf(pid))}」移出${key === 'people' ? '參與的人' : GROUPS.find(([k]) => k === key)[1]}">${icon('x')}</button>` : ''}</li>`;
 
   function draw() {
-    if (!c) {
+    if (!c || shutOut(c)) {
       root.innerHTML = `<div class="card empty"><p>找不到這個案件，或你不在參與名單裡。</p><a class="btn" href="#/list">回案件目錄</a></div>`;
       return;
     }

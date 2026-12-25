@@ -128,8 +128,16 @@ async function route({ keepScroll = false } = {}) {
     viewEl.innerHTML = `<div class="card empty"><p>尚未選擇案件</p><a class="btn primary" href="#/list">選擇案件</a></div>`;
     return;
   }
+  // 確定不在參與名單：不顯示案情，定位頁當作沒有選案件
+  const locked = cloud.shutOut(app.current);
+  if (locked && ['summary', 'map', 'tasks', 'case'].includes(name)) {
+    active = null; // 沒有畫那一頁，換頁時不用收拾
+    viewEl.className = '';
+    viewEl.innerHTML = caseaccess.lockedHtml();
+    return;
+  }
   const before = new Set(photoBoxes());
-  const done = active.render(viewEl, app);
+  const done = active.render(viewEl, locked && name === 'gps' ? { ...app, current: null } : app);
   putPhotos(photos, before, src); // 馬上畫好的頁面；要等資料的頁面在下面再放一次
   await done;
   if (seq === routeSeq) putPhotos(photos, before, src);
