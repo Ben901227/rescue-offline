@@ -1,5 +1,5 @@
-// 開隊流程的後端（Google Apps Script）：Gmail 自動綁定、積分與效期重算。
-// 判斷都用和 App 共用的純函式（decideBind、settle），這裡只負責讀寫。先用 scripts/build-gas.mjs 合成再部署。
+// 開隊流程的後端（Google Apps Script）：Gmail 自動綁定、積分與效期重算；通知與每日工作在 gas/推播.js。
+// 判斷都用和 App 共用的純函式（decideBind、settle、pushText），這裡只負責讀寫。先用 scripts/build-gas.mjs 合成再部署。
 //
 // 網址是公開的，誰都能呼叫，所以呼叫的內容一律不看，只會檢查一次待處理的工作；每 5 分鐘也會自己檢查。
 // 它用部署者的權限讀寫，不受 firestore.rules 限制：每筆寫入都要比對讀取時的更新時間，有人改過就重讀再判斷。
@@ -10,20 +10,21 @@
 //   POINTS         積分處理到哪裡（程式自己寫；刪掉就全部重算一次，結果相同）
 
 const TRIGGER = 'runPending';
-// Apps Script 一次最多 6 分鐘，留時間收尾，沒做完的下次做。重算先停，綁定才不會一直輪不到
-const SETTLE_MS = 2.5 * 60 * 1000;
-const BIND_MS = 4 * 60 * 1000;
+// Apps Script 一次最多 6 分鐘，留時間收尾，沒做完的下次做。依序是每一項最晚做到第幾分鐘，前面的先停，後面才不會一直輪不到
+const MINUTE = 60 * 1000;
+const STOP = { push: 1.5 * MINUTE, settle: 2.5 * MINUTE, bind: 4 * MINUTE, contacts: 4.3 * MINUTE, daily: 4.7 * MINUTE, rest: 5 * MINUTE };
 const OVERLAP_MS = 2 * 60 * 1000; // 伺服器時間較早的寫入可能較晚才看得到，每次往回多看 2 分鐘
 const MAX_TRIES = 3;
 
 // ---- 進入點 ----
 
-// 第一次在編輯器執行：完成授權、確認連得到資料庫，再建立每 5 分鐘一次的定時執行
+// 第一次在編輯器執行：完成授權、確認連得到資料庫也能發通知，再建立每 5 分鐘一次的定時執行
 function setup() {
   get_(['settings/backend']);
+  checkPush_();
   teardown();
   ScriptApp.newTrigger(TRIGGER).timeBased().everyMinutes(5).create();
-  console.log('連得到資料庫，已建立每 5 分鐘一次的定時執行');
+  console.log('連得到資料庫、可以發通知，已建立每 5 分鐘一次的定時執行');
 }
 
 // 停掉定時執行。設定都留著，移交失敗時再執行 setup 就能恢復。公開網址要另外到「管理部署作業」停用
@@ -49,18 +50,27 @@ function runPending() {
     const run = { bound: 0, settled: 0, failed: 0 };
     const began = Date.now();
     let broken = null;
-    // 先算效期再綁定，剛綁定的人就拿到最新的效期。其中一項整個失敗，另一項照做
-    [[settleChanged_, SETTLE_MS], [bindPending_, BIND_MS]].forEach(([work, ms]) => {
+    const memo = { stuck: [] };
+    // 召集最急，先發。先算效期再綁定，剛綁定的人就拿到最新的效期。最後再發一次，這次產生的通知不用等到下次。
+    // 其中一項整個失敗，其他照做
+    [
+      ['發通知', sendPending_, STOP.push],
+      ['重算積分', settleChanged_, STOP.settle],
+      ['綁定', bindPending_, STOP.bind],
+      ['補聯絡資料', (r, stopAt) => fillContacts_(r, stopAt), STOP.contacts],
+      ['每日工作', dailyJobs_, STOP.daily],
+      ['發通知', sendPending_, STOP.rest],
+    ].forEach(([title, work, ms]) => {
       try {
-        work(run, began + ms);
+        work(run, began + ms, memo);
       } catch (e) {
-        console.error(`${work.name} 沒有做完：${e.message}`);
+        console.error(`${title}沒有做完：${e.message}`);
         broken = broken || e;
       }
     });
     if (broken) throw broken; // 不更新執行時間；定時執行失敗時 Google 會寄信給部署的人
     commit_([{
-      update: { name: name_('settings/backend'), fields: fields_({ failed: run.failed }) },
+      update: { name: name_('settings/backend'), fields: encodeFields({ failed: run.failed }) },
       updateMask: { fieldPaths: ['failed'] },
       updateTransforms: [now_('lastRunAt')],
     }]);
@@ -117,7 +127,7 @@ function settlePerson_(pid) {
     if (!person || !priv || !priv.data.base) throw new Error('沒有人員檔或起算效期');
     settle({ base: priv.data.base, points: [] }); // 效期不對先停，不用讀積分
     const members = accountsOf_(pid);
-    const points = query_({ from: [{ collectionId: 'points' }], where: where_('personId', 'EQUAL', enc_(pid)) }).docs.map((d) => d.data);
+    const points = query_({ from: [{ collectionId: 'points' }], where: where_('personId', 'EQUAL', encodeValue(pid)) }).docs.map((d) => d.data);
     const r = settle({ base: priv.data.base, points });
 
     const writes = [];
@@ -141,7 +151,7 @@ function settlePerson_(pid) {
 // ---- Gmail 綁定 ----
 
 function bindPending_(run, stopAt) {
-  const { docs } = query_({ from: [{ collectionId: 'bindRequests' }], where: where_('status', 'EQUAL', enc_('pending')), limit: 100 });
+  const { docs } = query_({ from: [{ collectionId: 'bindRequests' }], where: where_('status', 'EQUAL', encodeValue('pending')), limit: 100 });
   docs.forEach((d) => {
     if (Date.now() > stopAt) return; // 還是 pending，下次再做
     try {
@@ -162,7 +172,7 @@ function bindOne_(email) {
     const attempts = Number.isInteger(input.attempts) ? input.attempts : 0;
     const found = candidates_(input, email);
     // 人員檔上已經記著這個 Gmail 的人：就算帳號被移出名單，也不能改綁別人
-    const owns = query_({ from: [{ collectionId: 'peoplePrivate' }], where: where_('email', 'EQUAL', enc_(email)), limit: 5 }).docs.map((d) => d.id);
+    const owns = query_({ from: [{ collectionId: 'peoplePrivate' }], where: where_('email', 'EQUAL', encodeValue(email)), limit: 5 }).docs.map((d) => d.id);
     const role = member ? member.data.role : null;
     const mine = found.filter((f) => f.candidate.email === email).map((f) => f.candidate.personId);
     const result = decideBind({
@@ -204,6 +214,8 @@ function bindOne_(email) {
     }
     if (result.reason) audit.reason = result.reason;
     if (miss) audit.attempts = result.attempts;
+    // 通過或要人工處理才通知管理員；資料不符的人還能自己重填
+    if (['linked', 'manual'].includes(result.status)) writes.push(pushJob_(`bind~${Utilities.getUuid()}`, { type: 'bind' }));
     writes.push(update_({ name: name_(`audit/${Utilities.getUuid()}`) }, { by: 'backend', action: 'bind.auto', target: email, detail: audit }, { stamps: ['at'] }));
     return commit_(writes) ? result.status : RETRY;
   });
@@ -214,8 +226,8 @@ function candidates_(input, applicant) {
   const ids = new Set();
   const name = normName(input.name);
   const phone = normPhone(input.phone);
-  if (name) query_({ from: [{ collectionId: 'people' }], where: where_('name', 'EQUAL', enc_(name)), limit: 20 }).docs.forEach((d) => ids.add(d.id));
-  if (phone) query_({ from: [{ collectionId: 'peoplePrivate' }], where: where_('phone', 'EQUAL', enc_(phone)), limit: 20 }).docs.forEach((d) => ids.add(d.id));
+  if (name) query_({ from: [{ collectionId: 'people' }], where: where_('name', 'EQUAL', encodeValue(name)), limit: 20 }).docs.forEach((d) => ids.add(d.id));
+  if (phone) query_({ from: [{ collectionId: 'peoplePrivate' }], where: where_('phone', 'EQUAL', encodeValue(phone)), limit: 20 }).docs.forEach((d) => ids.add(d.id));
   return [...ids].map((pid) => {
     const [person, priv, insurance] = get_([`people/${pid}`, `peoplePrivate/${pid}`, `insurance/${pid}`]);
     if (!person) return null;
@@ -242,7 +254,7 @@ function candidates_(input, applicant) {
 }
 
 // 名單上用這個人員編號的帳號
-const accountsOf_ = (pid) => query_({ from: [{ collectionId: 'members' }], where: where_('personId', 'EQUAL', enc_(pid)) }).docs;
+const accountsOf_ = (pid) => query_({ from: [{ collectionId: 'members' }], where: where_('personId', 'EQUAL', encodeValue(pid)) }).docs;
 const emailOf_ = (v) => (typeof v === 'string' && v.trim() ? v.trim().toLowerCase() : null);
 // 到期日當天仍有效，所以是隔天 00:00（台灣時間），也就是到期日的 16:00 UTC
 const validUntil_ = (expiry) => `${expiry}T16:00:00Z`;
@@ -266,9 +278,10 @@ function base_() {
 }
 const name_ = (path) => `${base_().root}/${path}`;
 
-function api_(method, body) {
+// parent：子集合要指定上層的文件，例如 cases/c1
+function api_(method, body, parent) {
   const { project, root } = base_();
-  const res = UrlFetchApp.fetch(`https://firestore.googleapis.com/v1/${root}:${method}`, {
+  const res = UrlFetchApp.fetch(`https://firestore.googleapis.com/v1/${root}${parent ? `/${parent}` : ''}:${method}`, {
     method: 'post',
     contentType: 'application/json',
     muteHttpExceptions: true,
@@ -291,17 +304,18 @@ function api_(method, body) {
   return { error: `資料庫回應 ${code} ${status}`.trim(), status };
 }
 
-function read_(method, body) {
-  const { data, error } = api_(method, body);
+function read_(method, body, parent) {
+  const { data, error } = api_(method, body, parent);
   if (error) throw new Error(error);
   return data;
 }
 
 // 一次讀多份文件，照順序回傳；不存在的是 null
-function get_(paths) {
+// more：交易編號、只讀哪些欄位
+function get_(paths, more = {}) {
   const names = paths.map(name_);
   const got = {};
-  read_('batchGet', { documents: names }).forEach((r) => {
+  read_('batchGet', { documents: names, ...more }).forEach((r) => {
     if (r.found) got[r.found.name] = doc_(r.found);
     if (r.missing) got[r.missing] = null;
   });
@@ -309,14 +323,14 @@ function get_(paths) {
   return names.map((n) => got[n]);
 }
 
-function query_(structuredQuery) {
-  const rows = read_('runQuery', { structuredQuery });
+function query_(structuredQuery, parent) {
+  const rows = read_('runQuery', { structuredQuery }, parent);
   const readTime = rows.map((r) => r.readTime).filter(Boolean).pop(); // 查不到任何資料時也會有
   if (!readTime) throw new Error('資料庫的回應不完整');
   return { docs: rows.filter((r) => r.document).map((r) => doc_(r.document)), readTime };
 }
 
-const doc_ = (d) => ({ id: d.name.split('/').pop(), name: d.name, updateTime: d.updateTime, data: dec_({ mapValue: { fields: d.fields } }) });
+const doc_ = (d) => ({ id: d.name.split('/').pop(), name: d.name, updateTime: d.updateTime, data: decodeFields(d.fields) });
 const where_ = (field, op, value) => ({ fieldFilter: { field: { fieldPath: field }, op, value } });
 const now_ = (fieldPath) => ({ fieldPath, setToServerValue: 'REQUEST_TIME' });
 
@@ -324,7 +338,7 @@ const now_ = (fieldPath) => ({ fieldPath, setToServerValue: 'REQUEST_TIME' });
 // doc 是讀到的文件，寫入時比對更新時間；沒有 updateTime 代表新文件，已經存在就不寫
 function update_(doc, set, { stamps = [], remove = [] } = {}) {
   return {
-    update: { name: doc.name, fields: fields_(set) },
+    update: { name: doc.name, fields: encodeFields(set) },
     updateMask: { fieldPaths: [...new Set([...Object.keys(set), ...remove])].filter((k) => !stamps.includes(k)) },
     ...(stamps.length ? { updateTransforms: stamps.map(now_) } : {}),
     currentDocument: doc.updateTime ? { updateTime: doc.updateTime } : { exists: false },
@@ -332,29 +346,10 @@ function update_(doc, set, { stamps = [], remove = [] } = {}) {
 }
 
 // 全部成功或全部不寫。資料被別人改過回傳 false，其他錯誤丟出
-function commit_(writes) {
+function commit_(writes, transaction) {
   if (!writes.length) return true;
-  const { error, status } = api_('commit', { writes });
+  const { error, status } = api_('commit', { writes, ...(transaction ? { transaction } : {}) });
   if (!error) return true;
   if (['FAILED_PRECONDITION', 'ABORTED', 'ALREADY_EXISTS', 'NOT_FOUND'].includes(status)) return false;
   throw new Error(error);
-}
-
-// 一般資料 ↔ Firestore 的 REST 格式。時間讀出來是字串，寫入用 Date；用不到的型別讀成 null
-const fields_ = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, enc_(v)]));
-function enc_(v) {
-  if (v === null || v === undefined) return { nullValue: null };
-  if (typeof v === 'string') return { stringValue: v };
-  if (typeof v === 'boolean') return { booleanValue: v };
-  if (typeof v === 'number') return Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v };
-  if (v instanceof Date) return { timestampValue: v.toISOString() };
-  if (Array.isArray(v)) return { arrayValue: { values: v.map(enc_) } };
-  return { mapValue: { fields: fields_(v) } };
-}
-function dec_(v) {
-  if ('integerValue' in v) return Number(v.integerValue);
-  if ('arrayValue' in v) return (v.arrayValue.values || []).map(dec_);
-  if ('mapValue' in v) return Object.fromEntries(Object.entries(v.mapValue.fields || {}).map(([k, x]) => [k, dec_(x)]));
-  for (const k of ['stringValue', 'booleanValue', 'doubleValue', 'timestampValue']) if (k in v) return v[k];
-  return null;
 }

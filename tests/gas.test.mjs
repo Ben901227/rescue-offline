@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { buildGas, toScript } from '../scripts/build-gas.mjs';
-import { loadGas } from './fixtures/gasEnv.mjs';
+import { loadGas, isPush } from './fixtures/gasEnv.mjs';
 
 const manifest = JSON.parse(readFileSync(new URL('../gas/appsscript.json', import.meta.url), 'utf8'));
 const readTime = '2026-12-25T01:00:00.000000Z';
@@ -29,14 +29,14 @@ test('程式裡沒有帳號、專案代號或金鑰', () => {
   assert.throws(() => loadGas({ fetch: empty, project: '' }).ctx.runPending(), /PROJECT_ID/);
 });
 
-test('只要求讀寫資料庫、連網、定時執行的權限', () => {
-  assert.deepEqual(manifest.oauthScopes.map((s) => s.split('/').pop()).sort(), ['datastore', 'script.external_request', 'script.scriptapp']);
+test('只要求發通知、讀寫資料庫、連網、定時執行的權限', () => {
+  assert.deepEqual(manifest.oauthScopes.map((s) => s.split('/').pop()).sort(), ['datastore', 'firebase.messaging', 'script.external_request', 'script.scriptapp']);
   assert.deepEqual(manifest.webapp, { executeAs: 'USER_DEPLOYING', access: 'ANYONE_ANONYMOUS' });
   assert.equal(manifest.timeZone, 'Asia/Taipei');
 });
 
 test('setup 只留一個定時執行；teardown 只刪定時執行，設定與別的排程留著', () => {
-  const g = loadGas({ fetch: empty });
+  const g = loadGas({ fetch: empty, daily: true });
   g.triggers.push({ f: 'other', getHandlerFunction: () => 'other' });
   g.ctx.setup();
   g.ctx.setup();
@@ -56,6 +56,7 @@ test('setup 連不到資料庫時說明原因，不建立定時執行', () => {
 test('doPost 不看內容，做的事和 runPending 一樣，回應沒有任何資料', () => {
   const steps = (run) => {
     const g = loadGas({ fetch: empty });
+    g.ctx.setClock(() => Date.parse(readTime));
     const out = run(g.ctx);
     return { out, calls: g.calls.map((c) => [c.kind, JSON.stringify(c.body)]) };
   };
@@ -98,4 +99,19 @@ test('回應是 200 但中途夾帶錯誤、或少了內容：當成失敗，不
   ];
   for (const f of bad) assert.throws(() => loadGas({ fetch: (c) => f(c) || empty(c) }).ctx.runPending(), (e) => !/王小明/.test(e.message));
   assert.throws(() => loadGas({ fetch: ({ kind }) => ok(kind === 'batchGet' ? [] : [{ readTime }]) }).ctx.setup(), /不完整/);
+});
+
+test('setup 會確認能不能發通知，只驗證、不真的發出；沒有權限就說明，不建立定時執行', () => {
+  const reply = (status, text) => loadGas({ fetch: (c) => (isPush(c) ? { status, text } : empty(c)) });
+  const g = reply(200, '{}');
+  g.ctx.setup();
+  const checks = g.calls.filter(isPush);
+  assert.equal(checks.length, 1);
+  assert.equal(checks[0].body.validate_only, true);
+  const bad = reply(403, '{"error":{"status":"PERMISSION_DENIED","message":"no"}}');
+  assert.throws(() => bad.ctx.setup(), /通知.*403/);
+  assert.equal(bad.triggers.length, 0);
+  const none = reply(404, '{}'); // 檢查用的假編號找不到手機是正常的，代表授權已經通
+  none.ctx.setup();
+  assert.equal(none.triggers.length, 1);
 });

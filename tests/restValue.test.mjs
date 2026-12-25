@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import { toScript } from '../scripts/build-gas.mjs';
+import { toScript, SOURCES } from '../scripts/build-gas.mjs';
 import { encodeFields, decodeFields, encodeValue, decodeValue } from '../js/lib/restValue.js';
 
 const data = {
@@ -36,21 +36,8 @@ test('不是正常數字就丟錯；很大的整數不會變成錯誤的格式',
   assert.deepEqual(encodeValue(-0), { integerValue: '0' });
 });
 
-// 之後後端的 enc_、dec_ 會改用這份：現在先確認兩邊結果一樣，頂層名稱也不重複
-test('和後端現有的 enc_、dec_ 結果相同', () => {
-  const src = readFileSync(new URL('../gas/後端.js', import.meta.url), 'utf8');
-  if (!src.includes('function enc_')) return; // 後端已經換成共用的這份，沒有舊寫法可以比
-  const old = vm.runInNewContext(`${src.slice(src.indexOf('const fields_ ='))}\n({ fields_, dec_, at: fields_({ at: new Date(5) }) })`);
-  const json = (v) => JSON.parse(JSON.stringify(v));
-  const all = { ...data, gone: undefined };
-  assert.deepEqual(encodeFields(all), json(old.fields_(all)));
-  assert.deepEqual(encodeFields({ at: new Date(5) }), json(old.at));
-  const samples = [...Object.values(encodeFields(all)), { geoPointValue: {} }, { arrayValue: {} }, { mapValue: {} }, { timestampValue: '2030-01-01T00:00:00.123456Z' }];
-  for (const v of samples) assert.deepEqual(json(decodeValue(v)), json(old.dec_(v)));
-});
-
 test('合成後端時，頂層名稱不會和其他共用檔案重複', () => {
-  const files = ['js/lib/points.js', 'js/lib/bindMatch.js', 'js/lib/callout.js', 'js/lib/restValue.js', 'gas/後端.js'];
+  const files = SOURCES;
   const names = files.flatMap((f) => [...toScript(readFileSync(new URL(`../${f}`, import.meta.url), 'utf8')).matchAll(/^(?:const|let|function|async function|class) (\w+)/gm)].map((m) => m[1]));
   assert.deepEqual(names.filter((n, i) => names.indexOf(n) !== i), []);
 });
