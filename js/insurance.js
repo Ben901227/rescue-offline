@@ -218,7 +218,8 @@ const REFUSED = '雲端沒有接受這筆報名。可能是召集已結束、效
 const mayAddPeople = async (caseId, read) => isStaff() || (await read(`cases/${caseId}`))?.closedAtMs == null;
 
 // 組出要整批寫入的內容。先讀雲端最新的報名：submitId 相同就是上次已經送到，回傳 null
-async function buildSignup(item) {
+// skip：案件刪除後從備份還原時，舊的簽名還在，要跳過幾個用過的號碼
+async function buildSignup(item, skip = 0) {
   const { uid, caseId, personId: pid, kind } = item;
   const read = (path) => readSensitive(path, { uid });
   const path = `cases/${caseId}/signups/${pid}`;
@@ -253,7 +254,8 @@ async function buildSignup(item) {
     if (cur.approvedDates.some((d) => !dates.includes(d))) throw refuse('已核准的日期不能自己拿掉。請取消整個報名，或聯絡帶隊官。');
   }
   const sign = !again || needsNewSignature(cur, dates);
-  const seq = (cur?.signSeq || 0) + (sign ? 1 : 0);
+  if (skip && cur) throw refuse('這筆報名在別的地方已經改過，沒有送出。請重新打開召集頁確認。');
+  const seq = (cur?.signSeq || 0) + (sign ? 1 : 0) + skip;
   const signed = sign ? { signSeq: seq, signedDates: dates } : {};
   const id = `${caseId}_${pid}_${seq}`;
   const writes = [
@@ -283,16 +285,17 @@ async function buildSignup(item) {
 }
 
 // 送一次。回傳 'sent'；連不上或結果不明丟出 SensitiveError；再試也沒用的丟出 refused
-async function deliver(item) {
+async function deliver(item, skip = 0) {
   const { uid, caseId, personId } = item;
   try {
-    const writes = await buildSignup(item);
+    const writes = await buildSignup(item, skip);
     if (writes) await commitSensitive(writes, { uid });
   } catch (e) {
     if (e.kind === 'unknown' || e.kind === 'exists') {
       // 讀回來確認。確認不了就維持「不確定」，之後補送時會再比對一次
       const cur = await readSensitive(`cases/${caseId}/signups/${personId}`, { uid }).catch(() => null);
       if (cur?.submitId === item.submitId) return 'sent';
+      if (e.kind === 'exists' && !cur && skip < 20) return deliver(item, skip + 1);
     }
     if (e.kind === 'denied' && me() === uid) throw refuse(REFUSED);
     throw e;

@@ -1706,6 +1706,9 @@ export async function closeCase(id) {
         seen = await read();
         if (seen?.status === 'open') batch.update(notice, { status: 'ended', rev: seen.rev + 1, updatedAt: serverTimestamp(), by: email() });
       });
+      // 結案的同時別人剛好按下發送：再看一次
+      const now = seen?.status === 'open' ? null : await read().catch(() => null);
+      if (now?.status === 'open') await updateDoc(notice, { status: 'ended', rev: now.rev + 1, updatedAt: serverTimestamp(), by: email() }).catch((e) => log.warn('案件', '結案後召集沒有結束', e.message));
       break;
     } catch (e) {
       // 剛好有人報名審核，召集的 rev 變了：重讀再做
@@ -1947,6 +1950,7 @@ export async function deleteCase(id, root = casesRoot()) {
   // 修改歷史、報名只能和案件一起刪，或案件刪掉之後再刪：一批最多 500 筆，其餘分批清。
   // 召集和報名底下的聯絡資料、名單、補貼也一起刪；出勤、積分、簽名是另外的集合，保留
   const subs = root === 'cases' ? ['history', 'signups', 'contacts', 'team', 'allowances', 'finance'].map((sub) => query(collection(fs, root, id, sub), limit(499))) : [];
+  if (root === 'cases') subs.push(query(collection(fs, 'pushJobs'), where('caseId', '==', id), limit(499))); // 編號固定，留著的話還原後就不能再發送
   const noRules = (e) => { // 有這些資料的規則還沒部署，不會有資料
     if (e.code === 'permission-denied') return { docs: [] };
     throw e;

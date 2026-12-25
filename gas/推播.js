@@ -169,7 +169,7 @@ function plan_({ type, caseId, personId, count }, memo) {
     return to([...valid(members_(memo)), ...owner_()]);
   }
   if (type === 'change' || type === 'cancel') {
-    if (n.status !== (type === 'change' ? 'open' : 'cancelled')) return null;
+    if (!(type === 'change' ? ['open', 'ended'] : ['cancelled']).includes(n.status)) return null; // 結束報名後，已核准的人仍要知道集合變更
     return to(people(query_({ from: [{ collectionId: 'signups' }], where: where_('status', 'EQUAL', encodeValue('approved')) }, `cases/${caseId}`).docs.map((d) => d.id)));
   }
   if (!['result', 'signup', 'withdraw'].includes(type) || !okId_(personId)) return null;

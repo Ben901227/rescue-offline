@@ -42,7 +42,7 @@ function open(p, app) {
       <dl class="kv"><dt>${s.status === 'approved' ? '已核准' : '出勤日期'}</dt><dd>${daysText(s.status === 'approved' ? s.approvedDates : s.dates)}</dd>
         ${extra.length ? `<dt>想增加</dt><dd><b>${daysText(extra)}</b> ${chip('等待審核', 'warn')}</dd>` : ''}
         <dt>報名時間</dt><dd>${timeText(s.at)}</dd>
-        ${k ? `<dt>電話</dt><dd>${phone(k.phone)}</dd><dt>緊急聯絡人</dt><dd>${esc(k.emergency?.name || '')}${k.emergency?.relation ? `（${esc(k.emergency.relation)}）` : ''} ${phone(k.emergency?.phone || '')}</dd>` : `<dt>電話</dt><dd class="muted small">${s.kind === 'guest' && archived ? '結案滿 30 天，資料已封存，只有管理員看得到' : '還沒有聯絡資料。幹部打開這一頁就會補上'}</dd>`}
+        ${k ? `<dt>電話</dt><dd>${phone(k.phone)}</dd><dt>緊急聯絡人</dt><dd>${esc(k.emergency?.name || '')}${k.emergency?.relation ? `（${esc(k.emergency.relation)}）` : ''} ${phone(k.emergency?.phone || '')}</dd>` : `<dt>電話</dt><dd class="muted small">${s.kind === 'guest' && archived ? '結案滿 30 天，資料已封存，只有管理員看得到' : !d.contactsRead ? (d.contactsFailed ? '現在讀不到聯絡資料，連上網路後會再讀一次' : '讀取中…') : '還沒有聯絡資料。幹部打開這一頁就會補上'}</dd>`}
         ${expiry ? `<dt>到期日</dt><dd>${expiry}</dd>` : ''}${s.reason ? `<dt>${s.kind === 'guest' ? '加入原因' : '備註'}</dt><dd>${esc(s.reason)}</dd>` : ''}</dl>
       <div class="btn-row">${buttons}</div></li>`;
   }
@@ -266,27 +266,39 @@ function open(p, app) {
     d.queue = (await pendingSignups().catch(() => [])).filter((x) => x.caseId === id && x.kind !== 'self');
     draw();
   };
+  // 封存之後不能一次讀整份，改成名單到了再一個一個讀隊員的
   let asked = false;
+  const readContacts = async () => {
+    if (!archived || asked || !d.list) return;
+    asked = true;
+    try {
+      got('contacts')(await co.contactsOf(id, d.list.filter((s) => s.kind !== 'guest').map((s) => s.id)), null);
+    } catch (e) {
+      asked = false;
+      got('contacts')(null, e);
+    }
+  };
   const got = (key) => (v, error) => {
     if (error) {
       if (key !== 'contacts') d.error = error;
+      else d.contactsFailed = true;
     } else {
       d[key] = v;
       if (key === 'contacts') d.contactsRead = true;
-      if (key === 'list' && archived && !asked) {
-        asked = true;
-        co.contactsOf(id, v.filter((s) => s.kind !== 'guest').map((s) => s.id)).then((list) => got('contacts')(list, null), () => { asked = false; });
-      }
+      if (key === 'list') readContacts();
       fill();
     }
     draw();
   };
   p.keep(co.watchNotice(id, got('notice')));
   p.keep(co.watchSignups(id, got('list')));
-  // 封存之後不能一次讀整份，改成名單到了再一個一個讀隊員的
   if (!archived) p.keep(co.watchContacts(id, got('contacts')));
   window.addEventListener('signup-outbox', loadQueue);
-  p.keep(() => window.removeEventListener('signup-outbox', loadQueue));
+  window.addEventListener('online', readContacts);
+  p.keep(() => {
+    window.removeEventListener('signup-outbox', loadQueue);
+    window.removeEventListener('online', readContacts);
+  });
   listPeople().then((list) => {
     d.roster = list;
     draw();

@@ -67,7 +67,7 @@ export function startPage(el, title, open, app = null) {
     async run(btn, text, fn) {
       if (p.working) return false;
       p.working = true;
-      const box = base.root.querySelector('.form-msg');
+      const box = btn.closest('form, .card')?.querySelector('.form-msg') || base.root.querySelector('.form-msg');
       if (box) box.innerHTML = '';
       try {
         await busy(btn, text, fn);
@@ -192,18 +192,18 @@ function openDetail(p, app) {
   const pid = cloud.personId;
   const theCase = () => app.cases.find((c) => c.id === id);
   const leader = () => leads(theCase());
-  const d = { notice: undefined, error: null, mine: undefined, priv: undefined, insured: null, queued: null, waiting: 0 };
+  const d = { notice: undefined, error: null, mine: undefined, priv: undefined, insured: null, queued: null, waiting: 0, failed: null };
   if (picking?.id !== id || picking.who !== email()) picking = null;
 
   // 通知卡片與發送結果有自己的狀態：整頁重畫時放回同一個元素，不重做
   const slots = { push: document.createElement('div'), job: document.createElement('div') };
   slots.push.innerHTML = pushCardHtml();
-  bindPushCard(slots.push, { onlyOff: true });
+  p.keep(bindPushCard(slots.push, { onlyOff: true }));
   const jobs = { key: '', stop: () => {} };
   p.keep(() => jobs.stop());
   const watchJob = () => {
     const n = d.notice;
-    const key = !leader() || !pushOffered() || !n ? '' : n.status === 'cancelled' ? `cancel~${id}` : n.status === 'open' ? (sentChange.has(id) ? `change~${id}~${sentChange.get(id)}` : `call~${id}`) : '';
+    const key = !leader() || !pushOffered() || !n ? '' : n.status === 'cancelled' ? `cancel~${id}` : sentChange.has(id) ? `change~${id}~${sentChange.get(id)}` : n.status === 'open' ? `call~${id}` : '';
     if (key === jobs.key) return;
     jobs.stop();
     slots.job.innerHTML = '';
@@ -260,7 +260,7 @@ function openDetail(p, app) {
     const s = d.mine;
     const st = signupState(s, n, d.queued);
     const open = n && !joinWhy(n);
-    const editing = n && picking?.editing;
+    const editing = open && picking?.editing; // 改到一半召集結束了：回到可以取消報名的畫面
     const canQuit = isActive(s) && !d.queued && canSelfCancel(s, todayTW());
     const status = st ? `<p style="margin-bottom:6px">${chip(st.label, st.tone)}</p>${st.text ? `<p role="status">${esc(st.text)}</p>` : ''}
       ${(d.queued || isActive(s)) ? `<dl class="kv" style="margin-top:10px"><dt>組別</dt><dd>${GROUPS[(d.queued || s).group] || ''}</dd><dt>報名日期</dt><dd>${daysText((d.queued || s).dates)}</dd></dl>` : ''}
@@ -282,7 +282,7 @@ function openDetail(p, app) {
       ${groupField(groupsOf(n, now.group), now.group, { label: '1. 選組別', fixed: approved.length > 0 })}
       ${datesField(dates, [...new Set([...now.dates, ...approved])], { label: '2. 選可以出勤的日期', locked: approved, hint: '可以只選其中幾天' })}
       <p class="small" style="margin-top:14px"><b>3. 看投保內容並簽名</b><br>名額已滿也可以報名，會列為候補。${d.insured === null && !navigator.onLine ? '現在離線，報名會先留在手機，連上網路後自動送出。' : ''}</p>
-      <div class="form-msg" aria-live="polite"></div>
+      <div class="form-msg" aria-live="polite">${d.failed ? errBox(d.failed) : ''}</div>
       <div class="btn-row" style="margin-top:12px"><button type="submit" class="btn primary" id="coSend">${isActive(s) ? '儲存修改' : '下一步：看內容並簽名'}</button>${isActive(s) ? '<button type="button" class="btn" data-act="unedit">不改了</button>' : ''}</div></form>`, isActive(s) ? '修改報名' : '我要報名');
   }
   const box = (html, title = '我的報名') => `<section class="card" id="coMine"><h2>${title}</h2>${html}</section>`;
@@ -336,7 +336,10 @@ function openDetail(p, app) {
     const v = readPick(f);
     picking = { who: email(), id, editing: picking?.editing, group: v.group, dates: v.dates };
   };
-  p.root.onchange = remember;
+  p.root.onchange = () => {
+    d.failed = null;
+    remember();
+  };
   p.root.onsubmit = async (e) => {
     e.preventDefault();
     remember();
@@ -354,14 +357,23 @@ function openDetail(p, app) {
     const send = p.root.querySelector('#coSend');
     if (!send) return toast('這次召集剛有變動，還沒有送出，請重新確認。', 6000);
     let result;
+    d.failed = null;
     const ok = await p.run(send, '送出中…', async () => {
-      result = await submitSignup({ caseId: id, personId: pid, group, dates, signature, kind: 'self', prev: prev === undefined ? undefined : prev || null });
+      try {
+        result = await submitSignup({ caseId: id, personId: pid, group, dates, signature, kind: 'self', prev: prev === undefined ? undefined : prev || null });
+      } catch (err) {
+        d.failed = err; // 失敗後會重畫，原因要跟著畫面留下來
+        throw err;
+      }
     });
     if (ok) {
       picking = null;
       toast(result === 'queued' ? '還沒送達：報名先留在這支手機，連上網路後打開 App 會自動送出' : prev?.status === 'approved' ? '已送出。原本核准的日期不變，新日期等帶隊官審核' : '報名已送達，等帶隊官審核', 6000);
       await loadQueue();
-    } else await loadQueue();
+    } else {
+      await loadQueue();
+      if (p.alive() && d.failed && !p.root.querySelector('#coForm')) toast(d.failed.message, 8000); // 召集剛結束等情況，表單已經不在
+    }
   };
   p.root.onclick = async (e) => {
     const b = e.target.closest('[data-act]');
@@ -501,8 +513,7 @@ async function openEditor(p, app) {
     if (dirty) unsaved = { who: email(), id, values: values(), base };
   });
   const save = async (next) => {
-    await co.saveNotice(id, next, { base });
-    base = { ...next, rev: (base?.rev || 0) + 1 };
+    base = { ...next, rev: await co.saveNotice(id, next, { base }) };
     dirty = false;
   };
   p.root.querySelector('#noTheirs')?.addEventListener('click', () => {
@@ -526,7 +537,7 @@ async function openEditor(p, app) {
     if (showErrors(f, { ...noticeErrors(next), ...leakErrors(next, subjectNames(c)) })) return;
     if (sent) {
       const people = Object.values(notice.approved).reduce((a, b) => a + b, 0);
-      const moved = notice.status === 'open' && people > 0 && (next.meetAt !== notice.meetAt || next.meetPlace.trim() !== notice.meetPlace || next.mapUrl !== (notice.mapUrl || ''));
+      const moved = people > 0 && (next.meetAt !== notice.meetAt || next.meetPlace.trim() !== notice.meetPlace || next.mapUrl !== (notice.mapUrl || ''));
       if (moved && !(await confirmBox(`集合時間或地點改了，會通知已核准的 ${people} 人。要儲存嗎？`, { ok: '儲存並通知' }))) return;
       let r;
       if (await p.run($('#noSave'), '儲存中…', async () => { r = await co.updateNotice(id, next, { base }); })) {

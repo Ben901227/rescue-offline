@@ -197,3 +197,22 @@ test('管理員刪除案件：召集、報名與底下的資料都刪掉', async
   await cloud.deleteCase('c1', 'cases');
   for (const p of ['cases/c1', 'notices/c1', 'cases/c1/signups/p4', 'cases/c1/team/p4', 'cases/c1/contacts/p4', 'cases/c1/finance/rate']) assert.equal(await t.read(p), undefined, p);
 });
+
+test('案件刪除後用原本的編號還原：可以重新發送召集，以前簽過名的人也能再報名', async () => {
+  const ins = await import('../js/insurance.js');
+  const mine = { caseId: 'c1', personId: 'p4', group: 'field', dates: DATES, signature: IMG, kind: 'self' };
+  const before = await theCase();
+  await clearNotice();
+  for (const round of [1, 2, 3]) {
+    be('leader');
+    await co.saveNotice('c1', N());
+    await co.sendCallout('c1');
+    be('fresh');
+    assert.equal(await ins.submitSignup(mine), 'sent', `第 ${round} 次`);
+    assert.deepEqual([(await s('p4')).status, (await s('p4')).signSeq], ['pending', round]);
+    be('admin');
+    await cloud.deleteCase('c1', 'cases');
+    assert.equal(await t.read('pushJobs/call~c1'), undefined);
+    await t.put({ 'cases/c1': before });
+  }
+});

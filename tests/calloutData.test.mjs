@@ -199,3 +199,19 @@ test('只改地圖網址也算集合地點變更；網址不對就不存', async
   assert.deepEqual([get().mapUrl, jobs()], [url, ['change~c1~5']]);
   await assert.rejects(co.updateNotice('c1', { ...N, mapUrl: 'https://example.com' }), /Google 地圖/);
 });
+
+test('存草稿回傳存好的 rev；內容沒變時 rev 不動，畫面才不會誤說別人改過', async () => {
+  assert.equal(await co.saveNotice('c1', N), 1);
+  assert.equal(await co.saveNotice('c1', N, { base: get() }), 1);
+  assert.equal(await co.saveNotice('c1', { ...N, area: '虛構溪谷' }, { base: get() }), 2);
+  assert.equal(get().rev, 2);
+});
+
+test('案件已結案就不能發送；結束報名後改地點，已核准的人仍會收到通知', async () => {
+  await co.saveNotice('c1', N);
+  remote.set('cases/c1', { id: 'c1', aclLeaders: ['p1'], aclPeople: ['p1'], closedAtMs: 1 });
+  await assert.rejects(co.sendCallout('c1'), /已結案/);
+  assert.deepEqual([get().status, jobs()], ['draft', []]);
+  open({ status: 'ended' });
+  assert.deepEqual(await co.updateNotice('c1', { ...N, meetPlace: '虛構車站' }), { notified: true, rev: 5 });
+});

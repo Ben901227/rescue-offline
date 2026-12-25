@@ -34,19 +34,27 @@ const BODY = {
 // 放在頁面裡的位置。這個帳號用不到通知、或還沒設定公開金鑰時是空字串
 export const pushCardHtml = () => (pushOffered() ? '<section class="card" data-push-card hidden></section>' : '');
 
-// 畫好頁面後呼叫。el：整頁的元素。onlyOff：已經開啟時不顯示（召集頁用，不佔位置）
-export async function bindPushCard(el, { onlyOff = false } = {}) {
+// 畫好頁面後呼叫。el：整頁的元素。onlyOff：已經開啟時不顯示（召集頁用，不佔位置）。
+// 召集頁的卡片會先畫好、晚一點才放進頁面，所以由召集頁在離開時呼叫回傳的停止函式
+export function bindPushCard(el, { onlyOff = false } = {}) {
   const box = el.querySelector('[data-push-card]');
-  if (!box) return;
-  await pushReady;
+  if (!box) return () => {};
   const draw = (error = '') => {
     const now = pushState();
     box.hidden = onlyOff && now === 'on' && !error;
     box.innerHTML = `<h2>手機通知</h2><div role="status">${BODY[now]()}</div>${error ? `<p class="banner err" role="alert">${esc(error)}</p>` : ''}`;
   };
-  // 換頁後這張卡片已經不在，就不用再跟著改
-  const follow = () => (box.isConnected ? box.dataset.busy || draw() : ['push-changed', 'focus'].forEach((n) => window.removeEventListener(n, follow)));
-  ['push-changed', 'focus'].forEach((n) => window.addEventListener(n, follow)); // focus：從手機設定改完權限回來
+  const NAMES = ['push-changed', 'focus']; // focus：從手機設定改完權限回來
+  let off = false;
+  const stop = () => {
+    off = true;
+    NAMES.forEach((n) => window.removeEventListener(n, follow));
+  };
+  // 設定頁換頁後這張卡片已經不在，就不用再跟著改
+  function follow() {
+    if (!onlyOff && !box.isConnected) stop();
+    else if (!box.dataset.busy) draw();
+  }
   box.onclick = async (e) => {
     const b = e.target.closest('[data-push]');
     if (!b || box.dataset.busy) return;
@@ -67,7 +75,12 @@ export async function bindPushCard(el, { onlyOff = false } = {}) {
     draw(pushState() === 'blocked' ? '' : error); // 封鎖時畫面本身就在說怎麼打開
     box.querySelector('button, a')?.focus({ preventScroll: true });
   };
-  draw();
+  pushReady.then(() => {
+    if (off) return;
+    NAMES.forEach((n) => window.addEventListener(n, follow));
+    draw();
+  });
+  return stop;
 }
 
 // 帶隊官看一筆通知的發送結果。id 是待發通知的編號（call~案件、cancel~案件、change~案件~版本…）。
@@ -117,6 +130,7 @@ export async function pushAdmin(box) {
           ${isInsurer() ? '<div class="btn-row" style="margin-top:10px"><button type="button" class="btn danger" data-act="purge">刪除已結案的簽名圖檔</button></div>' : ''}` : ''}
         <div class="btn-row" style="margin-top:10px"><button type="button" class="btn small" data-act="reload">重新整理</button></div>`;
     } catch {
+      box.hidden = false;
       if (box.isConnected) box.innerHTML = '<h2>手機通知</h2><p class="muted">讀不到通知的開啟狀況，請確認網路。</p><div class="btn-row" style="margin-top:10px"><button type="button" class="btn small" data-act="reload">再試一次</button></div>';
     }
   };

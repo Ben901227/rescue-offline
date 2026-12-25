@@ -469,6 +469,8 @@ test('notices：last 只能是報名的人的編號，改內容時不能動', as
   await no('leader', edit('leader', { last: 'p4', area: '別的山區' }));
   await no('leader', [['set', 'notices/c3', noticeOf('leader', { last: 'p4' })]]);
   await no('staff', [['set', 'notices/c3', noticeOf('staff', { last: 'p4' })]]);
+  await no('staff', [['set', 'notices/c3', noticeOf('staff')]]); // 沒有這個案件
+  await k.put({ 'cases/c3': { id: 'c3', ...ACL } });
   await ok('staff', [['set', 'notices/c3', noticeOf('staff')]]);
   await ok('leader', edit('leader', { last: 'p4' }));
   await ok('leader', edit('leader', { area: '別的山區', rev: 3 })); // 原本就有的 last 留著
@@ -568,4 +570,34 @@ test('封存：結案滿 30 天，非搜救員的聯絡與保險資料只有管�
   await k.seed((db) => deleteDoc(ref(db, 'cases/c1')));
   await assertFails(read('insurer', 'insurance/guest-1'));
   await assertSucceeds(read('owner', 'insurance/guest-1'));
+});
+
+test('封存：保險承辦人不能把非搜救員換到別的案件，封存後也不能改、不能刪；管理員可以', async () => {
+  await ok('leader', guest('leader'));
+  await k.seed(async (db) => {
+    await setDoc(ref(db, 'cases/c2'), { aclLeaders: ['p1'], aclPeople: ['p1'] });
+  });
+  const full = (who, caseId) => insuranceOps(who, 'guest-1', { x: { caseId } });
+  const part = (who, caseId) => [['update', 'insurance/guest-1', { caseId, updatedAt: now(), by: mail(who) }], ['set', 'insuranceStatus/guest-1', { filled: false, at: now() }]];
+  const wipe = ['insurance', 'insuranceMine', 'insuranceStatus'].map((c) => ['delete', `${c}/guest-1`]);
+  await no('insurer', full('insurer', 'c2'));
+  await no('insurer', part('insurer', 'c2'));
+  await ok('insurer', full('insurer', 'c1')); // 沒封存時可以更正
+  await k.seed((db) => updateDoc(ref(db, 'cases/c1'), { closedAtMs: Date.now() - 31 * 86400000 }));
+  for (const c of ['c1', 'c2']) for (const f of [full, part]) await no('insurer', f('insurer', c));
+  await no('insurer', wipe);
+  await ok('owner', wipe);
+});
+
+test('已結案不能發送召集；結束報名後改集合地點仍可通知', async () => {
+  const up = (x) => [['update', 'notices/c1', { updatedAt: now(), by: mail('leader'), ...x }]];
+  await k.put({ 'notices/c1': noticeOf('leader', { status: 'draft' }) });
+  await k.seed((db) => updateDoc(ref(db, 'cases/c1'), { closedAtMs: Date.now() }));
+  await no('leader', up({ status: 'open', rev: 2 }));
+  await k.seed((db) => updateDoc(ref(db, 'cases/c1'), { closedAtMs: null }));
+  await ok('leader', up({ status: 'open', rev: 2 }));
+  await ok('leader', up({ status: 'ended', rev: 3 }));
+  const job = (type, id) => ['set', `pushJobs/${id}`, { type, caseId: 'c1', status: 'pending', at: now(), by: mail('leader') }];
+  await no('leader', [...up({ meetPlace: '新地點', rev: 4 }), job('call', 'call~c1')]);
+  await ok('leader', [...up({ meetPlace: '新地點', rev: 4 }), job('change', 'change~c1~4')]);
 });

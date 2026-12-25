@@ -216,7 +216,7 @@ async function drawList(p) {
     const rows = await insuredList(id);
     if (!alive() || !navigator.onLine) return;
     const c = cases.find((x) => x.id === id);
-    const bad = rows.filter((r) => !r.archived && (r.missing.length || !r.image)).length;
+    const bad = rows.filter((r) => !r.archived && (r.missing.length || !(r.image || r.signedAt))).length;
     root.innerHTML = `<h1 ${H1}>${title}</h1>
       <section class="card"><h2>${esc(c?.title || '這次召集')}</h2><p>${c ? `${esc(c.startDate)}～${esc(c.endDate)}・` : ''}共 ${rows.length} 人${bad ? `，<b>${bad} 人資料或簽名不完整</b>` : ''}</p>
         <p class="muted small" style="margin-top:4px">這次查看已經留下紀錄。離開這一頁，內容就會清掉。點一下內容可以單獨選取。</p></section>
@@ -233,7 +233,7 @@ function rowHtml(r) {
   return `<article class="card"><h2><span class="one">${esc(r.name)}</span> <span class="chip ${r.status === 'approved' ? 'ok' : 'muted'}">${r.status === 'approved' ? '已核准' : r.status === 'pending' ? '等待審核' : '已離開'}</span>${r.kind === 'guest' ? ' <span class="chip muted">非搜救員</span>' : ''}</h2>
     <dl class="kv"><dt>出勤日期</dt><dd><span class="one">${esc(dateText(r.dates))}</span></dd>
       ${r.archived ? '<dt>保險資料</dt><dd>已封存，只有管理員看得到</dd>' : Object.entries(value).map(([k, v]) => `<dt>${FIELDS[k]}</dt><dd>${r.missing.includes(k) ? '<span class="chip err">沒有資料</span>' : `<span class="one">${esc(v)}</span>`}</dd>`).join('')}</dl>
-    ${r.image?.startsWith('data:image/') ? `<img class="sign-img" src="${esc(r.image)}" alt="${esc(r.name)}的簽名"><p class="muted small">${r.signedAt ? `${esc(fmtTime(new Date(r.signedAt)))} 簽名` : ''}</p>` : `<p style="margin-top:10px"><span class="chip err">沒有簽名圖</span> <span class="muted small">${r.signedAt ? `${esc(fmtTime(new Date(r.signedAt)))} 簽過，圖檔已刪除` : ''}</span></p>`}
+    ${r.image?.startsWith('data:image/') ? `<img class="sign-img" src="${esc(r.image)}" alt="${esc(r.name)}的簽名"><p class="muted small">${r.signedAt ? `${esc(fmtTime(new Date(r.signedAt)))} 簽名` : ''}</p>` : `<p style="margin-top:10px">${r.signedAt ? `<span class="chip muted">簽名圖檔已刪除</span> <span class="muted small">${esc(fmtTime(new Date(r.signedAt)))} 簽名</span>` : '<span class="chip err">沒有簽名</span>'}</p>`}
   </article>`;
 }
 // 一次只能複製一格，不能把整份名單複製出去。掛在 document：全選時事件不會經過名單

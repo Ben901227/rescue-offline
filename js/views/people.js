@@ -7,7 +7,7 @@ import { kv } from '../db.js';
 import { state as cloud, isAdmin, isStaff, isTrainee, email, myName } from '../cloud.js';
 import { listPeople, listActivities, getPerson, myPid, staleSince, hasPending, savePerson, addPerson, newPersonId, resetValidity, addActivity, newActivityId, voidPoint, settleAll, exportPeople } from '../people.js';
 import { leaveTeam } from '../insurance.js';
-import { saveContact } from '../callout.js';
+import { saveContact as sendContact } from '../callout.js';
 import { RATES, addYears, settle } from '../lib/points.js';
 import { MAX_COHORT, CATEGORIES, MAX_DAYS, NEED, cohortText, peopleRows, contactErrors, activityErrors, newPersonErrors, myStatus, noticeFor, todayTW } from '../lib/roster.js';
 
@@ -372,7 +372,7 @@ export const person = {
       const msg = f.querySelector('.form-msg');
       msg.innerHTML = '';
       try {
-        await busy(f.querySelector('[type=submit]'), '儲存中…', () => saveContact(input));
+        await busy(f.querySelector('[type=submit]'), '儲存中…', () => sendContact(input));
         toast('已儲存');
         again();
       } catch (err) {
@@ -406,7 +406,7 @@ function contactForm(priv) {
   const e = priv.emergency || {};
   return `<form class="card" id="contactForm" novalidate>
       <h2>電話與緊急聯絡人</h2>
-      <p class="muted small">只有你自己、幹部和管理員看得到。</p>
+      <p class="muted small">只有你自己、幹部和管理員看得到。報名任務後，那次任務的帶隊官和保險承辦人也看得到。</p>
       ${fld('phone', '我的手機', textInput('phone', priv.phone, 'tel', 'autocomplete="tel"'), '例如 0912-345-678')}
       ${emergencyFlds('和你的關係', e)}
       <div class="form-msg" aria-live="polite"></div>

@@ -49,7 +49,7 @@ export const watchMySignup = (caseId, pid, cb) => watch(at('cases', caseId, 'sig
 export const watchSignups = (caseId, cb) => watch(collection(fs, 'cases', caseId, 'signups'), cb, (snap) => snap.docs.map(rowOf));
 // 同案的人看得到的名單：[{ id, name, group, dates }]
 export const watchTeam = (caseId, cb) => watch(collection(fs, 'cases', caseId, 'team'), cb, (snap) => snap.docs.map(rowOf));
-// 電話、緊急聯絡人、效期：只有帶隊官與幹部讀得到
+// 電話、緊急聯絡人、效期：只有帶隊官、幹部與保險承辦人讀得到
 // 結案 30 天後，非搜救員的聯絡與保險資料封存，只有管理員讀得到；整份名單就不能一次讀，改用 contactsOf
 export const watchContacts = (caseId, cb) => watch(collection(fs, 'cases', caseId, 'contacts'), cb, (snap) => snap.docs.map(rowOf));
 
@@ -138,18 +138,23 @@ function changedFrom(latest, next, base) {
 }
 
 const DRILL = '這是幹部準備的演練，只有幹部能改和發送。';
-// 存草稿，不會通知任何人。base 是打開表單時的內容，null 表示那時還沒有召集
+// 存草稿，不會通知任何人。回傳存好之後的 rev（沒有改就不變）。base 是打開表單時的內容，null 表示那時還沒有召集
 export async function saveNotice(caseId, input, { base } = {}) {
   const next = pickNotice(input);
   const wrong = draftError(next);
   if (wrong) throw fail(wrong);
-  await change(caseId, '存召集草稿', async ({ tx, notice }) => {
-    if (!notice) return void tx.set(at('notices', caseId), { ...next, status: 'draft', approved: { field: 0, support: 0, drone: 0 }, rev: 1, ...stamp() });
+  return change(caseId, '存召集草稿', async ({ tx, notice }) => {
+    if (!notice) {
+      tx.set(at('notices', caseId), { ...next, status: 'draft', approved: { field: 0, support: 0, drone: 0 }, rev: 1, ...stamp() });
+      return 1;
+    }
     if (notice.status !== 'draft') throw fail('這次召集已經發送，請重新打開這一頁再修改。');
     if (notice.drill && !isStaff()) throw fail(DRILL);
     if (base === null && !sameValue(pickNotice(notice), next)) throw fail('別人剛存了這個案件的召集草稿。沒有儲存，請重新打開這一頁確認。', 'clash');
     const diff = changedFrom(notice, next, base);
-    if (Object.keys(diff).length) tx.update(at('notices', caseId), { ...diff, rev: notice.rev + 1, ...stamp() });
+    if (!Object.keys(diff).length) return notice.rev;
+    tx.update(at('notices', caseId), { ...diff, rev: notice.rev + 1, ...stamp() });
+    return notice.rev + 1;
   });
 }
 
@@ -157,11 +162,12 @@ export const NOT_RESTRICTED = '現在所有隊員都看得到全部案件，還�
 // 發送召集：草稿變成召集中，並請後端通知。已經發送過就不做事。seen：預覽時看到的內容，和雲端不同就不送
 export async function sendCallout(caseId, { seen = null } = {}) {
   if (!state.restricted) throw fail(NOT_RESTRICTED);
-  await change(caseId, '發送召集', async ({ tx, notice, job }) => {
+  await change(caseId, '發送召集', async ({ tx, notice, read, job }) => {
     if (!notice) throw fail('請先存好召集內容再發送。');
     if (notice.status === 'open') return;
     if (notice.status !== 'draft') throw fail('這次召集已經取消或結束，不能再發送。');
     if (notice.drill && !isStaff()) throw fail(DRILL);
+    if ((await read('cases', caseId))?.closedAtMs != null) throw fail('案件已結案，不能發送召集。');
     if (seen && !sameValue(pickNotice(seen), pickNotice(notice))) throw fail('召集內容剛被改過，還沒有發送。請重新看一次再發送。', 'clash');
     const wrong = first(noticeErrors(notice));
     if (wrong) throw fail(wrong);
@@ -180,7 +186,7 @@ export async function updateNotice(caseId, input, { base = null } = {}) {
     const wrong = first(noticeErrors({ ...notice, ...diff }));
     if (wrong) throw fail(wrong);
     const rev = notice.rev + 1;
-    const notified = notice.status === 'open' && ['meetAt', 'meetPlace', 'mapUrl'].some((k) => k in diff) && Object.values(notice.approved).some((n) => n > 0);
+    const notified = ['meetAt', 'meetPlace', 'mapUrl'].some((k) => k in diff) && Object.values(notice.approved).some((n) => n > 0);
     tx.update(at('notices', caseId), { ...diff, rev, ...stamp() });
     if (notified) job('change', { rev });
     return notified ? { notified, rev } : { notified };

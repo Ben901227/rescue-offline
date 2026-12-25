@@ -362,10 +362,11 @@ service cloud.firestore {
           && d.meetAt.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}T([01][0-9]|2[0-3]):[0-5][0-9]$')
           && meet <= to && meet >= from - duration.value(1, 'd');
       }
-      // 草稿 → 發送 → 取消或結束；發出去就不能變回草稿，取消後不能復原。
+      // 草稿 → 發送 → 取消或結束；發出去就不能變回草稿，取消後不能復原。結案的案件不能發送。
       // 案件還沒改成「只有參與的人看得到」之前不能發送，不然報名的人本來就看得到案情
       function okStatus(d) {
-        return d.status == 'open' ? restricted() : d.status in ['draft', 'cancelled', 'ended'];
+        return d.status == 'open' ? restricted() && ((resource != null && resource.data.status == 'open') || get(caseDoc(caseId)).data.get('closedAtMs', null) == null)
+          : d.status in ['draft', 'cancelled', 'ended'];
       }
       // 核准人數只能跟著一份報名的變動改，last 是那個人的編號；加減多少由報名那條規則核對（counted）。
       // 沒有這樣綁在一起的話，人數可以亂填，已核准的人會因為減不下去而無法取消
@@ -425,7 +426,7 @@ service cloud.firestore {
       // 第一次報名，或取消、移除後再報一次：從等待審核重新開始
       function fresh(d) {
         return okSignup(d) && d.status == 'pending' && d.approvedDates == [] && d.at == request.time && !('cancelReason' in d)
-          && (resource == null ? d.actual == {} && !('actualBy' in d) && d.signSeq == 1
+          && (resource == null ? d.actual == {} && !('actualBy' in d) && d.signSeq is int && d.signSeq >= 1 // 案件刪除後從備份還原，舊簽名還在，要從沒用過的號碼開始
             : resource.data.status in ['cancelled', 'removed'] && !changed(d).hasAny(['actual', 'actualBy', 'personId']) && d.signSeq == resource.data.signSeq + 1);
       }
       // 這一批有新的簽名，內容就是這次報的日期
@@ -670,6 +671,11 @@ service cloud.firestore {
     }
     function mayClear(pid) { return isMe(pid) || isInsurer() || isAdmin(); }
     match /insurance/{pid} {
+      // 已經存在的非搜救員資料：不能換到別的案件（會躲過封存），封存後只有管理員能改、能刪
+      function guestOpen() {
+        return resource == null || !isGuest(pid) || isAdmin() || !archived(resource.data.caseId);
+      }
+      function sameCase(d) { return resource == null || !isGuest(pid) || d.get('caseId', null) == resource.data.get('caseId', null); }
       function okId(s) { return s is string && s.matches('^[A-Z][1289A-D][0-9]{8}$'); }
       function okFull(d) {
         return d.keys().hasOnly(['idNo', 'birthday', 'beneficiary', 'beneficiaryId', 'caseId', 'updatedAt', 'by'])
@@ -681,18 +687,18 @@ service cloud.firestore {
       function matchesMine(d, m) {
         return m.last4 == d.idNo[6:10] && m.beneficiaryLast4 == d.beneficiaryId[6:10] && m.birthday == d.birthday && m.beneficiary == d.beneficiary;
       }
-      allow get: if isInsurer() && (isAdmin() || !isGuest(pid) || resource == null || !archived(resource.data.caseId));
+      allow get: if isInsurer() && guestOpen();
       allow list: if isInsurer() && isAdmin();
-      allow create, update: if (isMe(pid) || isInsurer()) && okFull(request.resource.data);
+      allow create, update: if (isMe(pid) || isInsurer()) && guestOpen() && sameCase(request.resource.data) && okFull(request.resource.data);
       // 承辦人可以先存一部分，但不能標成已填
-      allow create, update: if isInsurer()
+      allow create, update: if isInsurer() && guestOpen() && sameCase(request.resource.data)
         && request.resource.data.keys().hasOnly(['idNo', 'birthday', 'beneficiary', 'beneficiaryId', 'caseId', 'updatedAt', 'by'])
         && (!existsAfter(filledPath(pid)) || getAfter(filledPath(pid)).data.filled == false);
       // 帶隊官代填：只限這個案件的報名者，而且完全沒有資料。寫完就讀不回來，也不能再改
       allow create: if okFull(request.resource.data) && request.resource.data.caseId is string
         && leads(request.resource.data.caseId)
         && getAfter(signupPath(request.resource.data.caseId, pid)).data.status in ['pending', 'approved'];
-      allow delete: if mayClear(pid) && !existsAfter(minePath(pid)) && !existsAfter(filledPath(pid));
+      allow delete: if mayClear(pid) && guestOpen() && !existsAfter(minePath(pid)) && !existsAfter(filledPath(pid));
     }
     match /insuranceMine/{pid} {
       allow get: if isMe(pid) || (isInsurer() && (isAdmin() || !isGuest(pid) || resource == null || !archived(get(insurancePath(pid)).data.caseId)));
@@ -763,7 +769,7 @@ service cloud.firestore {
       function forAll(d) {
         let n = getAfter(noticeDoc(d.caseId)).data;
         return !('personId' in d) && leads(d.caseId)
-          && (d.type == 'cancel' ? n.status == 'cancelled' : n.status == 'open')
+          && (d.type == 'cancel' ? n.status == 'cancelled' : n.status == 'open' || (d.type == 'change' && n.status == 'ended'))
           && (d.type != 'change' || id == 'change~' + d.caseId + '~' + string(n.rev));
       }
       // 給某一個人的，或某一個人送出的：要和報名的變動在同一批

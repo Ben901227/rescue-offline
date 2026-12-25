@@ -594,3 +594,12 @@ test('補完後帶隊官可以核定補貼', async () => {
   assert.deepEqual(await k.read('cases/c1/contacts/p4'), contactDoc('p4'));
   await k.run('leader', finalize('leader', 'p4', actual));
 });
+
+test('結束報名後改集合地點，已核准的人仍會收到', async () => {
+  await phones('fresh', 'other');
+  await k.put({ ...approvedDocs('p4'), 'notices/c1': noticeOf('leader', { status: 'ended' }) });
+  await job('change~c1~2', 'change');
+  const g = gas();
+  run(g);
+  assert.deepEqual(to(g), ['fresh']);
+});

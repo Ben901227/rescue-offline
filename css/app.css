@@ -10,7 +10,7 @@
   --accent-soft: #fde7da;
   --ok: #15803d;
   --ok-soft: #dcfce7;
-  --warn: #a16207;
+  --warn: #854d0e;
   --warn-soft: #fef3c7;
   --danger: #b91c1c;
   --radius: 14px;
@@ -371,7 +371,7 @@ body:is(.has-update, .has-cloudbar) main:not(.full) { padding-top: calc(var(--to
 .chip.err { background: color-mix(in srgb, var(--danger) 15%, transparent); color: var(--danger); }
 
 /* 摘要可摺疊區塊 */
-details.fold > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px; }
+details.fold > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; }
 details.fold > summary::-webkit-details-marker { display: none; }
 details.fold > summary h2 { margin: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 details.fold > summary::after { content: ""; flex: none; width: 20px; height: 20px; background: var(--muted); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat; transition: transform .2s; }

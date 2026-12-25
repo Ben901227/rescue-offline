@@ -742,8 +742,8 @@ footer { margin-top: 40px; color: var(--muted); font-size: .9rem; text-align: ce
       <ol class="do">
         <li>按右上角 ⚙︎ <b class="key">設定</b>，在「人員與積分」按 <span class="btnlike plain">我的資料</span>。</li>
         <li>最上面寫著 <b>效期內</b> 或 <b>已過期</b>、可以用到哪一天、這段的分數和還差幾分。下面的「積分紀錄」列出每一次活動。</li>
-        <li>在「電話與緊急聯絡人」填好自己的手機和緊急聯絡人，按 <span class="btnlike">儲存</span>。電話<b>只有你自己、幹部和管理員</b>看得到。</li>
-        <li>要找其他隊員，按 <span class="btnlike plain">人員名單</span>，可以打名字，或選第幾期。點名字看他的積分紀錄。</li>
+        <li>在「電話與緊急聯絡人」填好自己的手機和緊急聯絡人，按 <span class="btnlike">儲存</span>。電話<b>只有你自己、幹部和管理員</b>看得到；報名任務後，那次任務的帶隊官和保險承辦人也看得到。</li>
+        <li>要找其他隊員，按 <span class="btnlike plain">人員名單</span>，可以打名字，或選第幾期。點名字看他的積分紀錄，最下面的「出勤履歷」是他參加過的任務。</li>
       </ol>
       <p><b>到期前的提醒</b>：到期前 90 天內分數還不夠時，「摘要」和案件目錄最上面會提醒你還差幾分；效期剛展延時也會告訴你新的到期日。看過按 <span class="btnlike plain">知道了</span>，那一頁就不會再提醒。</p>
       <p class="muted">沒有網路時，可以看以前打開過的內容，畫面會寫「這是什麼時候的資料」；要修改請等有網路。畫面寫「名冊尚未匯入，或你的帳號還沒有連到名冊」時，按 <span class="btnlike plain">申請綁定</span>（見第 3 節）。效期過了，就看不到人員名單和積分紀錄，要恢復請找管理員。學員帳號沒有這個功能。</p>
@@ -873,6 +873,7 @@ footer { margin-top: 40px; color: var(--muted); font-size: .9rem; text-align: ce
       </ol>
       <ul>
         <li><b>想增加日期的人</b>：會排在已核准的最前面，按 <span class="btnlike">審核新日期…</span> 或 <span class="btnlike plain">不同意新日期</span>。</li>
+        <li><b>不採用</b>：還沒核准的人，按 <span class="btnlike plain">不採用</span> 並寫原因，會通知本人。</li>
         <li><b>移除</b>：要寫原因，會通知本人，他就看不到案情了。已經有出勤紀錄的人仍看得到，出勤也會保留；要收回的話，到「參與的人」按 ✕ 再儲存名單。</li>
         <li><b>案件結案後</b>，只有幹部可以再核准、加人或移除。</li>
       </ul>
@@ -897,14 +898,15 @@ footer { margin-top: 40px; color: var(--muted); font-size: .9rem; text-align: ce
         <li>手機沒網路、關機或省電時，通知可能會慢或收不到，<b>緊急任務還是要看 LINE 大群</b>。</li>
         <li>設定裡沒有「手機通知」這一區，表示搜救隊還沒啟用，或你還沒登入。</li>
       </ul>
-      <p><b>帶隊官</b>：發送召集後會看到「已通知幾支手機」。如果寫「通知可能沒有發出」，請改用 LINE 通知。</p>
+      <p><b>帶隊官</b>：發送召集後會看到「已通知幾支手機」。如果寫「通知可能沒有發出」，請改用 LINE 通知。有人報名或取消報名時，帶隊官也會收到通知。</p>
+      <p><b>管理員</b>：「管理」頁的「手機通知」會列出<b>還沒開啟的人</b>。如果寫「後端沒有在執行」，通知不會發出，已結案的簽名圖檔也不會自動刪除；兼任保險承辦人的管理員可以按 <span class="btnlike plain">刪除已結案的簽名圖檔</span>。</p>
     </article>
 
     <article class="step" id="s25">
       <div class="step-head"><span class="num">25</span><h3>確認出勤、核定積分與補貼</h3></div>
       <p>任務結束後，由<b>記錄人</b>確認每個人實際到了哪幾天，再由<b>帶隊官</b>核定。任務中就先記的話，後面幾天要再打開補上；還沒補的，卡片上會寫是哪幾天。核定後 App 會自動加積分、算出補貼，不用另外登記。</p>
       <ol class="do">
-        <li>到 <b class="key">摘要</b> 頁最下面按 <span class="btnlike plain">案件設定</span>，找到「出勤」，點進去。已經結案的案件，「摘要」頁最下面會直接有 <span class="btnlike plain">出勤</span>。只有這個案件的帶隊官、記錄人和幹部看得到。</li>
+        <li>到 <b class="key">摘要</b> 頁最下面按 <span class="btnlike plain">案件設定</span>，找到「出勤」，點進去。已經結案、只能看的案件，「摘要」頁最下面會直接有 <span class="btnlike plain">出勤</span>。只有這個案件的帶隊官、記錄人和幹部看得到。</li>
         <li>每個人一張卡片。還沒記過的人，會先帶入<b>核准的日子</b>；還沒到的日子不會列出來。</li>
         <li>日子不對時，點 <span class="btnlike plain">哪幾天到、在哪一組</span>，每一天選 <b>沒到</b>、<b>現場</b>、<b>後勤</b>或<b>空拍</b>。有人在召集日期以外出勤，在最下面按 <span class="btnlike plain">加這一天</span>。</li>
         <li>按 <span class="btnlike">確認出勤</span>。大家都照核准的日子到，可以在最上面按 <span class="btnlike plain">確認全部出勤</span> 一次記好。</li>
