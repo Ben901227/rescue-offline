@@ -674,3 +674,9 @@ input[type="search"] { -webkit-appearance: none; appearance: none; }
 .insured > * + * { margin-top: 12px; }
 .insured .one { -webkit-user-select: all; user-select: all; }
 @media print { .insured { display: none; } }
+
+/* 手機通知（js/views/push.js） */
+.push-state { display: flex; align-items: center; gap: 6px; }
+.push-state .ico { flex: none; color: var(--ok); }
+.push-steps { margin: 6px 0 0; padding-left: 1.4em; }
+.push-steps li { margin-top: 4px; }

@@ -5,6 +5,7 @@ import { APP_VERSION, APP_CHANNEL, APP_DATE } from '../version.js';
 import { checkUpdate, applyUpdate } from '../update.js';
 import { state as cloud, signOut, isAdmin, isStaff, isTrainee, isInsurer, roleChipHtml } from '../cloud.js';
 import { pendingSignups } from '../insurance.js';
+import { pushCardHtml, bindPushCard } from './push.js';
 
 export async function render(el, app) {
   const c = app.current;
@@ -32,6 +33,7 @@ export async function render(el, app) {
           ${isStaff() ? '<a href="#/activity">登記活動<span aria-hidden="true">›</span></a>' : ''}
         </nav>
       </section>` : ''}
+      ${pushCardHtml()}
       <section class="card" id="themeCard">
         <h2>外觀</h2>
         <div class="seg" role="group" aria-label="顯示模式">
@@ -62,6 +64,7 @@ export async function render(el, app) {
       <a class="btn" style="width:100%" href="guide.html">${icon('help')}使用教學</a>
       <p class="muted small" style="text-align:center"><a href="#/list">← 回案件目錄</a></p>
     </div>`;
+  bindPushCard(el);
   el.querySelector('#signOutBtn').onclick = async () => {
     const waiting = (await pendingSignups()).filter((x) => !x.error).length;
     const lose = waiting ? `還有 ${waiting} 筆報名沒有送達，登出後會刪掉，等於沒有報名。建議先連上網路，等報名送達再登出。` : '';
