@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { toScript } from '../scripts/build-gas.mjs';
-import { GROUPS, mapUrlOf, isMapUrl, dateRange, noticeErrors, signupErrors, needsNewSignature, seat, shownStatus, canSelfCancel, lineText, pushText } from '../js/lib/callout.js';
+import { GROUPS, mapUrlOf, isMapUrl, dateRange, noticeErrors, signupErrors, needsNewSignature, seat, shownStatus, canSelfCancel, periodText, tripText, lineText, pushText } from '../js/lib/callout.js';
 
 const notice = (x = {}) => ({
   id: 'c1', title: '甲案', area: '虛構山區', meetAt: '2030-01-01T08:30', meetPlace: '虛構停車場', startDate: '2030-01-01', endDate: '2030-01-03',
@@ -140,7 +140,7 @@ const SECRET = /失蹤者甲|0900000000|98765|23\.123456|example\.com/;
 
 test('lineText：有集合資訊、需求與連結，沒有其他欄位', () => {
   const s = lineText(leaky, 'https://example.org/#/callout?id=c1');
-  for (const part of ['甲案', '虛構山區', '2030-01-01 08:30', '虛構停車場', '現場 2 人', '帶繩索', '後勤 1 人', '王小明', 'https://example.org/#/callout?id=c1']) assert.ok(s.includes(part), part);
+  for (const part of ['甲案', '虛構山區', '集合：1/1（二） 08:30 虛構停車場', '期間：1/1（二）～1/3（四），三天兩夜，只去其中幾天也可以', '【任務召集】甲案，預計三天兩夜，可以出勤的夥伴請報名！', '現場 2 人', '帶繩索', '後勤 1 人', '王小明', 'https://example.org/#/callout?id=c1']) assert.ok(s.includes(part), part);
   assert.doesNotMatch(s, SECRET);
   assert.doesNotMatch(s, /空拍|演練|undefined|null/);
   assert.match(lineText(notice({ drill: true }), 'u'), /^【演練】/);
@@ -188,4 +188,22 @@ test('地圖網址：只收 Google 地圖，可以不填；分享時連地名一
   assert.match(lineText(notice({ mapUrl: url }), 'u'), new RegExp(`^地圖：${url}$`, 'm'));
   assert.doesNotMatch(lineText(notice({ mapUrl: 'https://example.com' }), 'u'), /地圖/);
   for (const type of ['call', 'change']) assert.doesNotMatch(JSON.stringify(pushText(type, notice({ mapUrl: url }))), /goo/);
+});
+
+test('tripText、periodText：幾天幾夜', () => {
+  assert.deepEqual([1, 2, 3, 5, 10, 11, 12, 20, 21, 30].map(tripText), ['當天來回', '兩天一夜', '三天兩夜', '五天四夜', '十天九夜', '十一天十夜', '十二天十一夜', '二十天十九夜', '二十一天二十夜', '三十天二十九夜']);
+  assert.equal(periodText(notice({ endDate: '2030-01-01' })), '1/1（二），當天來回');
+  for (const x of [{}, null, { startDate: '2030-01-02', endDate: '2030-01-01' }, { startDate: '2030-01-01', endDate: '2031-01-01' }]) assert.equal(periodText(x), '');
+});
+
+test('要全程參加：本人要報全部日期，帶隊官加入的人可以只去幾天', () => {
+  const whole = notice({ whole: true });
+  const all = ['2030-01-01', '2030-01-02', '2030-01-03'];
+  assert.match(signupErrors(okSignup, whole, ready).dates, /全程/);
+  assert.match(signupErrors({ ...okSignup, kind: 'self' }, whole, ready).dates, /全程/);
+  assert.deepEqual(signupErrors({ ...okSignup, dates: all }, whole, ready), {});
+  for (const kind of ['added', 'guest']) assert.deepEqual(signupErrors({ ...okSignup, kind }, whole, ready), {});
+  assert.match(lineText(whole, 'u'), /^期間：.*三天兩夜，要全程參加$/m);
+  assert.doesNotMatch(lineText(notice(), 'u'), /全程/);
+  assert.doesNotMatch(lineText(notice({ endDate: '2030-01-01' }), 'u'), /全程|其中幾天/); // 只有一天不用講
 });

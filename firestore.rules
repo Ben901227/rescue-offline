@@ -325,11 +325,11 @@ service cloud.firestore {
       // 欄位是固定的：失蹤者資料、金額放不進來。草稿可以不完整，發送出去的一定要完整
       function okNotice(d) {
         return d.keys().hasOnly(['title', 'area', 'meetAt', 'meetPlace', 'mapUrl', 'startDate', 'endDate', 'category', 'groups', 'capDays', 'leaderNames',
-            'audience', 'drill', 'status', 'cancelReason', 'approved', 'last', 'rev', 'updatedAt', 'by'])
-          && stamped(d) && text(d.get('cancelReason', ''), 0, 200) && okMap(d.get('mapUrl', ''))
+            'whole', 'audience', 'drill', 'status', 'cancelReason', 'approved', 'last', 'rev', 'updatedAt', 'by'])
+          && stamped(d) && text(d.get('cancelReason', ''), 0, 200) && okMap(d.get('mapUrl', '')) && d.get('whole', false) is bool
           && d.audience is list && d.audience.size() <= 200
           && (d.drill == true ? d.audience.size() > 0 && !('all' in d.audience) : d.drill == false && d.audience == ['all'])
-          && d.approved.size() == 3 && count(d.approved.field) && count(d.approved.support) && count(d.approved.drone)
+          // approved 不在這裡檢查：新增時一定是 0，改內容時一定和原本相同（okChange），多檢查會超過運算上限
           && d.leaderNames is list && d.leaderNames.size() <= 20
           && okGroups(d.groups, d.status)
           && (d.status == 'draft' ? okDraft(d) : complete(d));
@@ -438,6 +438,8 @@ service cloud.firestore {
       }
       // 日期的格式與順序由簽名那份檢查（signatures），這裡只看頭尾。已核准的日期則由名單那份檢查（team）
       function inPeriod(d, n) { return d.dates[0] >= n.startDate && d.dates[d.dates.size() - 1] <= n.endDate; }
+      // 要全程參加的召集，本人報名要包含每一天；帶隊官加入的人不受限
+      function fullTrip(d, n) { return n.get('whole', false) == false || dayStart(n.endDate) - dayStart(n.startDate) == duration.value(d.dates.size() - 1, 'd'); }
       function insured() { return getAfter(filledPath(pid)).data.filled == true; }
       function reachable(p) { return text(p.phone, 1, 20) && text(p.emergency.name, 1, 60) && text(p.emergency.phone, 1, 20); }
 
@@ -445,7 +447,7 @@ service cloud.firestore {
       function mayJoin(d) {
         let n = get(noticeDoc(caseId)).data;
         return isMe(pid) && (me().role in ['admin', 'staff'] || (me().role == 'member' && request.time < me().validUntil))
-          && n.status == 'open' && get(caseDoc(caseId)).data.get('closedAtMs', null) == null && n.audience.hasAny(['all', pid]) && n.groups[d.group].need > 0 && inPeriod(d, n)
+          && n.status == 'open' && get(caseDoc(caseId)).data.get('closedAtMs', null) == null && n.audience.hasAny(['all', pid]) && n.groups[d.group].need > 0 && inPeriod(d, n) && fullTrip(d, n)
           && insured() && reachable(getAfter(privatePath(pid)).data) && existsAfter(contactPath(caseId, pid));
       }
       function selfJoin(d) {

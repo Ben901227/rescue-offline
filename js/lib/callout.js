@@ -30,6 +30,18 @@ export function dateRange(startDate, endDate) {
   return Array.from({ length: to - from + 1 }, (_, i) => new Date((from + i) * 86400000).toISOString().slice(0, 10));
 }
 
+export const dayText = (d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8))}（${'日一二三四五六'[new Date(`${d}T00:00:00Z`).getUTCDay()]}）`;
+const zhCount = (n) => (n === 2 ? '兩' : `${n < 10 ? '' : n < 20 ? '十' : `${'二三'[Math.floor(n / 10) - 2]}十`}${['', ...'一二三四五六七八九'][n % 10]}`);
+// 幾天幾夜：「三天兩夜」，只有一天是「當天來回」
+export const tripText = (days) => (days === 1 ? '當天來回' : `${zhCount(days)}天${zhCount(days - 1)}夜`);
+// 「12/26（六）～12/28（一），三天兩夜」。日期不對是空的
+export function periodText(n) {
+  const from = dayIndex(n?.startDate);
+  const to = dayIndex(n?.endDate);
+  if (from === null || to === null || to < from || to - from >= CALLOUT_DAYS) return '';
+  return `${from === to ? dayText(n.startDate) : `${dayText(n.startDate)}～${dayText(n.endDate)}`}，${tripText(to - from + 1)}`;
+}
+
 // 集合地點的 Google 地圖網址，可以不填。從手機「分享」貼上的內容會連地名一起帶進來，只留網址
 export const mapUrlOf = (s) => (typeof s === 'string' ? /https?:\/\/\S+/.exec(s)?.[0] ?? s.trim() : '');
 // 和 firestore.rules 的 okMap 相同：連結會給全隊點，只收 Google 地圖
@@ -89,7 +101,8 @@ export function needsNewSignature(prev, dates) {
 
 // 報名送出前的檢查：{ 欄位: 錯誤 }，空物件就是可以送出。
 //   valid：效期內；insured：保險的八個欄位都齊全（insurance.js 的 missingFields 是空的），不齊全時畫面帶到 #/insurance；prev：上次的報名，修改報名時傳入，減少日期就不用再簽
-export function signupErrors({ group, dates, signature }, notice, { valid, insured, prev = null } = {}) {
+// 要全程參加的召集（whole），本人報名要選全部日期；帶隊官加入的人（kind 是 added、guest）可以只去幾天
+export function signupErrors({ group, dates, signature, kind = 'self' }, notice, { valid, insured, prev = null } = {}) {
   const errors = {};
   let open = [];
   try {
@@ -105,6 +118,7 @@ export function signupErrors({ group, dates, signature }, notice, { valid, insur
   const list = Array.isArray(dates) ? dates : [];
   if (!list.length) errors.dates = '請選可以出勤的日期';
   else if (list.some((d) => !open.includes(d)) || new Set(list).size !== list.length) errors.dates = '日期不在這次召集的期間內';
+  else if (notice.whole && kind === 'self' && list.length !== open.length) errors.dates = '這次要全程參加。不能全程的話，請聯絡帶隊官';
   if (!signature && needsNewSignature(prev, list)) errors.signature = '請簽名';
   return errors;
 }
@@ -138,7 +152,7 @@ export function canSelfCancel(signup, today) {
 const drillMark = (n) => (n.drill ? '【演練】' : '');
 const meetText = (n) => oneLine(n.meetAt).replace('T', ' ');
 
-// 貼到 LINE 的通知。url 是報名連結的完整網址
+// 貼到 LINE 的通知。照群組平常的寫法：第一句講哪裡、去幾天、請大家報名，細節列在下面。url 是報名連結的完整網址
 export function lineText(notice, url) {
   const needs = Object.keys(GROUPS)
     .filter((g) => seat(notice, g).need > 0)
@@ -146,19 +160,24 @@ export function lineText(notice, url) {
       const note = oneLine(notice.groups[g].note);
       return `・${GROUPS[g]} ${notice.groups[g].need} 人${note ? `：${note}` : ''}`;
     });
-  const period = [notice.startDate, notice.endDate].map(oneLine).filter(Boolean);
+  const [day, time] = meetText(notice).split(' ');
+  const meetDay = dayIndex(day) === null ? '' : `${dayText(day)} ${time}`; // 和期間同一種寫法
+  const period = periodText(notice);
+  const several = !!period && notice.startDate !== notice.endDate;
+  const trip = period.split('，')[1];
   const rows = [
     ['地區', oneLine(notice.area)],
-    ['集合', [meetText(notice), oneLine(notice.meetPlace)].filter(Boolean).join(' ')],
+    ['集合', [meetDay, oneLine(notice.meetPlace)].filter(Boolean).join(' ')],
     ['地圖', isMapUrl(notice.mapUrl) ? notice.mapUrl : ''],
-    ['期間', period[0] === period[1] ? period[0] : period.join('～')],
+    ['期間', [period, !several ? '' : notice.whole ? '要全程參加' : '只去其中幾天也可以'].filter(Boolean).join('，')],
     ['帶隊官', (notice.leaderNames || []).map(oneLine).filter(Boolean).join('、')],
   ];
   return [
-    `${drillMark(notice)}【任務召集】${oneLine(notice.title)}`,
+    `${drillMark(notice)}【任務召集】${[oneLine(notice.title), trip && `預計${trip}`, '可以出勤的夥伴請報名！'].filter(Boolean).join('，')}`,
     ...rows.filter(([, v]) => v).map(([k, v]) => `${k}：${v}`),
     ...(needs.length ? ['需要：', ...needs] : []),
-    `報名：${url}`,
+    `點這裡報名：${url}`,
+    '還沒看到「已核准」，請先不要前往集合。',
   ].join('\n');
 }
 

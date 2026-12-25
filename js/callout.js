@@ -114,14 +114,14 @@ async function change(caseId, what, body, { denied = DENIED, blind = false } = {
 }
 
 // ---------- 召集 ----------
-const LABEL = { title: '案名', area: '大概地區', meetAt: '集合時間', meetPlace: '集合地點', mapUrl: '地圖網址', startDate: '開始日期', endDate: '結束日期', category: '任務類別', capDays: '補貼天數上限', groups: '各組名額', leaderNames: '帶隊官', drill: '演練', audience: '通知對象' };
+const LABEL = { title: '案名', area: '大概地區', meetAt: '集合時間', meetPlace: '集合地點', mapUrl: '地圖網址', startDate: '開始日期', endDate: '結束日期', category: '任務類別', capDays: '補貼天數上限', groups: '各組名額', leaderNames: '帶隊官', whole: '要不要全程參加', drill: '演練', audience: '通知對象' };
 // 只拿召集該有的欄位：表單或案件的其他內容不能跟著存進去
 const pickNotice = (n) => ({
   title: line(n.title), area: line(n.area), meetAt: n.meetAt || '', meetPlace: line(n.meetPlace), mapUrl: mapUrlOf(n.mapUrl), startDate: n.startDate || '', endDate: n.endDate || '', category: n.category || '',
   capDays: n.capDays ?? null,
   groups: Object.fromEntries(Object.keys(GROUPS).map((g) => [g, { need: n.groups?.[g]?.need ?? 0, note: line(n.groups?.[g]?.note) }])),
   leaderNames: (n.leaderNames || []).map(line).filter(Boolean),
-  drill: !!n.drill, audience: n.drill ? [...new Set(n.audience || [])].filter((x) => x !== 'all') : ['all'],
+  whole: !!n.whole, drill: !!n.drill, audience: n.drill ? [...new Set(n.audience || [])].filter((x) => x !== 'all') : ['all'],
 });
 // 草稿可以沒填完，但填了的不能太長或格式不對
 function draftError(n) {

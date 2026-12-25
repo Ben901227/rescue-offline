@@ -601,3 +601,32 @@ test('已結案不能發送召集；結束報名後改集合地點仍可通知',
   await no('leader', [...up({ meetPlace: '新地點', rev: 4 }), job('call', 'call~c1')]);
   await ok('leader', [...up({ meetPlace: '新地點', rev: 4 }), job('change', 'change~c1~4')]);
 });
+
+test('要全程參加：本人報名、改報名要包含每一天；沒有勾的照舊；欄位只收是非', async () => {
+  await k.put({ 'notices/c1': noticeOf('leader', { whole: true }) });
+  await no('fresh', signup('fresh', { dates: DATES.slice(0, 2) }));
+  await no('fresh', signup('fresh', { dates: DATES.slice(1) }));
+  await ok('fresh', signup('fresh'));
+  await no('fresh', [['update', S('p4'), { dates: DATES.slice(0, 1), updatedAt: now(), by: mail('fresh') }]]);
+  await ok('fresh', [['update', S('p4'), { group: 'support', updatedAt: now(), by: mail('fresh') }]]);
+  await no('leader', [['update', 'notices/c1', { whole: 'yes', rev: 2, updatedAt: now(), by: mail('leader') }]]);
+  await ok('leader', [['update', 'notices/c1', { whole: false, rev: 2, updatedAt: now(), by: mail('leader') }]]);
+  await ok('fresh', [['update', S('p4'), { dates: DATES.slice(0, 1), updatedAt: now(), by: mail('fresh') }]]);
+});
+
+test('notices：每一欄都填滿也不會超過規則的運算上限', async () => {
+  const group = { need: 999, note: '說'.repeat(200) };
+  const full = {
+    title: '案'.repeat(60), area: '區'.repeat(60), meetPlace: '地'.repeat(100), mapUrl: `https://www.google.com.tw/maps/${'a'.repeat(460)}`, whole: true,
+    groups: { field: group, support: group, drone: group }, leaderNames: Array.from({ length: 20 }, (_, i) => `虛構${i}`), capDays: 30,
+  };
+  const drill = { drill: true, audience: Array.from({ length: 200 }, (_, i) => `p${i}`) };
+  for (const [who, x] of [['leader', {}], ['staff', drill], ['admin', drill]]) {
+    await k.put({ 'notices/c1': noticeOf(who, { status: 'draft', ...x }) });
+    const up = (rev, y) => [['update', 'notices/c1', { ...full, ...x, rev, updatedAt: now(), by: mail(who), ...y }]];
+    await ok(who, up(2, {}));
+    await ok(who, up(3, { status: 'open' }));
+    await ok(who, up(4, { area: '另一區' }));
+    await ok(who, up(5, { status: 'cancelled', cancelReason: '原'.repeat(200) }));
+  }
+});

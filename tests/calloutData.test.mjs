@@ -37,7 +37,7 @@ test('存草稿：可以不完整，不產生通知，也不帶多餘的欄位',
   await co.saveNotice('c1', { ...N, title: '', meetAt: '', capDays: null, missing: '王大明', status: 'open', rev: 9 });
   const { updatedAt, ...n } = get();
   assert.ok(updatedAt);
-  assert.deepEqual(n, { ...N, title: '', meetAt: '', mapUrl: '', capDays: null, status: 'draft', approved: { field: 0, support: 0, drone: 0 }, rev: 1, by: LEAD });
+  assert.deepEqual(n, { ...N, title: '', meetAt: '', mapUrl: '', capDays: null, whole: false, status: 'draft', approved: { field: 0, support: 0, drone: 0 }, rev: 1, by: LEAD });
   await co.saveNotice('c1', N);
   assert.deepEqual([get().title, get().rev, get().status], ['示範山', 2, 'draft']);
   assert.deepEqual(jobs(), []);

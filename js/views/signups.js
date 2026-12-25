@@ -136,10 +136,10 @@ function open(p, app) {
       if (el.isConnected) memberForm(who, priv);
     };
   }
-  const formHtml = (title, body) => `<h2>${title}</h2><form novalidate autocomplete="off">${body}${groupField(groupsOf(d.notice), groupsOf(d.notice).length === 1 ? groupsOf(d.notice)[0].g : '')}${datesField(dateRange(d.notice.startDate, d.notice.endDate), [], { label: '出勤日期' })}
+  const formHtml = (title, body) => `<h2>${title}</h2><form novalidate autocomplete="off">${body}${groupField(groupsOf(d.notice), groupsOf(d.notice).length === 1 ? groupsOf(d.notice)[0].g : '')}${datesField(dateRange(d.notice.startDate, d.notice.endDate), d.notice.whole ? dateRange(d.notice.startDate, d.notice.endDate) : [], { label: '出勤日期', hint: d.notice.whole ? '這次要全程參加，已經全選。只能去幾天的人，可以拿掉其他日期' : '' })}
     <div class="form-msg" aria-live="polite"></div><div class="btn-row" style="margin-top:14px"><button type="submit" class="btn primary">下一步</button><button type="button" class="btn" data-back>返回</button></div></form>`;
   const pickErrors = (v) => {
-    const { group, dates } = signupErrors({ ...v, signature: 'x' }, { ...d.notice, status: 'open' }, { valid: true, insured: true });
+    const { group, dates } = signupErrors({ ...v, signature: 'x', kind: 'added' }, { ...d.notice, status: 'open' }, { valid: true, insured: true });
     return Object.fromEntries(Object.entries({ group, dates }).filter(([, x]) => x));
   };
   const reasonFld = (label, hint) => fld('reason', label, '<input type="text" id="f-reason" maxlength="200" autocomplete="off">', hint);

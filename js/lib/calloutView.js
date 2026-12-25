@@ -1,9 +1,9 @@
 // 召集畫面的判斷與文字。純函式，測試在 tests/calloutView.test.mjs。規則見 firestore.rules，共用的判斷在 callout.js
-import { GROUPS, seat, shownStatus } from './callout.js';
+import { GROUPS, seat, shownStatus, dayText } from './callout.js';
+
+export { dayText };
 
 const squash = (s) => String(s ?? '').replace(/\s/g, '');
-const WEEK = '日一二三四五六';
-export const dayText = (d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8))}（${WEEK[new Date(`${d}T00:00:00Z`).getUTCDay()]}）`;
 export const daysText = (list) => (list || []).map(dayText).join('、');
 export const meetText = (n) => (n.meetAt ? `${dayText(n.meetAt.slice(0, 10))} ${n.meetAt.slice(11)}` : '');
 
@@ -37,7 +37,7 @@ export function newNotice(c, today) {
     title: leakErrors({ title }, subjectNames(c)).title ? '' : title.slice(0, 60),
     area: '', meetAt: '', meetPlace: '', startDate: today, endDate: today, category: '', capDays: null,
     groups: Object.fromEntries(Object.keys(GROUPS).map((g) => [g, { need: 0, note: '' }])),
-    leaderNames: leaderNames(c), audience: ['all'], drill: false,
+    leaderNames: leaderNames(c), audience: ['all'], drill: false, whole: false,
   };
 }
 
@@ -73,6 +73,7 @@ export function joinBlock({ notice, closed, pid, staff, priv, insured, today }) 
   if (notice.status === 'cancelled') return { text: '這次召集已取消，不能報名。' };
   if (notice.status !== 'open') return { text: '這次召集已結束報名。要加入請聯絡帶隊官。' };
   if (closed) return { text: '這個案件已結案，不能報名。' };
+  if (notice.whole && notice.startDate < today) return { text: '這次要全程參加，行程已經開始，不能自己報名或修改。請聯絡帶隊官。' };
   if (!pid) return go('你的帳號還沒有連到名冊，連好之後才能報名。', '#/bind', '申請綁定');
   if (notice.drill && !notice.audience.includes(pid)) return { text: '這是演練，你不在這次的名單裡。' };
   if (priv === false) return { text: '現在讀不到你的資料，還不能報名。請到訊號好的地方重新打開這一頁。' };
