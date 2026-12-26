@@ -267,7 +267,7 @@ function openDetail(p, app) {
       <a class="btn primary" href="${signupsHref(id)}">審核報名、加入人員</a>
       <div class="btn-row"><button type="button" class="btn" data-act="copy">複製 LINE 通知</button><button type="button" class="btn" data-act="share">分享</button></div>
       ${n.status === 'cancelled' ? '' : `<div class="btn-row"><a class="btn" href="${link('notice', id)}">修改召集</a>${n.status === 'open' ? '<button type="button" class="btn" id="coEnd" data-act="end" data-net>結束報名</button>' : ''}<button type="button" class="btn danger" id="coCancel" data-act="cancel" data-net>取消召集</button></div>`}
-      ${canAdd() ? `<a class="btn" href="${link('notice', nextTrip(caseId, d.trips))}">${icon('plus', { size: 18 })}再開一梯</a><p class="small">人員要換班，或過幾天再出發時用。日期、名額、報名都分開，隊員要另外報名。</p>` : ''}
+      ${canAdd() ? `<a class="btn" id="coNext" href="${link('notice', nextTrip(caseId, d.trips))}">${icon('plus', { size: 18 })}再開一梯</a><p class="small">人員要換班，或過幾天再出發時用。日期、名額、報名都分開，隊員要另外報名。</p>` : ''}
       <div class="form-msg" aria-live="polite"></div></div></section>`;
 
   function mineHtml(n) {
@@ -508,7 +508,7 @@ async function openEditor(p, app) {
       <section class="card"><h2>需要的人</h2><fieldset class="fld" data-fld="groups"><legend>各組需要幾人</legend><small id="f-groups-hint">不需要的組填 0</small>
         ${Object.entries(GROUPS).map(([g, name]) => `<div class="need-row"><label for="n-${g}">${name}</label><input type="number" id="n-${g}" min="0" max="999" inputmode="numeric" value="${v.groups[g]?.need || 0}"><input type="text" id="w-${g}" maxlength="200" value="${esc(v.groups[g]?.note || '')}" placeholder="工作說明（可不填）" aria-label="${name}的工作說明" autocomplete="off"></div>`).join('')}</fieldset>
         ${fld('capDays', '補貼天數上限', `<input type="number" id="f-capDays" min="0" max="30" inputmode="numeric" value="${v.capDays ?? ''}">`, several ? '每人在這個案件最多補貼幾天，各梯加起來算。改了，每一梯都會跟著改' : '每人最多補貼幾天；這次沒有補貼就填 0')}</section>
-      <section class="card"><h2>說明</h2>${fld('info', '給大家的說明（可不填）', '<textarea id="f-info" rows="4" maxlength="300"></textarea>', `${notice ? '' : '已經先寫好常用的，可以直接改或刪掉。'}例如要帶的裝備、有沒有訊號、外地來的人住哪裡。也會寫進 LINE 通知${sent ? '；發送後才改，不會另外通知' : ''}`)}</section>
+      <section class="card"><h2>說明</h2>${fld('info', '給大家的說明（可不填）', '<textarea id="f-info" rows="4" maxlength="300"></textarea>', `${notice ? '' : later ? '已經先帶入上一梯的說明，可以直接改或刪掉。' : '已經先寫好常用的，可以直接改或刪掉。'}例如要帶的裝備、有沒有訊號、外地來的人住哪裡。也會寫進 LINE 通知${sent ? '；發送後才改，不會另外通知' : ''}`)}</section>
       ${!sent && isStaff() && (!later || v.drill) ? `<section class="card"><h2>演練</h2><div data-fld="audience" class="fld"><label class="check"><input type="checkbox" id="f-drill" ${v.drill ? 'checked' : ''} ${later ? 'disabled' : ''}><span><b>這是演練</b><br><span class="small">只通知下面選的人，不會有積分與補貼</span></span></label>
         <div id="noWho" ${v.drill ? '' : 'hidden'}><label for="noFind" class="small" style="display:block;margin-top:8px"><b>收到通知的人</b>（已選 <span id="noCount">${audience.size}</span> 人）</label><input type="search" id="noFind" placeholder="搜尋姓名或期別" autocomplete="off" style="margin-top:4px"><div id="noPick" class="acl-pick"></div></div></div></section>` : ''}
       <div class="form-msg" aria-live="polite"></div>

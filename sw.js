@@ -1,5 +1,5 @@
 // 改了任何 App 檔案就把版本號 +1，再執行 npm run hashes。手機下次連線時會更新快取。
-const VERSION = 'v0.0.89';
+const VERSION = 'v0.0.90';
 const SHELL_CACHE = `shell-${VERSION}`;
 const TILE_CACHE = 'tiles-v1';
 const TILE_HOSTS = ['tile.happyman.idv.tw', 'wmts.nlsc.gov.tw'];
@@ -141,7 +141,7 @@ const SHELL = [
 const HASHES = {
   './': '3e656ae4dfd61792',
   'index.html': '3e656ae4dfd61792',
-  'guide.html': '4d48cc134e1c776f',
+  'guide.html': 'b0ac0d89cc11ca4d',
   'manifest.webmanifest': '226050f8eb992580',
   'css/app.css': 'e1603ab3d8345da3',
   'js/boot.js': '214e5945dff582ca',
@@ -153,7 +153,7 @@ const HASHES = {
   'js/geo.js': '8747a487943fd124',
   'js/markers.js': '47697f15a7bc6778',
   'js/tiles.js': 'ca85275788e2e470',
-  'js/version.js': 'dce89edf066d36b7',
+  'js/version.js': 'a2b50f27586affe6',
   'js/update.js': '4ebf442563aec65b',
   'js/log.js': '06b5659b818f4d7a',
   'js/lib/logFormat.js': '24f5e9cfd21e178a',
@@ -174,7 +174,7 @@ const HASHES = {
   'js/lib/restValue.js': '9883437187c2acb1',
   'js/sensitive.js': '7fd41570ce174ac8',
   'js/insurance.js': 'cbca586ec317c05d',
-  'js/callout.js': '1d58bf304fa3222c',
+  'js/callout.js': '334e5b8886c490a6',
   'js/push.js': '2db294b5269e2823',
   'js/lib/pushView.js': '0398dd535a2052cc',
   'js/views/push.js': 'f5d0c520f6ac9cdc',
@@ -182,7 +182,7 @@ const HASHES = {
   'vendor/firebase/messaging.js': '40c72b873e097409',
   'js/signaturePad.js': 'f4e58cee60a52604',
   'js/views/insurance.js': 'a1f0e28bf0dca82b',
-  'js/views/callout.js': 'c991090141db9b22',
+  'js/views/callout.js': '494f784b75208616',
   'js/views/signups.js': '7fc34ffa8d7afde2',
   'js/attendance.js': '0eafd3d3ea0b78b7',
   'js/views/attendance.js': 'd8af1e973f407722',
@@ -214,7 +214,7 @@ const HASHES = {
   'js/lib/handshakeOrder.js': 'b3ee4e6359de2d8b',
   'js/lib/handshakeTile.js': '4707bbad6079ebc2',
   'js/tour.js': '86612d88823d6d4e',
-  'js/lib/tours.js': 'ac7014f6df3467f1',
+  'js/lib/tours.js': '9e49d66d1ae19645',
   'js/lib/viewshed.js': '99717fd3a78688d7',
   'js/lib/terrarium.js': 'a8672524fae38160',
   'js/lib/mask.js': '1cfb75f8757426ad',

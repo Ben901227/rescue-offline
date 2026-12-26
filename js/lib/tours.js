@@ -268,6 +268,7 @@ export const TOURS = [
       { keep: true, el: '[data-fld="info"]', title: '給大家的說明', text: '要帶的裝備、有沒有訊號、外地來的人住哪裡，都寫在這裡，也會寫進 LINE 通知。App 會先寫好常用的，可以改或刪掉。', side: 'top' },
       { keep: true, el: '#noSend', title: '先預覽，再發送', text: '按「預覽並發送」，看清楚內容和會通知幾個人，再按「發送召集」。還沒填完可以先存草稿。', side: 'top' },
       { page: 'callout?id={case}', keep: true, el: '[data-act="copy"]', title: '貼到 LINE 群組', text: '發送後按「複製 LINE 通知」，貼到群組。<b>沒有開啟手機通知的人，只能靠這個知道。</b>', side: 'top' },
+      { keep: true, el: '#coNext', title: '人員要換班，就再開一梯', text: '發送之後，按<b>再開一梯</b>，就會帶入這一梯的內容，改好日期再發送。每一梯分開報名，出勤和補貼還是整個案件一起算。', side: 'top' },
       { page: 'signups?id={case}', keep: true, el: '.review-list li', title: '審核報名', text: '從召集頁按「審核報名、加入人員」就會到這裡。看過每個人的日期後，按「核准…」或「不採用」。App <b>不會自動核准</b>。' },
       { keep: true, el: '.card:has(> .btn-row > #addMember)', title: '替別人加入', text: '沒辦法自己報名的人，由你在這裡加入，再把手機交給本人看投保內容、簽名。後勤不用簽名。', side: 'top' },
     ],

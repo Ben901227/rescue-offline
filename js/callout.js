@@ -47,6 +47,7 @@ export function watchNotices(cb) {
   return watch(isStaff() ? all : mine, cb, (snap) => snap.docs.map(noticeOf).filter((n) => SENT.includes(n.status)).sort((a, b) => b.startDate.localeCompare(a.startDate) || a.id.localeCompare(b.id)));
 }
 export const watchNotice = (trip, cb) => watch(at('notices', trip), cb, noticeOf);
+const isLater = (d) => tripNo(d.id) > 1;
 // 同一個案件的每一梯，照順序。manage：帶隊官以上，連草稿都列；其他人只列自己看得到的
 export function watchTrips(caseId, manage, cb) {
   const inOrder = (list) => list.sort((a, b) => tripNo(a.id) - tripNo(b.id));
@@ -56,14 +57,14 @@ export function watchTrips(caseId, manage, cb) {
   const both = (e) => (e ? cb(null, e) : first !== undefined && later && cb(inOrder([...(first ? [first] : []), ...later]), null));
   const stops = [
     watchNotice(caseId, (n, e) => ((first = n), both(e))),
-    watch(query(collection(fs, 'notices'), where('caseId', '==', caseId)), (list, e) => ((later = list), both(e)), (snap) => snap.docs.map(noticeOf)),
+    watch(query(collection(fs, 'notices'), where('caseId', '==', caseId)), (list, e) => ((later = list), both(e)), (snap) => snap.docs.filter(isLater).map(noticeOf)),
   ];
   return () => stops.forEach((off) => off());
 }
 // 填召集時只要讀一次。連線時一定問過雲端，不會拿到手機上不完整的清單
 export async function listTrips(caseId) {
   const [first, later] = await Promise.all([getDoc(at('notices', caseId)), getDocs(query(collection(fs, 'notices'), where('caseId', '==', caseId)))]);
-  return [...(first.exists() ? [first] : []), ...later.docs].map(noticeOf).sort((a, b) => tripNo(a.id) - tripNo(b.id));
+  return [...(first.exists() ? [first] : []), ...later.docs.filter(isLater)].map(noticeOf).sort((a, b) => tripNo(a.id) - tripNo(b.id));
 }
 // 報名的 id 是人員編號，不是文件編號（第二梯以後的文件編號多了梯次）
 const signupOf = (d) => ({ ...rowOf(d), id: d.data().personId });
