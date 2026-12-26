@@ -719,4 +719,8 @@ fieldset.fld { border: 0; padding: 0; margin-inline: 0; min-width: 0; }
 .att-head h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-bottom: 4px; overflow-wrap: anywhere; }
 .att .chip.warn, #attSum .chip.warn { color: var(--text); }
 .att-days { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(9rem, 100%), 1fr)); gap: 10px; }
+.att-clash { margin-top: 12px; }
+.att-clash span { white-space: nowrap; }
+.att-clash dt { font-weight: 600; }
+.att-clash dd { margin: 0 0 8px; overflow-wrap: anywhere; }
 .att-day label { display: block; font-size: .9rem; font-weight: 600; margin-bottom: 4px; }

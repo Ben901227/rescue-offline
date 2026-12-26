@@ -364,11 +364,14 @@ test('幹部因為效期改了而把補貼更正成 0：帶隊官看到的也是
   assert.equal(allowance().amount, 0);
 });
 
-test('別人剛記過或改過同一天：不蓋掉，請他重新確認；內容一樣就算送達', async () => {
+test('別人剛記過或改過同一天：不蓋掉，請他選；內容一樣就算送達', async () => {
   served('p1', on('field', D1)); // 打開畫面時還沒記錄，之後別人記了只到一天
-  await assert.rejects(att.setActual('c1', 'p1', on('field', D1, D2, D3), { was: {}, recorded: false }), /別人/);
+  assert.equal(await att.setActual('c1', 'p1', on('field', D1, D2, D3), { was: {}, recorded: false }), 'conflict');
   assert.deepEqual(remote.get('cases/c1/served/p1').actual, on('field', D1));
-  await assert.rejects(att.setActual('c1', 'p1', on('support', D1), { was: on('drone', D1), recorded: true }), /別人/);
+  assert.equal(await att.resolveServed('c1', 'p1', 'theirs'), 'sent');
+  assert.equal(await att.setActual('c1', 'p1', on('support', D1), { was: on('drone', D1), recorded: true }), 'conflict');
+  assert.deepEqual(remote.get('cases/c1/served/p1').actual, on('field', D1));
+  assert.equal(await att.resolveServed('c1', 'p1', 'theirs'), 'sent');
   assert.equal(await att.setActual('c1', 'p1', on('field', D1), { was: {}, recorded: false }), 'sent');
 });
 

@@ -1,10 +1,10 @@
 // 出勤（#/attendance?id=案件）：記錄人確認每個人實際到了哪幾天，帶隊官核定後加積分、算補貼。
 // 金額只有帶隊官、幹部、管理員看得到，而且只在這一頁；不存在手機，離線時不顯示。真正的權限在 firestore.rules。
 // 另外提供：出勤履歷 showAttendanceHistory（個人頁用）、補貼單價 rateAdmin（管理頁用）。
-import { esc, toast, confirmBox } from '../ui.js';
+import { esc, toast, confirmBox, servedConflictBox } from '../ui.js';
 import { icon } from '../icons.js';
 import * as cloud from '../cloud.js';
-import { loadAttendance, attendanceRights, setActual, finalizeAttendance, listAttendance, copyRate, getAllowanceRate, setAllowanceRate, whenSent } from '../attendance.js';
+import { loadAttendance, attendanceRights, setActual, finalizeAttendance, listAttendance, copyRate, getAllowanceRate, setAllowanceRate, whenSent, flushServed, clashOf, resolveServed, dropServed } from '../attendance.js';
 import { servedDays, attendanceDays } from '../lib/attendance.js';
 import { needsCover, GROUPS, dateRange } from '../lib/callout.js';
 import { RATES } from '../lib/points.js';
@@ -33,7 +33,7 @@ export function dayColumns(notice, rows, extra = [], today = todayTW()) {
   return [...new Set([...period, ...rows.flatMap((r) => [...Object.keys(r.plan).filter((d) => d <= today), ...Object.keys(r.actual), ...Object.keys(r.was)]), ...extra])].sort();
 }
 // 現在可不可以核定這個人
-export const ready = (r, v) => v.rights.lead && !v.notice.drill && !v.unread && !r.guest && r.recorded && !r.dirty && !r.pending && !r.pay?.error && ['open', 'changed', 'pay'].includes(r.state);
+export const ready = (r, v) => v.rights.lead && !v.notice.drill && !v.unread && !r.guest && r.recorded && !r.dirty && !r.pending && !r.clash && !r.pay?.error && ['open', 'changed', 'pay'].includes(r.state);
 // 把還沒儲存的修改疊上去。edits 只有自己改過的那幾天 { 日期: 組別，沒到是空字串 }，別人後來記的其他天才會留著
 export function overlay(r, edits = {}) {
   const mine = Object.entries(edits).filter(([d, g]) => (r.actual[d] || '') !== g);
@@ -42,7 +42,12 @@ export function overlay(r, edits = {}) {
   const days = attendanceDays(actual);
   return { ...r, actual, days, points: r.guest ? 0 : days * RATES.mission, missing: r.missing?.filter((d) => !actual[d]), dirty: true };
 }
-const unsaved = (r) => r.dirty || !r.recorded;
+const unsaved = (r) => !r.clash && (r.dirty || !r.recorded);
+// 選要留哪一份時，兩邊各記了什麼
+export const clashText = ({ dates, mine, theirs }) => {
+  const list = (a) => dates.map((d) => `<span>${dayText(d)}${a[d] ? GROUPS[a[d]] : '沒到'}</span>`).join('、');
+  return `<dl class="att-clash"><dt>你記的</dt><dd>${list(mine)}</dd><dt>別人記的</dt><dd>${list(theirs)}</dd></dl>`;
+};
 
 // ---------- 一個人一張卡 ----------
 function payHtml(r, v) {
@@ -56,19 +61,19 @@ function payHtml(r, v) {
 }
 // 核准的是後勤，卻記到現場或空拍。不在核准日子裡的，看他有沒有任何一天是要投保的組
 const unsure = (r) => Object.keys(r.plan).length > 0 && servedDays(r.actual).some(([d, g]) => needsCover(g) && !(r.plan[d] ? needsCover(r.plan[d]) : Object.values(r.plan).some(needsCover)));
-const headHtml = (r, v) => `<h2>${esc(r.name)} ${r.dirty ? chip('還沒儲存', 'warn') : r.pending ? chip('尚未送達', 'warn') : v.notice.drill && !r.guest && r.recorded ? chip('已記錄', 'ok') : chip(...STATE[r.state])}${r.status !== 'approved' ? ` ${chip('已離開', 'muted')}` : ''}</h2>
-  <p>${r.recorded || r.dirty ? '實際出勤' : '核准的日子'} <b>${r.days} 天</b>${r.days ? `（${byGroup(r.actual)}）` : ''}${r.guest || v.notice.drill ? '' : `・積分 <b>${r.points} 分</b>`}</p>${payHtml(r, v)}${r.missing?.length ? `<p class="small">核准的 ${r.missing.map(dayText).join('、')} 沒有記到場。有到的話，請補上</p>` : ''}${unsure(r) ? '<p class="small"><b>報名的是後勤，可能沒有投保。</b>請確認組別有沒有選錯</p>' : ''}`;
-const actHtml = (r, v) => `${unsaved(r) ? `<button type="button" class="btn ${v.rights.lead ? '' : 'primary'}" data-save>${r.recorded ? '儲存修改' : '確認出勤'}</button>` : ''}${ready(r, v) ? `<button type="button" class="btn primary" data-final data-net>${r.state === 'open' ? '核定' : '重新核定'}</button>` : ''}`;
+const headHtml = (r, v) => `<h2>${esc(r.name)} ${r.clash ? chip('別人也記過', 'warn') : r.dirty ? chip('還沒儲存', 'warn') : r.pending ? chip('尚未送達', 'warn') : v.notice.drill && !r.guest && r.recorded ? chip('已記錄', 'ok') : chip(...STATE[r.state])}${r.status !== 'approved' ? ` ${chip('已離開', 'muted')}` : ''}</h2>
+  <p>${r.recorded || r.dirty ? '實際出勤' : '核准的日子'} <b>${r.days} 天</b>${r.days ? `（${byGroup(r.actual)}）` : ''}${r.guest || v.notice.drill ? '' : `・積分 <b>${r.points} 分</b>`}</p>${payHtml(r, v)}${r.missing?.length ? `<p class="small">核准的 ${r.missing.map(dayText).join('、')} 沒有記到場。有到的話，請補上</p>` : ''}${unsure(r) ? '<p class="small"><b>報名的是後勤，可能沒有投保。</b>請確認組別有沒有選錯</p>' : ''}${r.clash ? '<p class="small"><b>你記的和別人不一樣，還沒存進去。</b>這裡顯示的是別人記的</p>' : ''}`;
+const actHtml = (r, v) => r.clash ? '<button type="button" class="btn primary" data-clash>選擇要留哪一份</button>' : `${unsaved(r) ? `<button type="button" class="btn ${v.rights.lead ? '' : 'primary'}" data-save>${r.recorded ? '儲存修改' : '確認出勤'}</button>` : ''}${ready(r, v) ? `<button type="button" class="btn primary" data-final data-net>${r.state === 'open' ? '核定' : '重新核定'}</button>` : ''}`;
 
 export function cardHtml(r, v) {
   const choice = (d) => {
     const id = `att-${esc(r.id)}-${d}`;
-    return `<div class="att-day"><label for="${id}">${dayText(d)}</label><select id="${id}" data-day="${d}"><option value="">沒到</option>${ORDER.map((g) => `<option value="${g}" ${r.actual[d] === g ? 'selected' : ''}>${GROUPS[g]}</option>`).join('')}</select></div>`;
+    return `<div class="att-day"><label for="${id}">${dayText(d)}</label><select id="${id}" data-day="${d}" ${r.clash ? 'disabled' : ''}><option value="">沒到</option>${ORDER.map((g) => `<option value="${g}" ${r.actual[d] === g ? 'selected' : ''}>${GROUPS[g]}</option>`).join('')}</select></div>`;
   };
   return `<article class="card att" data-pid="${esc(r.id)}"><div class="att-head">${headHtml(r, v)}</div>
     <details class="fold" ${r.open ? 'open' : ''}><summary><b>哪幾天到、在哪一組</b></summary><div class="fold-body att-days">${v.dates.map(choice).join('') || '<p class="muted">召集的日子還沒到。</p>'}</div></details>
     <div class="btn-row att-act">${actHtml(r, v)}</div>
-    <div class="att-msg" aria-live="polite">${r.error ? `<p class="banner err" role="alert">${esc(r.error)}</p>` : ''}</div></article>`;
+    <div class="att-msg" aria-live="polite">${r.error ? `<p class="banner err" role="alert">${esc(r.error)}</p>` : ''}${r.failed ? `<div class="banner err" role="alert"><span>離線記的出勤沒有存進去。${esc(r.failed)}</span></div><button type="button" class="btn" data-drop>知道了</button>` : ''}</div></article>`;
 }
 
 export function summaryHtml(rows, v) {
@@ -133,19 +138,23 @@ export async function render(el, app) {
     window.removeEventListener('case-dropped', onDropped);
     window.removeEventListener('online', onNet);
     window.removeEventListener('offline', onNet);
+    window.removeEventListener('served-outbox', onBox);
     if (drafts.get(key) === draft && Object.keys(draft).length) toast('出勤還沒儲存。回到這一頁可以接著改', 5000);
     else drafts.delete(key);
   };
+  const onBox = () => alive() && !working && load();
   const onNet = async () => {
-    if (navigator.onLine) await Promise.race([whenSent(), new Promise((res) => setTimeout(res, 8000))]);
+    if (navigator.onLine) await Promise.race([Promise.all([whenSent(), flushServed()]), new Promise((res) => setTimeout(res, 8000))]);
     if (alive() && !working) load();
   };
   window.addEventListener('online', onNet);
   window.addEventListener('offline', onNet);
+  window.addEventListener('served-outbox', onBox);
   root.innerHTML = `${TITLE}<p class="muted">讀取中…</p>`;
 
   // 把還沒儲存的修改疊上去
   const view = (r) => {
+    if (r.clash) return { ...r, open: opened.has(r.id), error: errors[r.id] }; // 先選好，還沒儲存的修改再疊上來
     const now = overlay(r, draft[r.id]);
     if (!now.dirty) delete draft[r.id];
     return { ...now, open: opened.has(r.id), error: errors[r.id] };
@@ -242,12 +251,14 @@ export async function render(el, app) {
     await run(btn, '儲存中…', async () => {
       let queued = 0;
       let bad = 0;
+      const clash = [];
       const saved = await Promise.all(rows.map(async (r) => {
         delete errors[r.id];
         try {
           const how = await setActual(id, r.id, r.actual, { was: r.was, recorded: r.recorded });
           if (how === 'queued') queued++;
           delete draft[r.id];
+          if (how === 'conflict') return void clash.push(r);
           return true;
         } catch (e) {
           bad++;
@@ -256,8 +267,30 @@ export async function render(el, app) {
         }
       }));
       const n = saved.filter(Boolean).length;
-      if (bad) toast(`${n} 人已儲存，${bad} 人沒有存進去，原因寫在各人的卡片上`, 7000);
+      if (clash.length) toast(clash.length > 1 || n || bad ? `${clash.length} 人別人也記過，還沒存進去。請在卡片上選要留哪一份` : '別人也記過，還沒存進去。請選要留哪一份', 7000);
+      else if (bad) toast(`${n} 人已儲存，${bad} 人沒有存進去，原因寫在各人的卡片上`, 7000);
       else toast(queued ? '已記在手機，還沒送達。連上網路後會自動送出' : `已儲存 ${n} 人的出勤`, queued ? 6000 : 2400);
+    });
+  }
+  // 別人也記過同一個人：先和雲端再比一次，再問要留哪一份。選的時候別人又改了就再問
+  async function choose(btn, r) {
+    let how = 'conflict';
+    delete errors[r.id];
+    await run(btn, '確認中…', async () => {
+      try {
+        while (how === 'conflict') {
+          const both = await clashOf(id, r.id);
+          if (!both) return void toast('已經不用選了，現在是最新的內容');
+          if (!alive()) return;
+          const keep = await servedConflictBox(r.name, clashText(both), both.more);
+          if (!keep) return;
+          how = await resolveServed(id, r.id, keep);
+          if (how === 'conflict') toast('別人剛才又改過，請再選一次', 5000);
+        }
+        toast(how === 'queued' ? '已記在手機，還沒送達。連上網路後會自動送出' : '已儲存', how === 'queued' ? 6000 : 2400);
+      } catch (e) {
+        errors[r.id] = e.message;
+      }
     });
   }
   async function finalize(btn, rows) {
@@ -274,6 +307,8 @@ export async function render(el, app) {
     const r = b.closest('.att') && view(v.rows.find((x) => x.id === b.closest('.att').dataset.pid));
     if (b.matches('[data-save]')) return save(b, [r]);
     if (b.matches('[data-final]')) return finalize(b, [r]);
+    if (b.matches('[data-clash]')) return choose(b, r);
+    if (b.matches('[data-drop]')) return run(b, '清除中…', () => dropServed(id, r.id));
     if (b.id === 'attSaveAll') {
       const todo = list().filter(unsaved);
       if (await confirmBox(`把這 ${todo.length} 人的出勤都記成畫面上的日子？還沒記過的人，會照核准的日子記。`, { ok: '確認出勤' }) && alive()) await save(b, todo);

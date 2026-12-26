@@ -5,7 +5,7 @@ import { current } from './calloutFirebase.mjs';
 import { resetDb } from '../tests/fixtures/memoryDb.mjs';
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { open, mail, pidOf, nameOf, contactOf, contactDoc, signup, noticeOf, approvedDocs, signupDoc, ACL, DATES, ID1, ID2, MEMBERS, laterNotice } from './calloutKit.mjs';
+import { open, mail, day, pidOf, nameOf, contactOf, contactDoc, signup, noticeOf, approvedDocs, signupDoc, ACL, DATES, ID1, ID2, MEMBERS, laterNotice } from './calloutKit.mjs';
 
 const PROJECT = 'demo-callout-app';
 const { FIREBASE } = await import('../js/config.js');
@@ -318,5 +318,20 @@ test('後勤申請換到現場：核准、不同意、選回後勤，都通過�
     await start();
     await act();
     assert.deepEqual([(await notice()).approved, (await s('p4')).group, (await s('p4')).wantGroup], [{ field: 0, support: 1, drone: 0 }, 'support', undefined]);
+  }
+});
+
+test('兩個人記同一份出勤：後送的要先選，選了哪一份都通過規則', async () => {
+  const { setActual, resolveServed } = await import('../js/attendance.js');
+  const served = async () => (({ actual, actualBy }) => [actual, actualBy])(await t.read('cases/c1/served/p4'));
+  for (const [keep, want] of [['mine', [{ [day(-1)]: 'field' }, mail('recorder')]], ['theirs', [{ [day(-2)]: 'field' }, mail('leader')]]]) {
+    await t.reset();
+    await t.put(approvedDocs('p4', { actual: {} }));
+    be('leader');
+    assert.equal(await setActual('c1', 'p4', { [day(-2)]: 'field' }, { was: {} }), 'sent');
+    be('recorder');
+    assert.equal(await setActual('c1', 'p4', { [day(-1)]: 'field' }, { was: {} }), 'conflict');
+    assert.equal(await resolveServed('c1', 'p4', keep), 'sent');
+    assert.deepEqual(await served(), want, keep);
   }
 });
