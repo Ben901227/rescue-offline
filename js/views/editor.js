@@ -192,7 +192,7 @@ function fieldHtml(f, draft, base = '') {
       const has = o.lat != null && o.lng != null;
       const t = has ? wgs84ToTwd97(o.lat, o.lng) : null;
       return `<div class="fld">${label}${f.desc ? `<small class="fld-desc">${esc(f.desc)}</small>` : ''}
-        <div class="cl-row"><input type="text" ${common} inputmode="decimal" value="${has ? `${o.lat}, ${o.lng}` : ''}" placeholder="緯度, 經度 或 TWD97 X Y">
+        <div class="cl-row"><input type="text" ${common} value="${has ? `${o.lat}, ${o.lng}` : ''}" placeholder="緯度, 經度 或 TWD97 X Y">
         <button class="btn small" type="button" data-pick="${esc(path)}" aria-label="在地圖上選點">${icon('pin')}</button></div>
         <small>${has ? `TWD97 ${Math.round(t.x)}, ${Math.round(t.y)}` : esc(f.emptyHint || '未知可留空（之後可在地圖長按補上）')}</small></div>`;
     }

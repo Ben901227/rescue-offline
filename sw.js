@@ -1,5 +1,5 @@
 // 改了任何 App 檔案就把版本號 +1，再執行 npm run hashes。手機下次連線時會更新快取。
-const VERSION = 'v0.0.86';
+const VERSION = 'v0.0.86.1';
 const SHELL_CACHE = `shell-${VERSION}`;
 const TILE_CACHE = 'tiles-v1';
 const TILE_HOSTS = ['tile.happyman.idv.tw', 'wmts.nlsc.gov.tw'];
@@ -106,7 +106,7 @@ const SHELL = [
 const HASHES = {
   './': '3e656ae4dfd61792',
   'index.html': '3e656ae4dfd61792',
-  'guide.html': '55bc5e7f9d8cca58',
+  'guide.html': '3796d8ddf43582db',
   'manifest.webmanifest': '226050f8eb992580',
   'css/app.css': '7e67a5d136b782b8',
   'js/boot.js': '214e5945dff582ca',
@@ -118,7 +118,7 @@ const HASHES = {
   'js/geo.js': '8747a487943fd124',
   'js/markers.js': '47697f15a7bc6778',
   'js/tiles.js': 'ca85275788e2e470',
-  'js/version.js': '15ef3ecda31b0e7b',
+  'js/version.js': '8f1218e58f4354c0',
   'js/update.js': '4ebf442563aec65b',
   'js/log.js': '06b5659b818f4d7a',
   'js/lib/logFormat.js': '24f5e9cfd21e178a',
@@ -157,8 +157,8 @@ const HASHES = {
   'js/views/admin.js': '547e5087f2fa369a',
   'js/lib/memberImport.js': '0e6164af737ad857',
   'vendor/firebase/firebase.js': '6e87f4b530490e38',
-  'js/lib/twd97.js': '4b6ab963ae578469',
-  'js/lib/mapLabels.js': '61cc01e684a6720b',
+  'js/lib/twd97.js': '1c6a1cc9f921ef2f',
+  'js/lib/mapLabels.js': '19619f8d338054ce',
   'js/lib/gpx.js': '36646bbe8603e09f',
   'js/lib/trackTags.js': '16a82e75a41dc557',
   'js/lib/trackDraw.js': 'd2aeebb28c192e78',
@@ -166,13 +166,13 @@ const HASHES = {
   'js/lib/caseSchema.js': '1dd20058c8b0942e',
   'js/views/summary.js': '736fbcaa24ba64b6',
   'js/views/map.js': '923794e174e61602',
-  'js/views/gps.js': '152fe80fe51890a5',
+  'js/views/gps.js': 'ffaec8712c01b85b',
   'js/views/tasks.js': '6537af571f1da91b',
   'js/views/cases.js': 'b5a09892bdfce1be',
   'js/views/settings.js': '07db21f14fdd53ca',
-  'js/views/casesettings.js': 'd7e28663ea03ad1a',
+  'js/views/casesettings.js': 'c97712be4880fdb0',
   'js/views/directory.js': '77b7c223bcb791a4',
-  'js/views/editor.js': '631bd02cde506dfe',
+  'js/views/editor.js': 'a1cf40b2001d3e2a',
   'js/views/report.js': '4ec04b829b91e5b5',
   'js/views/backup.js': '2c9149ebc80d74df',
   'js/caseBackup.js': '98fefa9129179767',

@@ -45,7 +45,7 @@ export async function render(el, app) {
       </section>
       <section class="card">
         <h2>座標換算</h2>
-        <input type="text" id="convIn" inputmode="decimal" placeholder="貼上 25.0308, 121.5355 或 303657 2769789">
+        <input type="text" id="convIn" placeholder="貼上 25.0308, 121.5355 或 303657 2769789">
         <div id="convOut" class="mono small" style="margin-top:8px"></div>
       </section>
       <section class="card">

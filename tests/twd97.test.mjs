@@ -69,3 +69,30 @@ test('度分秒格式錯誤時不亂猜', () => {
   assert.equal(parseCoordinate(`25°75'10"N 121°32'07"E`), null); // 分超過 60
   assert.equal(parseCoordinate(`25°01'46"N 24°32'07"N`), null); // 兩個都是緯度
 });
+
+test('parseCoordinate 接受中文鍵盤打出的全形標點與數字', () => {
+  const want = { lat: 25.03, lng: 121.53, source: 'wgs84' };
+  assert.deepEqual(parseCoordinate('25.03，121.53'), want);
+  assert.deepEqual(parseCoordinate('25。03，121。53'), want); // 沒處理的話會變成 25, 3
+  assert.deepEqual(parseCoordinate('２５．０３，１２１．５３'), want);
+});
+
+test('parseCoordinate 接受 iOS 自動換成的彎引號', () => {
+  const want = parseCoordinate(`25°01'46.56"N 121°32'07.44"E`);
+  for (const s of ['25°01’46.56’’N 121°32’07.44’’E', '25°01‘46.56“N 121°32‘07.44“E', '25°01’46.56” 121°32’07.44”']) assert.deepEqual(parseCoordinate(s), want, s);
+});
+
+test('parseCoordinate 全形橫線夾在兩個數字中間是分隔，不是負號', () => {
+  assert.deepEqual(parseCoordinate('25.03－121.53'), { lat: 25.03, lng: 121.53, source: 'wgs84' });
+  assert.equal(parseCoordinate('304031－2769163').source, 'twd97');
+});
+
+test('parseCoordinate 看不懂就回傳 null，不可以默默存成錯的位置', () => {
+  for (const s of ['25 01 46.56 121 32 07.44', '25:01:46 121:32:07', '25,03, 121,53', '25. 03, 121. 53', `25°01'46.56 121°32'07.44`, `25°01'46.56" 121°32'07.44`, '25°01 46 121°32 07']) assert.equal(parseCoordinate(s), null, s);
+  // 貼上時後面帶高度仍然可以
+  assert.deepEqual(parseCoordinate('25.03, 121.53, 350'), { lat: 25.03, lng: 121.53, source: 'wgs84' });
+  assert.equal(parseCoordinate('303657 2769789 350').source, 'twd97');
+  assert.equal(parseCoordinate(`25°01'46.56"N 121°32'07.44"E 350`).source, 'dms');
+  assert.equal(parseCoordinate(`25°01.776' 121°32.124'`).source, 'dms');
+  assert.equal(parseCoordinate('25.0296° 121.5354°').source, 'dms');
+});

@@ -53,7 +53,7 @@ export async function render(el, app) {
         <h2>IPP 距離圈</h2>
         <p class="muted small">搜索中、暫停的案件，地圖上會以 IPP 為圓心畫這些圈。填半徑（公里），用逗號隔開；留空就不畫。</p>
         <div class="cl-row" style="margin-top:10px">
-          <input type="text" id="ringIn" inputmode="decimal" value="${esc(ringsOf(c).join(', '))}" placeholder="例如：1.6, 3" aria-label="距離圈半徑（公里）">
+          <input type="text" id="ringIn" value="${esc(ringsOf(c).join(', '))}" placeholder="例如：1.6, 3" aria-label="距離圈半徑（公里）">
           <span class="muted">km</span>
         </div>
         <div class="btn-row" style="margin-top:10px"><button class="btn primary" id="saveRings">${icon('cloud')}儲存並上傳</button></div>

@@ -96,11 +96,14 @@ export function toDMS(value, isLat) {
 // 度分秒或度分：25°01'46.56"N 121°32'07.44"E、N25°01.776' E121°32.124'、25度01分46秒…
 // 有 N／S／E／W 就照字母判斷緯經度，沒有就前緯後經。不是度分秒格式回傳 undefined。
 const DMS_RE = /([NSEW])?\s*(\d+(?:\.\d+)?)\s*[°º度]\s*(?:(\d+(?:\.\d+)?)\s*['′’分]\s*)?(?:(\d+(?:\.\d+)?)\s*(?:["″”]|''|′′|秒)\s*)?([NSEW])?/gi;
+const LEFTOVER_RE = /^\d+(?:\.\d+)?(?![\d.]|\s*[°º度])/;
 function parseDMS(text) {
   if (!/[°º度]/.test(text)) return undefined;
   const parts = [...text.matchAll(DMS_RE)].map((m) => {
     const [d, mi = 0, se = 0] = [m[2], m[3], m[4]].map((x) => (x == null ? undefined : Number(x)));
     if (mi >= 60 || se >= 60) return null;
+    // 後面還有數字沒讀到（漏打 ' 或 "），不可以默默丟掉分秒
+    if (m[4] == null && LEFTOVER_RE.test(text.slice(m.index + m[0].length))) return null;
     const hemi = (m[1] || m[5] || '').toUpperCase();
     const v = d + (mi || 0) / 60 + (se || 0) / 3600;
     return { v: hemi === 'S' || hemi === 'W' ? -v : v, hemi };
@@ -113,12 +116,19 @@ function parseDMS(text) {
   return { lat: +a.v.toFixed(7), lng: +b.v.toFixed(7), source: 'dms' };
 }
 
+// 中文鍵盤打出的全形數字、標點換成半形，「。」當小數點。「－」不換：夾在兩個數字中間時會變成負號
+export const toHalfWidth = (text) =>
+  String(text ?? '').replace(/[！-，．-～]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(/。/g, '.');
+
 // 解析使用者輸入的座標：「25.03, 121.53」、「303657 2769789」（TWD97）或度分秒
-export function parseCoordinate(text) {
-  const dms = parseDMS(String(text));
+export function parseCoordinate(input) {
+  const text = toHalfWidth(input).replace(/[‘’]/g, "'").replace(/[“”]/g, '"'); // iOS 會自動換成彎引號
+  const dms = parseDMS(text);
   if (dms !== undefined) return dms;
-  const nums = String(text).match(/-?\d+(?:\.\d+)?/g);
+  const nums = text.match(/-?\d+(?:\.\d+)?/g);
   if (!nums || nums.length < 2) return null;
+  // 「25 01 46 121 32 07」「25,03,121,53」：數字太多又不是小數，分不清楚就不猜。「25.03, 121.53, 350」後面帶高度可以
+  if (nums.length > 2 && Math.abs(nums[0]) <= 90 && !(nums[0].includes('.') && nums[1].includes('.'))) return null;
   const [p, q] = nums.map(Number);
   if (Math.abs(p) <= 90 && Math.abs(q) <= 180) return { lat: p, lng: q, source: 'wgs84' };
   if (p > 100000 && p < 400000 && q > 2400000 && q < 2800000) return { ...twd97ToWgs84(p, q), source: 'twd97' };
