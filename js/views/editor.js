@@ -260,6 +260,7 @@ const norm = (rec) => {
   return toSave(form);
 };
 let stopPhotos = null;
+let stopTaps = null;
 let renderToken = 0;
 
 export async function render(el, app) {
@@ -420,6 +421,18 @@ export async function render(el, app) {
   }
 
   draw();
+  // iPhone 點按鈕時，正在打字的欄位不一定會失焦。在任何按鈕、分頁處理點擊之前先把座標讀進草稿，免得重畫或換頁時不見
+  if (token === renderToken) {
+    const onTap = (e) => {
+      const typed = coordInputs().filter((t) => t !== e.target && t.value !== t.defaultValue && t.value !== badText(t));
+      if (!typed.length) return;
+      typed.forEach(readCoord);
+      saveDraft();
+    };
+    stopTaps?.();
+    document.addEventListener('click', onTap, true);
+    stopTaps = () => document.removeEventListener('click', onTap, true);
+  }
   if (original && token === renderToken) {
     stopPhotos?.();
     stopPhotos = watchPhotos(original.id, (list, notYet) => {
@@ -626,5 +639,7 @@ export function destroy() {
   renderToken++;
   stopPhotos?.();
   stopPhotos = null;
+  stopTaps?.();
+  stopTaps = null;
   releaseUrls();
 }
