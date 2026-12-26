@@ -6,7 +6,7 @@ import { state as cloud, caps, isStaff, isTrainee, email, inPractice, onChange, 
 import { getPerson, listPeople } from '../people.js';
 import { isInsured, submitSignup, pendingSignups, dropSignup } from '../insurance.js';
 import * as co from '../callout.js';
-import { caseOf, tripNo, tripName, needsCover, GROUPS, isMapUrl, mapUrlOf, noticeErrors, signupErrors, needsNewSignature, canSelfCancel, seat, shownStatus, lineText, dateRange, periodText } from '../lib/callout.js';
+import { caseOf, isTripId, tripNo, tripName, needsCover, GROUPS, isMapUrl, mapUrlOf, noticeErrors, signupErrors, needsNewSignature, canSelfCancel, seat, shownStatus, lineText, dateRange, periodText } from '../lib/callout.js';
 import { dayText, daysText, meetText, leakErrors, newNotice, nextTrip, followNotice, leaderNames, subjectNames, joinBlock, signupState, isActive, boardNotices } from '../lib/calloutView.js';
 import { isClosed } from '../lib/caseAccess.js';
 import { CATEGORIES, cohortText, peopleRows, todayTW } from '../lib/roster.js';
@@ -42,6 +42,7 @@ export function destroy() {
   stop = () => {};
   leave();
 }
+const NO_TRIP = '<p><b>找不到這個召集</b></p><p class="small">網址可能不完整。請從案件目錄打開，或重新點 LINE 群組裡的報名連結。</p><a class="btn" href="#/list">← 回案件目錄</a>';
 const account = () => [cloud.user?.email, cloud.role, cloud.status, cloud.personId, cloud.restricted, cloud.authKnown].join('|');
 // 開始一頁。open(p) 在確認身分之後執行，帳號有變動時重來；用 p.keep(停止的函式) 登記監聽，p.paint(html) 更新畫面
 export function startPage(el, title, open, app = null) {
@@ -50,6 +51,7 @@ export function startPage(el, title, open, app = null) {
   let subs = [];
   let last = null;
   let turn = 0;
+  const id = hashId();
   const p = {
     ...base,
     working: false, // 等雲端回應時不重畫，免得按鈕又能按
@@ -95,6 +97,7 @@ export function startPage(el, title, open, app = null) {
       base.root.querySelector('#coLogin')?.addEventListener('click', login);
       return;
     }
+    if (!isTripId(id)) return p.paint(`<h1 ${H1}>${title}</h1>${card(NO_TRIP)}`);
     open({ ...p, alive: () => mine === turn && base.alive(), again, get working() { return p.working; } });
   };
   let who = account();
@@ -104,7 +107,6 @@ export function startPage(el, title, open, app = null) {
     again();
   });
   // 案件比畫面晚到（剛登入、別人改了帶隊官或結案）：能不能管這個案件有變時重來
-  const id = hashId();
   const access = () => {
     const c = app?.cases.find((x) => x.id === caseOf(id));
     return [showCallout(c), leads(c), isClosed(c)].join('|');

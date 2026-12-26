@@ -9,6 +9,8 @@ export const GROUPS = { field: '現場', support: '後勤', drone: '空拍' };
 export const caseOf = (trip) => trip.split('.')[0];
 export const tripNo = (trip) => Number(trip.split('.')[1] || 1);
 export const tripId = (caseId, no) => (no > 1 ? `${caseId}.${no}` : caseId);
+// 網址帶來的編號能不能用，格式和 firestore.rules 新增召集時相同。空的或有斜線會變成別的路徑，不能拿去讀雲端
+export const isTripId = (id) => typeof id === 'string' && /^[^./]+([.]([2-9]|[1-9][0-9]+))?$/.test(id);
 export const signupId = (trip, personId) => personId + trip.slice(caseOf(trip).length);
 export const tripField = (trip) => (tripNo(trip) > 1 ? { trip } : {});
 
