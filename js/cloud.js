@@ -1390,9 +1390,10 @@ async function gone(e, ref) {
 // 還沒上過雲端的案件，第一次上傳會連同路線整份寫上去。
 // 回傳 blocked: true 代表沒有存，畫面要留在原地
 // 正式案件每次送出都在同一批附上修改歷史（js/lib/caseHistory.js），一起成功或一起失敗。kind：'edit'，還原時是 'restore'
+//   together：一起保留或一起蓋掉的最上層欄位，見 planSave
 //   mustRead：一定要讀到雲端最新的內容才存（還原用），讀不到就不存
 //   cloudRoutes：手機上沒有這個案件時，雲端現有的路線（匯入備份用），才知道要刪哪些、改之前是什麼
-export async function saveAndUpload(c, routeChange, { base, norm, ask = conflictBox, kind = 'edit', cloudRoutes, mustRead = false } = {}) {
+export async function saveAndUpload(c, routeChange, { base, norm, ask = conflictBox, kind = 'edit', cloudRoutes, mustRead = false, together } = {}) {
   // 儲存要等雲端回應。等待期間雲端資料被清掉（失去權限、登出）或不再參與這個案件，就不寫回手機、也不送出
   const mark = () => clears + (drops.get(c.id) || 0);
   const started = mark();
@@ -1497,7 +1498,7 @@ export async function saveAndUpload(c, routeChange, { base, norm, ask = conflict
       if (read === null) return { uploaded: false, blocked: true, reason: DELETED };
       if (!read && mustRead) return { uploaded: false, blocked: true, reason: RESTORE_ONLINE };
       latest = read || latest; // 這次沒讀到就用上次讀到的，不要當成對方沒改
-      const plan = planSave({ base: was || (latest ? null : {}), next: c, current: latest || known, norm });
+      const plan = planSave({ base: was || (latest ? null : {}), next: c, current: latest || known, norm, together });
       changes = plan.changes;
       if (!plan.conflicts.length) break;
       // 詢問期間對方可能又改了：內容和剛才問的一樣才照回答處理，不一樣就再問
@@ -1983,8 +1984,9 @@ export async function deleteCase(id, root = casesRoot()) {
     for (const d of snap.docs) await deleteDoc(d.ref);
   }
   // 修改歷史、報名只能和案件一起刪，或案件刪掉之後再刪：一批最多 500 筆，其餘分批清。
-  // 召集和報名底下的聯絡資料、名單、補貼也一起刪；出勤、積分、簽名是另外的集合，保留
-  const subs = root === 'cases' ? ['history', 'signups', 'contacts', 'team', 'served', 'allowances', 'finance'].map((sub) => query(collection(fs, root, id, sub), limit(499))) : [];
+  // 召集和報名底下的聯絡資料、名單、補貼、家屬表單的待審資料也一起刪；出勤、積分、簽名是另外的集合，保留
+  const subs = root === 'cases' ? ['history', 'signups', 'contacts', 'team', 'served', 'allowances', 'finance', 'intake'].map((sub) => query(collection(fs, root, id, sub), limit(499))) : [];
+  if (root === 'cases') subs.push(query(collection(fs, 'familyLinks'), where('caseId', '==', id), limit(499))); // 家屬表單的案件代號
   if (root === 'cases') subs.push(query(collection(fs, 'pushJobs'), where('caseId', '==', id), limit(499))); // 編號固定，留著的話還原後就不能再發送
   const noRules = (e) => { // 有這些資料的規則還沒部署，不會有資料
     if (e.code === 'permission-denied') return { docs: [] };

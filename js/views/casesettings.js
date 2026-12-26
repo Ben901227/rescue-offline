@@ -7,6 +7,7 @@ import { validateCase } from '../lib/caseSchema.js';
 import { saveAndUpload, caps } from '../cloud.js';
 import { showAccess, accessHref, readOnlyBanner } from './caseaccess.js';
 import { showAttendance, attendanceHref } from './attendance.js';
+import { familyCard, showFamilyCount } from './familyform.js';
 import { hasHistory, historyHref } from './history.js';
 import { ringsOf, parseRings } from '../lib/mapLabels.js';
 
@@ -47,6 +48,7 @@ export async function render(el, app) {
   const history = hasHistory(c)
     ? `<section class="card"><h2>修改歷史</h2><div class="link-list"><a href="${historyHref(c)}">誰在什麼時候改了什麼${can.restore ? '，也可以還原' : ''}<span aria-hidden="true">›</span></a></div></section>`
     : '';
+  const family = familyCard(c);
   if (!can.edit) {
     el.innerHTML = `<div class="stack">
       <h1 style="font-size:1.3rem">案件設定</h1>
@@ -54,9 +56,11 @@ export async function render(el, app) {
       ${readOnlyBanner(c)}
       ${people}
       ${attend}
+      ${family}
       ${can.read ? history : ''}
       <div class="btn-row">${can.debrief ? `<a class="btn" href="#/edit?id=${encodeURIComponent(c.id)}&sec=debrief">補寫行後檢討</a>` : ''}<a class="btn" href="#/summary">回案件摘要</a><a class="btn" href="#/list">切換案件</a></div>
     </div>`;
+    showFamilyCount(el, c);
     return;
   }
   const editHref = (sec) => `#/edit?id=${encodeURIComponent(c.id)}${sec ? `&sec=${sec}` : ''}`;
@@ -76,6 +80,7 @@ export async function render(el, app) {
       </section>
       ${people}
       ${attend}
+      ${family}
       ${history}
       <section class="card" id="ringCard">
         <h2>IPP 距離圈</h2>
@@ -90,6 +95,7 @@ export async function render(el, app) {
       <div class="btn-row"><a class="btn" href="#/list">切換案件</a><a class="btn" href="#/settings">${icon('settings')}一般設定</a></div>
     </div>`;
 
+  showFamilyCount(el, c);
   let ringBase = await db.get('cases', c.id); // 開頁時的版本，儲存時用來判斷隊友有沒有也改
   const ringBtn = el.querySelector('#saveRings');
   ringBtn.onclick = async () => {

@@ -712,6 +712,23 @@ fieldset.fld { border: 0; padding: 0; margin-inline: 0; min-width: 0; }
 .push-steps { margin: 6px 0 0; padding-left: 1.4em; }
 .push-guide { display: inline-flex; align-items: center; min-height: 44px; }
 .push-steps li { margin-top: 4px; }
+/* 家屬表單 */
+.fam { margin-top: 12px; }
+.fam > summary { min-height: 44px; }
+.fam .chip.warn, .fam .chip.ok, .fam-link .chip.ok { color: var(--text); }
+.fam-list { list-style: none; margin: 0; padding: 0; }
+.fam-list > li { padding: 12px 0; border-top: 1px solid var(--line); }
+.fam-list label { display: block; cursor: pointer; }
+.fam-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 44px; font-weight: 600; }
+.fam-list li.same .fam-head { min-height: 0; }
+.fam-head input { flex: none; width: 24px; height: 24px; margin: 0; accent-color: var(--accent); }
+.fam-two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 4px; }
+.fam-two > span { min-width: 0; }
+.fam-two small { display: block; margin-bottom: 4px; color: var(--muted); }
+.fam-val { display: block; white-space: pre-wrap; overflow-wrap: anywhere; font-weight: 400; padding: 8px 10px; border-radius: 10px; background: var(--surface-2); }
+.fam-list label:has(input:checked) .fam-two > :first-child .fam-val { box-shadow: 0 0 0 2px var(--accent); }
+.fam-url { overflow-wrap: anywhere; margin: 8px 0; }
+.fam-link .btn-row { margin: 10px 0; }
 /* 出勤 */
 .att details.fold { margin-top: 8px; }
 .att details.fold > summary { min-height: 44px; }

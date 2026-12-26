@@ -23,6 +23,7 @@ import * as callout from './views/callout.js';
 import * as signups from './views/signups.js';
 import { staysWithoutCase } from './lib/calloutView.js';
 import * as attendance from './views/attendance.js';
+import * as familyform from './views/familyform.js';
 import { flushSignups, pendingSignups } from './insurance.js';
 import { startUpdateUi, mustUpdate, pageChanged } from './updateUi.js';
 import * as cloud from './cloud.js';
@@ -33,7 +34,7 @@ import { startTour, openTourMenu } from './tour.js';
 import { toast, confirmBox } from './ui.js';
 import { holdUrls } from './photos.js';
 
-const views = { summary, map, gps, tasks, cases, settings, edit, admin, case: casesettings, list: directory, report, backup, access: caseaccess, history: caseHistory, people: people.list, person: people.person, activity: people.activity, bind, insurance: insurance.mine, insured: insurance.list, callout: callout.detail, notice: callout.editor, signups, attendance };
+const views = { family: familyform, summary, map, gps, tasks, cases, settings, edit, admin, case: casesettings, list: directory, report, backup, access: caseaccess, history: caseHistory, people: people.list, person: people.person, activity: people.activity, bind, insurance: insurance.mine, insured: insurance.list, callout: callout.detail, notice: callout.editor, signups, attendance };
 const viewEl = document.getElementById('view');
 
 const app = {
@@ -126,7 +127,7 @@ async function route({ keepScroll = false } = {}) {
   active = views[name];
   if (!inPlace) window.scrollTo(0, 0);
   shownCase = ['summary', 'map', 'tasks', 'case'].includes(name) ? app.current?.id : null;
-  if (!app.current && !['cases', 'gps', 'settings', 'edit', 'admin', 'list', 'report', 'backup', 'access', 'history', 'people', 'person', 'activity', 'bind', 'insurance', 'insured', 'callout', 'notice', 'signups', 'attendance'].includes(name)) {
+  if (!app.current && !['cases', 'gps', 'settings', 'edit', 'admin', 'list', 'report', 'backup', 'access', 'history', 'people', 'person', 'activity', 'bind', 'insurance', 'insured', 'callout', 'notice', 'signups', 'attendance', 'family'].includes(name)) {
     viewEl.innerHTML = `<div class="card empty"><p>尚未選擇案件</p><a class="btn primary" href="#/list">選擇案件</a></div>`;
     return;
   }

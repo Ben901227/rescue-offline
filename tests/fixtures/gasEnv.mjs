@@ -15,7 +15,7 @@ export function loadGas({ fetch, project = 'demo-gas', locked = false, daily = f
   const log = (...a) => logs.push(a.join(' '));
   let uuid = 0;
   const request = (url, o) => {
-    const call = { url, kind: url.split(':').pop(), body: JSON.parse(o.payload), headers: o.headers };
+    const call = { url, kind: url.split(':').pop(), body: o.payload ? JSON.parse(o.payload) : null, headers: o.headers };
     calls.push(call);
     const { status, text } = fetch(call);
     return { getResponseCode: () => status, getContentText: () => text };
@@ -73,4 +73,39 @@ export function fakeFcm(answer = () => null) {
     return { status, text: JSON.stringify({ error: { status: 'X', message: `內部說明 ${fid}`, details: errorCode ? [{ '@type': 'type.googleapis.com/google.firebase.fcm.v1.FcmError', errorCode }] : [] } }) };
   };
   return { sent, fetch };
+}
+
+// 假的 Google 表單，資料都在記憶體。titles：題目文字，編號是 q0、q1…；add 模擬家屬送出一份。fail 可以讓某些呼叫失敗
+export const isForm = (call) => call.url.startsWith('https://forms.googleapis.com/');
+export function fakeForm(titles, { id = 'form-1', rest = emulator, pageSize = 100 } = {}) {
+  const responses = [];
+  const form = { responses, fail: () => null, asked: [] };
+  form.add = (answers, { rid = `r${responses.length + 1}`, at = new Date().toISOString() } = {}) => {
+    responses.push({ responseId: rid, createTime: at, lastSubmittedTime: at, answers: Object.fromEntries(Object.entries(answers).map(([t, v]) => {
+      const questionId = `q${titles.indexOf(t)}`;
+      return [questionId, { questionId, textAnswers: { answers: [v].flat().map((value) => ({ value })) } }];
+    })) });
+    return rid;
+  };
+  const answer = (url) => {
+    const u = new URL(url);
+    const path = u.pathname.replace('/v1/forms/', '').split('/');
+    if (path[0] !== id) return { status: 404, body: { error: { message: '內部說明' } } };
+    if (path.length === 1) return { status: 200, body: { formId: id, items: [{ title: '說明', textItem: {} }, ...titles.map((title, i) => ({ title, questionItem: { question: { questionId: `q${i}` } } }))] } };
+    if (path.length === 3) {
+      const one = responses.find((r) => r.responseId === path[2]);
+      return one ? { status: 200, body: one } : { status: 404, body: {} };
+    }
+    const since = /^timestamp >= (\S+Z)$/.exec(u.searchParams.get('filter'))[1];
+    const list = responses.filter((r) => Date.parse(r.lastSubmittedTime) >= Date.parse(since));
+    const from = Number(u.searchParams.get('pageToken') || 0);
+    return { status: 200, body: { responses: list.slice(from, from + pageSize), ...(from + pageSize < list.length ? { nextPageToken: String(from + pageSize) } : {}) } };
+  };
+  form.fetch = (call) => {
+    if (!isForm(call)) return rest(call);
+    form.asked.push(call.url);
+    const { status, body } = form.fail(call.url) || answer(call.url);
+    return { status, text: JSON.stringify(body) };
+  };
+  return form;
 }
