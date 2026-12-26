@@ -1,4 +1,4 @@
-// 改了任何 App 檔案就把版本號 +1，再執行 npm run hashes。手機下次連線時會更新快取。
+// 改了任何 App 檔案就執行 npm run bump（自動加版號、更新雜湊）。手機下次連線時會更新快取。
 const VERSION = 'v0.1.1';
 // 還能用的最低版本：比它舊的手機連上網路時會被擋住，要先更新（v0.1.1 起的 App 才看得懂）。
 // 平常不用動。只有舊版會弄壞資料、或讀不懂新格式時才調高，而且不能高於 VERSION。
@@ -159,7 +159,7 @@ const HASHES = {
   'js/geo.js': '8747a487943fd124',
   'js/markers.js': '47697f15a7bc6778',
   'js/tiles.js': 'ca85275788e2e470',
-  'js/version.js': '9ea21fcf972beb98',
+  'js/version.js': 'b42782bd5d3d1d7e',
   'js/update.js': 'c73ad596291facc4',
   'js/updateUi.js': '7b61391792a92d1b',
   'js/lib/minVersion.js': '4e3f72ac2060bebf',

@@ -17,6 +17,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          fetch-depth: 2 # 檢查版號要和 main 比
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -25,6 +26,9 @@ jobs:
       - run: npm run lint
       - run: npm test
         if: ${{ !cancelled() }}
+      # PR 取出的是「合併後」的 commit，HEAD^1 就是目前的 main
+      - run: node tools/check-version.mjs HEAD^1
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
   rules:
     runs-on: ubuntu-latest
     timeout-minutes: 10
