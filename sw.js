@@ -1,5 +1,8 @@
 // 改了任何 App 檔案就把版本號 +1，再執行 npm run hashes。手機下次連線時會更新快取。
-const VERSION = 'v0.1.0';
+const VERSION = 'v0.1.1';
+// 還能用的最低版本：比它舊的手機連上網路時會被擋住，要先更新（v0.1.1 起的 App 才看得懂）。
+// 平常不用動。只有舊版會弄壞資料、或讀不懂新格式時才調高，而且不能高於 VERSION。
+const MIN_APP = 'v0.1.0';
 const SHELL_CACHE = `shell-${VERSION}`;
 const TILE_CACHE = 'tiles-v1';
 const TILE_HOSTS = ['tile.happyman.idv.tw', 'wmts.nlsc.gov.tw'];
@@ -21,6 +24,8 @@ const SHELL = [
   'js/tiles.js',
   'js/version.js',
   'js/update.js',
+  'js/updateUi.js',
+  'js/lib/minVersion.js',
   'js/log.js',
   'js/lib/logFormat.js',
   'js/lib/adminLists.js',
@@ -140,13 +145,13 @@ const SHELL = [
 
 // HASHES 開始（npm run hashes 自動產生，不要手改）
 const HASHES = {
-  './': '3e656ae4dfd61792',
-  'index.html': '3e656ae4dfd61792',
-  'guide.html': '2bd88ab5c6f76256',
+  './': '7c5ba8e861d66d50',
+  'index.html': '7c5ba8e861d66d50',
+  'guide.html': '8a9578003932ea15',
   'manifest.webmanifest': '226050f8eb992580',
-  'css/app.css': 'fc13e12d4bc117b7',
+  'css/app.css': 'c2c70484fb324ee5',
   'js/boot.js': '214e5945dff582ca',
-  'js/app.js': '4168709fd059a591',
+  'js/app.js': '47154899e23cde1a',
   'js/db.js': 'c6c9a37bfcde16ba',
   'js/memberCheck.js': 'a76d7f630747fea0',
   'js/lib/memberAccess.js': 'd1c71fbb57af4f24',
@@ -154,8 +159,10 @@ const HASHES = {
   'js/geo.js': '8747a487943fd124',
   'js/markers.js': '47697f15a7bc6778',
   'js/tiles.js': 'ca85275788e2e470',
-  'js/version.js': '3e92a1c63614b6cb',
-  'js/update.js': '4ebf442563aec65b',
+  'js/version.js': '9ea21fcf972beb98',
+  'js/update.js': 'c73ad596291facc4',
+  'js/updateUi.js': '7b61391792a92d1b',
+  'js/lib/minVersion.js': '4e3f72ac2060bebf',
   'js/log.js': '06b5659b818f4d7a',
   'js/lib/logFormat.js': '24f5e9cfd21e178a',
   'js/lib/adminLists.js': '73fa502a6e8ef617',

@@ -24,7 +24,7 @@ import * as signups from './views/signups.js';
 import { staysWithoutCase } from './lib/calloutView.js';
 import * as attendance from './views/attendance.js';
 import { flushSignups, pendingSignups } from './insurance.js';
-import { checkUpdate, applyUpdate } from './update.js';
+import { startUpdateUi, mustUpdate, pageChanged } from './updateUi.js';
 import * as cloud from './cloud.js';
 import { HELD } from './config.js';
 import { cloudReachable, prepareSwitch, startSwitch, switchFailed } from './projectSwitch.js';
@@ -103,6 +103,8 @@ let routeSeq = 0;
 let shownCase = null; // 目前畫面是哪個案件的
 async function route({ keepScroll = false } = {}) {
   if (gated()) return; // 測試站的擋頁還在，確認是測試人員後才畫
+  if (!keepScroll) pageChanged();
+  if (mustUpdate()) return; // 版本太舊，更新後才畫
   const seq = ++routeSeq;
   const y = window.scrollY; // 要在清空畫面前記下，清空後高度變小會被歸零
   const tab = (location.hash.match(/^#\/(\w+)/) || [])[1];
@@ -176,33 +178,9 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').catch((e) => log.error('離線功能', '背景程式註冊失敗，離線可能無法使用', e.message));
 }
 
-// 有網路時檢查是否有新版，有的話在頂部提示
-let updateDismissed = false;
-async function showUpdateBar() {
-  if (updateDismissed) return;
-  const u = await checkUpdate();
-  const bar = document.getElementById('updateBar');
-  bar.hidden = u.status !== 'update';
-  document.body.classList.toggle('has-update', !bar.hidden);
-  if (u.status === 'update') document.getElementById('updateText').textContent = `有新版本（${u.latest}），目前 ${u.current}`;
-}
-document.getElementById('updateBtn').addEventListener('click', async (e) => {
-  e.target.disabled = true;
-  e.target.textContent = '更新中…';
-  if (!(await applyUpdate())) {
-    e.target.disabled = false;
-    e.target.textContent = '再試一次';
-    document.getElementById('updateText').textContent = '更新失敗，請稍後再試（需要穩定的網路）';
-  }
-});
-document.getElementById('updateLater').addEventListener('click', () => {
-  updateDismissed = true;
-  document.getElementById('updateBar').hidden = true;
-  document.body.classList.remove('has-update');
-});
-window.addEventListener('online', showUpdateBar);
-document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && showUpdateBar());
-showUpdateBar();
+// 有網路時檢查是否有新版：平常在上方提示，版本太舊就請對方先更新。
+// 放在讀資料之前：後面出錯、App 沒開完時，還是可以更新到修好的版本
+startUpdateUi({ onBlock: clearView, onOpen: () => route().then(intro) });
 
 // 版本有變（更新完成或第一次開啟）時記一筆
 const lastVersion = await kv.get('lastVersion').catch(() => null);
@@ -264,15 +242,14 @@ if (HELD) {
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && check());
 }
 let introDone = false;
-const updateGate = () => renderGate({
-  onOpen: () => route().then(intro),
-  // 擋頁下面不留案件內容，也停掉地圖、定位
-  onClose: () => {
-    active?.destroy?.();
-    active = null;
-    viewEl.innerHTML = '';
-  },
-});
+// 擋頁下面不留案件內容，也停掉地圖、定位
+function clearView() {
+  routeSeq++;
+  active?.destroy?.();
+  active = null;
+  viewEl.innerHTML = '';
+}
+const updateGate = () => renderGate({ onOpen: () => route().then(intro), onClose: clearView });
 window.addEventListener('online', updateGate);
 window.addEventListener('offline', updateGate);
 // 停在同步頁時斷線或連上，卡片上的說明要馬上跟著改
@@ -361,9 +338,9 @@ if (!app.current && !staysWithoutCase(location.hash)) app.go(app.cases.length ? 
 else await route();
 
 // 從教學網頁的「在 App 裡帶我看一次」進來（./?tour=route#/map）：開始那段導覽，並把參數從網址拿掉
-// 測試站的擋頁還在時先不開，等確認是測試人員、進了 App 再開
+// 測試站的擋頁還在、或版本太舊被擋住時先不開，等確認是測試人員、進了 App 再開
 async function intro() {
-  if (introDone || gated()) return;
+  if (introDone || gated() || mustUpdate()) return;
   introDone = true;
   const tourParam = new URLSearchParams(location.search).get('tour');
   if (tourParam) {

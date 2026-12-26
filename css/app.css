@@ -131,6 +131,9 @@ a.icon-btn { text-decoration: none; }
 .site-gate h1 { font-size: 1.4rem; line-height: 1.4; }
 .gate-url { font-weight: 700; overflow-wrap: anywhere; margin-top: 6px; }
 body.gated :is(.topbar, .tabbar, main, .skip, #cloudBar) { display: none !important; }
+/* 版本太舊：同樣蓋掉整個 App，請對方更新 */
+body.must-update :is(.topbar, .tabbar, main, .skip, #cloudBar, #siteGate) { display: none !important; }
+#versionGate h1:focus { outline: none; }
 body.gated.has-update .site-gate { padding-top: calc(var(--topbar-h) + var(--safe-t) + 76px); }
 .net { font-size: .75rem; padding: 3px 8px; border-radius: 99px; background: var(--ok-soft); color: var(--ok); white-space: nowrap; }
 .net.offline { background: var(--warn-soft); color: var(--warn); }
