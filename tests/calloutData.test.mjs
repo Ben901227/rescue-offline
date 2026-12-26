@@ -215,3 +215,42 @@ test('案件已結案就不能發送；結束報名後改地點，已核准的�
   open({ status: 'ended' });
   assert.deepEqual(await co.updateNotice('c1', { ...N, meetPlace: '虛構車站' }), { notified: true, rev: 5 });
 });
+
+// ---------- 補貼天數上限：每一梯共用，記在第一梯 ----------
+const T2 = { ...N, batch: '第二梯' };
+const cap = () => get().capDays;
+
+test('再開一梯：沒有動上限，就不會蓋掉別人剛改的；真的改了才寫回第一梯', async () => {
+  open({ capDays: 5 });
+  await co.saveNotice('c1.2', { ...T2, capDays: 3 }, { base: null, cap: 3 });
+  assert.deepEqual([cap(), remote.get('notices/c1.2').capDays, get().rev], [5, 5, 4]);
+  await co.saveNotice('c1.3', { ...T2, capDays: 4 }, { base: null, cap: 5 });
+  assert.deepEqual([cap(), remote.get('notices/c1.3').capDays, get().rev], [4, 4, 5]);
+  await assert.rejects(co.saveNotice('c1.4', { ...T2, capDays: 9 }, { base: null, cap: 5 }), /別人剛改過：補貼天數上限/);
+  await assert.rejects(co.saveNotice('c1.4', { ...T2, capDays: null }, { base: null, cap: 4 }), /請填補貼天數上限/);
+  assert.equal(remote.get('notices/c1.4'), undefined);
+});
+
+test('第二梯草稿只改地區：舊的上限抄本會更新，但不會改到第一梯', async () => {
+  open({ capDays: 7 });
+  await co.saveNotice('c1.2', T2, { base: null, cap: 2 });
+  remote.set('notices/c1.2', { ...remote.get('notices/c1.2'), capDays: 3 });
+  const base = { ...remote.get('notices/c1.2'), capDays: 5 }; // 打開時第一梯是 5
+  await co.saveNotice('c1.2', { ...T2, capDays: 5, area: '虛構溪谷' }, { base });
+  assert.deepEqual([cap(), remote.get('notices/c1.2').capDays, remote.get('notices/c1.2').area], [7, 7, '虛構溪谷']);
+});
+
+test('改上限時第一梯剛好有人核准：會重讀再存一次，不會說沒有權限', async () => {
+  open();
+  await co.saveNotice('c1.2', T2, { base: null, cap: 2 });
+  let hit = false;
+  rules.write = () => hit || ((hit = true), false);
+  const real = remote.read;
+  remote.read = async (r) => (r.path === 'notices/c1' ? { ...(await real(r)), exists: () => true, data: () => ({ ...get(), rev: 99 }) } : real(r));
+  try {
+    await co.saveNotice('c1.2', { ...T2, capDays: 6 }, { base: { ...remote.get('notices/c1.2') } });
+  } finally {
+    remote.read = real;
+  }
+  assert.deepEqual([hit, cap(), get().rev], [true, 6, 5]);
+});

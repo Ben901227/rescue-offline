@@ -100,7 +100,7 @@ async function change(trip, what, body, { denied = DENIED, blind = false } = {})
   if (!state.user) throw fail('請先登入');
   if (!navigator.onLine) throw fail('目前離線，沒有送出。連上網路後再按一次。', 'offline');
   for (let turn = 1; ; turn++) {
-    let rev = null;
+    const revs = new Map(); // 這次讀到的每一份召集：改補貼上限時會同時動到第一梯
     let timer;
     const late = new Promise((_, no) => {
       timer = setTimeout(() => no(fail('訊號太弱，不確定有沒有完成。請等一下重新打開這一頁確認。', 'timeout')), WAIT);
@@ -108,10 +108,11 @@ async function change(trip, what, body, { denied = DENIED, blind = false } = {})
     const run = runTransaction(fs, async (tx) => {
       const read = async (...path) => {
         const d = await tx.get(at(...path));
-        return d.exists() ? d.data() : null;
+        const data = d.exists() ? d.data() : null;
+        if (path[0] === 'notices') revs.set(path[1], data?.rev ?? null);
+        return data;
       };
       const notice = blind ? null : await read('notices', trip);
-      rev = notice?.rev ?? null;
       const job = (type, x = {}) => {
         const j = newPushJob(type, { trip, ...x });
         tx.set(at('pushJobs', j.id), j.data);
@@ -127,8 +128,11 @@ async function change(trip, what, body, { denied = DENIED, blind = false } = {})
     } catch (e) {
       // 規則要求 rev 剛好加一：別人搶先寫入時，雲端可能直接拒絕而不是要求重做。rev 真的變了就重讀再做
       if (e.code === 'permission-denied' && !blind && turn < TRIES) {
-        const now = await getDocFromServer(at('notices', trip)).catch(() => null);
-        if (now && (now.exists() ? now.data().rev : null) !== rev) continue;
+        const moved = await Promise.all([...revs].map(async ([id, rev]) => {
+          const now = await getDocFromServer(at('notices', id)).catch(() => null);
+          return now && (now.exists() ? now.data().rev : null) !== rev;
+        }));
+        if (moved.some(Boolean)) continue;
       }
       log.warn('召集', `${what}沒有成功`, e.code || e.name);
       if (e.code === 'permission-denied') throw fail(denied, e.code);
@@ -155,12 +159,13 @@ function draftError(n) {
   const errors = noticeErrors(n);
   return ['title', 'batch', 'info', 'area', 'meetPlace', 'mapUrl'].map((k) => n[k] && errors[k]).find(Boolean) || (n.drill && errors.audience) || (/^(名額|工作)/.test(errors.groups || '') && errors.groups) || (n.capDays !== null && errors.capDays) || '';
 }
+const clashText = (keys) => `別人剛改過：${keys.map((k) => LABEL[k]).join('、')}。沒有儲存，請重新打開這一頁再改。`;
 // 這次改的欄位疊到雲端最新的上面。base 是打開表單時的內容；別人也改了同一欄就先擋下
 function changedFrom(latest, next, base) {
   const [now, was] = [pickNotice(latest), pickNotice(base || latest)];
   const keys = Object.keys(next).filter((k) => !sameValue(next[k], was[k]) && !sameValue(next[k], now[k]));
   const clash = keys.filter((k) => !sameValue(now[k], was[k]));
-  if (clash.length) throw fail(`別人剛改過：${clash.map((k) => LABEL[k]).join('、')}。沒有儲存，請重新打開這一頁再改。`, 'clash');
+  if (clash.length) throw fail(clashText(clash), 'clash');
   return Object.fromEntries(keys.map((k) => [k, next[k]]));
 }
 
@@ -181,8 +186,9 @@ function saveCap(tx, trip, first, diff) {
 // 第二梯以後的表單先帶入的共用設定，給畫面用
 export const withShared = (notice, first) => (first ? { ...notice, ...sharedOf(first) } : notice);
 
-// 存草稿，不會通知任何人。回傳存好之後的 rev（沒有改就不變）。base 是打開表單時的內容，null 表示那時還沒有召集
-export async function saveNotice(trip, input, { base } = {}) {
+// 存草稿，不會通知任何人。回傳存好之後的 rev（沒有改就不變）。base 是打開表單時的內容，null 表示那時還沒有召集。
+// cap：再開一梯時，打開表單那時第一梯的補貼上限；和它不同才是使用者改的
+export async function saveNotice(trip, input, { base, cap } = {}) {
   const next = pickNotice(input);
   const wrong = draftError(next);
   if (wrong) throw fail(wrong);
@@ -190,7 +196,11 @@ export async function saveNotice(trip, input, { base } = {}) {
     const first = await firstOf(trip, read);
     if (first) Object.assign(next, { category: first.category, drill: first.drill });
     if (!notice) {
-      if (first && next.capDays === null) next.capDays = first.capDays;
+      if (first && next.capDays === null) throw fail(NO_CAP);
+      if (first && cap !== undefined && next.capDays !== first.capDays) {
+        if (next.capDays === cap) next.capDays = first.capDays; // 沒有動，跟著第一梯
+        else if (first.capDays !== cap) throw fail(clashText(['capDays']), 'clash');
+      }
       tx.set(at('notices', trip), { ...next, ...(first ? { caseId: caseOf(trip) } : {}), status: 'draft', approved: { field: 0, support: 0, drone: 0 }, rev: 1, ...stamp() });
       saveCap(tx, trip, first, next);
       return 1;
@@ -199,16 +209,18 @@ export async function saveNotice(trip, input, { base } = {}) {
     if (notice.drill && !isStaff()) throw fail(DRILL);
     const now = withShared(notice, first);
     if (base === null && !sameValue(pickNotice(now), next)) throw fail('別人剛存了這一梯的召集草稿。沒有儲存，請重新打開這一頁確認。', 'clash');
-    const diff = { ...changedFrom(now, next, base), ...stale(notice, first, next) };
+    const mine = changedFrom(now, next, base);
+    if (first && mine.capDays === null) throw fail(NO_CAP);
+    const diff = { ...stale(notice, first), ...mine };
     if (!Object.keys(diff).length) return notice.rev;
-    if (first && diff.capDays === null) throw fail('請填補貼天數上限（0 以上的整數）');
     tx.update(at('notices', trip), { ...diff, rev: notice.rev + 1, ...stamp() });
-    saveCap(tx, trip, first, diff);
+    saveCap(tx, trip, first, mine);
     return notice.rev + 1;
   });
 }
 // 這一梯照抄的共用設定已經和第一梯不同：一起更新
-const stale = (notice, first, next) => (first ? Object.fromEntries(Object.entries({ ...sharedOf(first), capDays: next.capDays }).filter(([k, v]) => notice[k] !== v)) : {});
+const NO_CAP = '請填補貼天數上限（0 以上的整數）';
+const stale = (notice, first) => (first ? Object.fromEntries(Object.entries(sharedOf(first)).filter(([k, v]) => notice[k] !== v)) : {});
 
 export const NOT_RESTRICTED = '現在所有隊員都看得到全部案件，還不能發送召集。請管理員先改成「只有參與的人看得到」。';
 // 發送召集：草稿變成召集中，並請後端通知。已經發送過就不做事。seen：預覽時看到的內容，和雲端不同就不送
@@ -360,7 +372,7 @@ async function leave(trip, pid, status, cancelReason) {
     if (!isActive(s)) return;
     if (self && !canSelfCancel(s, todayTW())) throw fail('第一個出勤日已經到了，不能自己取消，請聯絡帶隊官。');
     const seated = s.status === 'approved';
-    // 還在別梯的，只拿掉這一梯。沒有別梯時，已經有實際出勤的人保留名單與檢視權；帶隊官與記錄人不是靠報名取得權限，不會移出案件
+    // 還在別梯的，只拿掉這一梯。沒有別梯時，已經有實際出勤的人保留名單（梯次是空的）與檢視權；帶隊官與記錄人不是靠報名取得權限，不會移出案件
     const team = seated ? await read('cases', caseId, 'team', pid) : null;
     const { [trip]: _, ...others } = team?.trips || {};
     const stays = Object.keys(others).length > 0;
@@ -370,7 +382,7 @@ async function leave(trip, pid, status, cancelReason) {
     if (drop && c.closedAtMs != null && !isStaff()) throw fail(CLOSED);
 
     tx.update(signupRef(trip, pid), { status, cancelReason, ...stamp() });
-    if (stays) tx.set(at('cases', caseId, 'team', pid), { name: team.name, trips: others, last: trip });
+    if (team && !goes) tx.set(at('cases', caseId, 'team', pid), { name: team.name, trips: others, last: trip });
     if (goes) tx.delete(at('cases', caseId, 'team', pid));
     if (drop) changePeople(tx, caseId, c, { aclPeople: c.aclPeople.filter((p) => p !== pid), aclNames: Object.fromEntries(Object.entries(c.aclNames || {}).filter(([k]) => k !== pid)) });
     if (seated) seatChange(tx, trip, notice, pid, { [s.group]: -1 });

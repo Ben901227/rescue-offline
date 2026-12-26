@@ -285,3 +285,21 @@ test('同一個人兩梯都核准：離開一梯仍看得到案件，兩梯都�
   await cloud.closeCase('c1');
   assert.deepEqual([(await notice()).status, (await t.read(`notices/${T2}`)).status], ['ended', 'ended']);
 });
+
+test('有出勤時被移除，之後更正成沒有出勤：再報第二梯又取消，就看不到案件', async () => {
+  const { doc, getDoc } = await import('firebase/firestore');
+  const sees = async () => getDoc(doc(t.as('fresh'), 'cases/c1')).then(() => true, () => false);
+  await t.put({ ...approvedDocs('p4', { actual: { [DATES[0]]: 'field' } }), 'notices/c1.2': laterNotice('leader', 'c1.2') });
+  be('leader');
+  await co.withdrawSignup('c1', 'p4', '提早離開');
+  assert.deepEqual([(await t.read('cases/c1/team/p4')).trips, await sees()], [{}, true]); // 有出勤，保留檢視權，但不再寫著第一梯
+  const { setActual } = await import('../js/attendance.js');
+  await setActual('c1', 'p4', {}, { was: { [DATES[0]]: 'field' }, recorded: true });
+  await t.run('fresh', signup('fresh', { t: 'c1.2' }));
+  be('leader');
+  await co.approveSignup('c1.2', 'p4', { group: 'field', dates: DATES });
+  assert.deepEqual(Object.keys((await t.read('cases/c1/team/p4')).trips), ['c1.2']);
+  be('fresh');
+  await co.cancelMySignup('c1.2', '臨時有事');
+  assert.deepEqual([await t.read('cases/c1/team/p4'), (await theCase()).aclPeople.includes('p4'), await sees()], [undefined, false, false]);
+});

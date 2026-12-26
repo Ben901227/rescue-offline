@@ -392,7 +392,7 @@ service cloud.firestore {
       function sameLast(d, b) { return d.get('last', null) == b.get('last', null); }
       function okSeats(d, b) {
         return stamped(d) && d.rev == b.rev + 1
-          && (sameLast(d, b) || existsAfter(signupPath(trip, d.last)))
+          && (sameLast(d, b) || (caseOf(d.last) == d.last && existsAfter(signupPath(trip, d.last)))) // 不能拿別梯的報名（人員.2）來充數
           && (d.approved == b.approved || seatMoved(d, b, get(signupPath(trip, d.last)).data, getAfter(signupPath(trip, d.last)).data));
       }
       function seatMoved(d, b, was, now) {
@@ -424,7 +424,7 @@ service cloud.firestore {
       // 帶隊官列出同一個案件的第二梯以後（含草稿）
       allow list: if leads(resource.data.caseId);
       // 第二梯以後要寫是哪個案件，帶隊官才查得到同案的每一梯；之後不能改
-      allow create: if request.resource.data.get('caseId', trip) == caseOf(trip) && leads(request.resource.data.get('caseId', trip)) && okNotice(request.resource.data)
+      allow create: if trip.matches('^[^.]+([.]([2-9]|[1-9][0-9]+))?$') && request.resource.data.get('caseId', trip) == caseOf(trip) && leads(request.resource.data.get('caseId', trip)) && okNotice(request.resource.data)
         && request.resource.data.rev == 1 && !('last' in request.resource.data) && request.resource.data.status in ['draft', 'open'] && okStatus(request.resource.data)
         && request.resource.data.approved == {'field': 0, 'support': 0, 'drone': 0}
         && (!request.resource.data.drill || isOwner() || me().role in ['admin', 'staff']);
@@ -588,7 +588,7 @@ service cloud.firestore {
       function signupAfter(t) { return getAfter(signupIn(caseId, t, pid)).data; }
       function joins(d, before) {
         let s = signupAfter(d.last);
-        return leads(caseId) && s.status == 'approved' && d.name == s.name && caseOf(d.last) == caseId
+        return caseOf(pid) == pid && leads(caseId) && s.status == 'approved' && d.name == s.name && caseOf(d.last) == caseId
           && onlyTrip(d, before) && d.trips[d.last] == {'group': s.group, 'dates': s.approvedDates} && okDays(s.approvedDates);
       }
       function onlyTrip(d, before) { return d.keys().hasOnly(['name', 'trips', 'last']) && d.trips.diff(before).affectedKeys().hasOnly([d.last]); }
@@ -596,10 +596,11 @@ service cloud.firestore {
       allow read: if isStaff() || (isMember() && myPid() != null && myPid() in get(caseDoc(caseId)).data.aclPeople);
       allow get: if isMe(pid); // 本人取消報名時，要知道自己還在不在別梯
       allow create: if joins(request.resource.data, {});
-      // 離開其中一梯、還有別梯：只拿掉那一梯
+      // 離開其中一梯：只拿掉那一梯。沒有別梯了就要刪掉，除非已經有實際出勤（留著空的名單，之前記錯的才能更正）
       allow update: if request.resource.data.last in request.resource.data.trips ? joins(request.resource.data, resource.data.trips)
         : leaves(request.resource.data.last) && onlyTrip(request.resource.data, resource.data.trips)
-          && request.resource.data.name == resource.data.name && request.resource.data.trips.size() > 0;
+          && request.resource.data.name == resource.data.name
+          && (request.resource.data.trips.size() > 0 || (exists(servedPath(caseId, pid)) && get(servedPath(caseId, pid)).data.actual.size() > 0));
       allow delete: if isAdmin() || (resource.data.trips.size() == 1 && leaves(resource.data.trips.keys()[0]));
     }
 
@@ -642,7 +643,7 @@ service cloud.firestore {
       }
       function signupOf(d) {
         let path = signupIn(caseId, d.get('trip', caseId), pid);
-        return existsAfter(path) ? getAfter(path).data : {'status': ''};
+        return caseOf(d.get('trip', caseId)) == caseId && existsAfter(path) ? getAfter(path).data : {'status': ''};
       }
       allow get: if (leads(caseId) || isInsurer()) && (isAdmin() || !isGuest(pid) || !archived(caseId));
       // 整份名單裡可能有非搜救員，封存後就不能一次讀
@@ -755,6 +756,7 @@ service cloud.firestore {
         && (!existsAfter(filledPath(pid)) || getAfter(filledPath(pid)).data.filled == false);
       // 帶隊官代填：只限這個案件的報名者，而且完全沒有資料。寫完就讀不回來，也不能再改
       allow create: if okFull(request.resource.data) && request.resource.data.caseId is string
+        && caseOf(pid) == pid && caseOf(tripOf(request.resource.data)) == request.resource.data.caseId
         && leads(request.resource.data.caseId)
         && getAfter(signupIn(request.resource.data.caseId, tripOf(request.resource.data), pid)).data.status in ['pending', 'approved'];
       allow delete: if mayClear(pid) && guestOpen() && !existsAfter(minePath(pid)) && !existsAfter(filledPath(pid));
@@ -786,7 +788,7 @@ service cloud.firestore {
         return d.keys().hasOnly(['caseId', 'trip', 'personId', 'dates', 'consentVersion', 'consentText', 'onBehalf', 'by', 'at'])
           && d.by == myEmail() && d.at == request.time && d.consentVersion is int && d.consentVersion > 0 && text(d.consentText, 1, 5000)
           && okDays(d.dates)
-          && stamped(s) && s.signedDates == d.dates && caseOf(tripOf(d)) == d.caseId && id == tripOf(d) + '_' + d.personId + '_' + string(s.signSeq)
+          && stamped(s) && s.personId == d.personId && s.signedDates == d.dates && caseOf(tripOf(d)) == d.caseId && id == tripOf(d) + '_' + d.personId + '_' + string(s.signSeq)
           && (d.onBehalf == true ? leads(d.caseId) : d.onBehalf == false && isMe(d.personId));
       }
       allow read: if isInsurer() || isMe(resource.data.personId);

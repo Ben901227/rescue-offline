@@ -123,7 +123,8 @@ export async function insuredCases() {
     .sort((a, b) => b.startDate.localeCompare(a.startDate));
 }
 
-// 記到現場或空拍的日子。出勤一個案件一份，這裡只留這一梯期間內的；不在任何一梯期間內的，每一梯都列，不要漏掉
+// 記到現場或空拍的日子。出勤一個案件一份，這裡只留這一梯期間內的；不在他報過的任何一梯期間內的，每一梯都列，不要漏掉。
+// joined：這個人報過哪幾梯
 async function coveredDays(trip) {
   const caseId = caseOf(trip);
   const [served, later, first] = await Promise.all([
@@ -135,7 +136,7 @@ async function coveredDays(trip) {
   const inside = (n, d) => !!n && n.data().startDate <= d && d <= n.data().endDate;
   const own = notices.find((n) => n.id === trip);
   const by = new Map(served.docs.map((d) => [d.id, d.data().actual || {}]));
-  return (pid) => Object.entries(by.get(pid) || {}).filter(([d, g]) => needsCover(g) && (inside(own, d) || !notices.some((n) => inside(n, d)))).map(([d]) => d).sort();
+  return (pid, joined) => Object.entries(by.get(pid) || {}).filter(([d, g]) => needsCover(g) && (inside(own, d) || !notices.some((n) => joined.has(n.id) && inside(n, d)))).map(([d]) => d).sort();
 }
 // 一梯要投保的人：八個欄位、出勤日期、簽名。後勤、取消和移除的不列（實際去了現場或空拍的還是要列）；核准的在前。
 // 先寫查看紀錄，寫不進去就不讀。內容只交給畫面，不存在手機
@@ -146,7 +147,9 @@ export async function insuredList(trip) {
   await sendOps([audit('insurance.view', trip, {})], '查看投保名單').catch((e) => {
     throw e.code === 'permission-denied' ? fail('沒辦法留下查看紀錄，所以不能顯示名單。請告訴管理員。', e.code) : e;
   });
-  const [snap, daysOf] = await Promise.all([fresh(() => getDocsFromServer(collection(fs, 'cases', caseId, 'signups'))), coveredDays(trip)]);
+  const [snap, covered] = await Promise.all([fresh(() => getDocsFromServer(collection(fs, 'cases', caseId, 'signups'))), coveredDays(trip)]);
+  const joined = (pid) => new Set(snap.docs.filter((d) => d.data().personId === pid).map((d) => caseId + d.id.slice(pid.length)));
+  const daysOf = (pid) => covered(pid, joined(pid));
   const people = snap.docs.filter((d) => d.id === signupId(trip, d.data().personId)).map((d) => ({ ...d.data(), id: d.data().personId })).filter((s) => (active(s) && needsCover(s.group)) || daysOf(s.id).length)
     .sort((a, b) => (b.status === 'approved') - (a.status === 'approved') || a.name.localeCompare(b.name, 'zh-Hant'));
   // 有任何一份讀不到就整份不顯示，不要看起來像沒填

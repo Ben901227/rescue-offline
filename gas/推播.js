@@ -364,12 +364,26 @@ function notifyExpiry_(run, stopAt, memo) {
 // 還沒結案的案件編號。transaction：在交易裡重新確認時傳入
 const openCases_ = (transaction) => query_({ from: [{ collectionId: 'cases' }], select: { fields: [{ fieldPath: 'closedAtMs' }] } }, '', transaction).docs.filter((c) => !c.data.closedAtMs).map((c) => c.id);
 
-// 這些人在這個案件還要用到保險資料的：任何一梯有報名，或有實際出勤
-function busyIn_(caseId, pids, transaction) {
-  const active = chunks_(pids).flatMap((some) => query_({ from: [{ collectionId: 'signups' }], where: where_('personId', 'IN', encodeValue(some)) }, `cases/${caseId}`, transaction).docs)
-    .filter((d) => isActive_(d.data)).map((d) => d.data.personId);
-  const served = get_(pids.map((pid) => `cases/${caseId}/served/${pid}`), transaction ? { transaction } : {});
-  return new Set([...active, ...pids.filter((_, i) => hasActual_(served[i]))]);
+// 這些人裡還要用到保險資料的：在沒結案的案件，任何一梯有報名，或有實際出勤。
+// 先查有哪幾梯，再一次讀完，案件再多也只呼叫幾次
+const BUSY_READ = 300; // 一次最多讀幾份
+function busy_(pids, transaction) {
+  const open = new Set(openCases_(transaction));
+  const trips = new Set(query_({ from: [{ collectionId: 'notices' }], select: { fields: [{ fieldPath: '__name__' }] } }, '', transaction).docs.map((d) => d.id).filter((t) => open.has(caseOf(t))));
+  open.forEach((c) => trips.add(c));
+  const paths = pids.flatMap((pid) => [
+    ...[...trips].map((t) => [pid, `cases/${caseOf(t)}/signups/${signupId(t, pid)}`, isActive_]),
+    ...[...open].map((c) => [pid, `cases/${c}/served/${pid}`, null]),
+  ]);
+  const busy = new Set();
+  for (let i = 0; i < paths.length; i += BUSY_READ) {
+    const part = paths.slice(i, i + BUSY_READ);
+    get_(part.map(([, path]) => path), transaction ? { transaction } : {}).forEach((d, n) => {
+      const [pid, , active] = part[n];
+      if (active ? d && active(d.data) : hasActual_(d)) busy.add(pid);
+    });
+  }
+  return busy;
 }
 
 // 效期過了滿一年，刪掉保險資料。沒有效期的不刪（可能是還沒匯入）；還在沒結案的召集裡的，保險還要用，也先不刪
@@ -380,11 +394,8 @@ function purgeInsurance_(run, stopAt, memo) {
   let pids = query_({ from: [{ collectionId: 'peoplePrivate' }], where: where_('expiry', 'LESS_THAN', encodeValue(today)), select: { fields: [{ fieldPath: 'expiry' }] } }).docs
     .filter((d) => due(d) && have.includes(d.id)).map((d) => d.id);
   if (!pids.length) return true;
-  openCases_().forEach((caseId) => {
-    if (!pids.length) return;
-    const busy = busyIn_(caseId, pids);
-    pids = pids.filter((pid) => !busy.has(pid));
-  });
+  const busy = busy_(pids);
+  pids = pids.filter((pid) => !busy.has(pid));
 
   // 今天刪過幾人記在 DAILY，中途出錯再試時才不會重新算起
   const { state, save } = memo.daily;
@@ -395,7 +406,7 @@ function purgeInsurance_(run, stopAt, memo) {
     const gone = atomic_(paths, ([priv, insurance], transaction) => {
       if (!due(priv) || !insurance) return [];
       // 刪了救不回來：再確認一次沒有剛被加入召集、案件沒有剛重新開案
-      if (openCases_(transaction).some((c) => busyIn_(c, [pid], transaction).size)) return [];
+      if (busy_([pid], transaction).size) return [];
       return [
         ...['insurance', 'insuranceMine', 'insuranceStatus'].map((c) => ({ delete: name_(`${c}/${pid}`) })),
         update_(newDoc_(`audit/${Utilities.getUuid()}`), { by: 'backend', action: 'insurance.expire', target: pid, detail: { expiry: priv.data.expiry } }, { stamps: ['at'] }),

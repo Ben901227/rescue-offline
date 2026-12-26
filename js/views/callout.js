@@ -25,7 +25,7 @@ export const hashId = () => new URLSearchParams(location.hash.split('?')[1] || '
 // 能管這個案件的召集：幹部以上，或帶隊官。結案後也算（和 firestore.rules 的 leads 相同）
 export const leads = (c) => isStaff() || (!!cloud.personId && (c?.aclLeaders || []).includes(cloud.personId));
 // 案件頁要不要放「召集」的入口
-export const showCallout = (c) => c?._sync?.source === 'cloud' && (c._sync.root || 'cases') === 'cases' && !!cloud.role && !isTrainee() && leads(c);
+export const showCallout = (c) => c?._sync?.source === 'cloud' && (c._sync.root || 'cases') === 'cases' && !!cloud.role && !isTrainee() && leads(c) && !c.id.includes('.'); // 有點的編號會和梯次混在一起（App 自己不會產生）
 
 const STATUS = { draft: ['草稿', 'muted'], open: ['召集中', ''], cancelled: ['已取消', 'muted'], ended: ['已結束', 'muted'] };
 export const chip = (text, tone = 'muted') => `<span class="chip ${tone}">${esc(text)}</span>`;
@@ -444,7 +444,7 @@ function openDetail(p, app) {
 }
 
 // ---------- 帶隊官填寫與發送（#/notice） ----------
-let unsaved = null; // 填到一半離開的內容 { who, id, values, base }
+const unsaved = new Map(); // 填到一半離開的內容，每一梯一份：梯次編號 → { who, values, base, cap }
 export const editor = {
   render: (el, app) => startPage(el, '召集內容', (p) => openEditor(p, app), app),
   destroy,
@@ -472,10 +472,11 @@ async function openEditor(p, app) {
   const several = later || trips?.length > 1;
   if (notice?.status === 'cancelled') return p.paint(`${title}${card(`<p>這次召集已經取消，不能再改。</p><a class="btn" href="${calloutHref(id)}">看召集</a>`)}`);
   if ((notice?.status === 'draft' ? notice : notice ? null : main)?.drill && !isStaff()) return p.paint(`${title}${card(`<p><b>這是幹部準備的演練，還沒有發送。</b></p><p class="small">只有幹部能改和發送演練。要發正式召集，請先和幹部確認。</p><a class="btn" href="${calloutHref(later && !notice ? caseId : id)}">← 回召集</a>`)}`);
-  const kept = unsaved?.id === id && unsaved.who === email() ? unsaved : null;
-  unsaved = null;
+  const kept = unsaved.get(id)?.who === email() ? unsaved.get(id) : null;
+  unsaved.delete(id);
   const sent = !!notice && notice.status !== 'draft';
-  let base = notice;
+  let base = kept && !notice ? kept.base : notice;
+  let cap = kept?.cap ?? main?.capDays; // 打開時第一梯的補貼上限，用來分辨是不是這次改的
   const changed = kept && (kept.base?.rev ?? null) !== (notice?.rev ?? null); // 填到一半時，別人存了別的內容
   const names = leaderNames(c);
   const v = { ...(kept?.values || notice || (later ? followNotice(co.withShared(trips.filter((n) => n.status !== 'draft').at(-1), main), id, todayTW()) : newNotice(c, todayTW()))), leaderNames: names.length ? names : notice?.leaderNames || [] };
@@ -500,7 +501,7 @@ async function openEditor(p, app) {
         ${fld('endDate', '結束日期', `<input type="date" id="f-endDate" value="${esc(v.endDate)}">`, '最多 30 天')}
         <p id="noTrip" role="status" style="font-weight:700"></p>
         <label class="check"><input type="checkbox" id="f-whole" ${v.whole ? 'checked' : ''}><span><b>要全程參加</b><br><span class="small">隊員報名就是全部日期。可以只去其中幾天的話，請把勾拿掉。${sent ? '已經報名的人不會自動改。' : ''}</span></span></label>
-        ${fld('leaderNames', '帶隊官', `<input type="text" id="f-leaderNames" readonly value="${esc(v.leaderNames.join('、'))}">`, `從「<a href="#/access?id=${encodeURIComponent(id)}">參與的人</a>」帶入，要換人請到那裡改`)}</section>
+        ${fld('leaderNames', '帶隊官', `<input type="text" id="f-leaderNames" readonly value="${esc(v.leaderNames.join('、'))}">`, `從「<a href="#/access?id=${encodeURIComponent(caseId)}">參與的人</a>」帶入，要換人請到那裡改`)}</section>
       <section class="card"><h2>集合</h2>
         ${fld('meetAt', '集合時間', `<input type="datetime-local" id="f-meetAt" value="${esc(v.meetAt)}">`)}
         ${fld('meetPlace', '集合地點', text('meetPlace', 100), '寫清楚停車場、路標或里程，不要寫座標')}
@@ -562,11 +563,15 @@ async function openEditor(p, app) {
     if (e.target.id === 'f-drill') $('#noWho').hidden = !e.target.checked;
   });
   p.keep(() => {
-    if (dirty) unsaved = { who: email(), id, values: values(), base };
+    if (dirty) unsaved.set(id, { who: email(), values: values(), base, cap });
   });
   const save = async (next) => {
-    base = { ...next, rev: await co.saveNotice(id, next, { base }) };
+    const rev = await co.saveNotice(id, next, { base, cap });
+    const shared = later && next.capDays !== cap;
+    base = { ...next, rev };
+    cap = next.capDays;
     dirty = false;
+    return shared;
   };
   p.root.querySelector('#noTheirs')?.addEventListener('click', () => {
     dirty = false;
@@ -580,7 +585,8 @@ async function openEditor(p, app) {
     if (sent) return;
     const next = values();
     if (showErrors(f, leakErrors(next, subjectNames(c)))) return;
-    if (await p.run(e.currentTarget, '儲存中…', () => save(next))) toast('草稿已儲存，還沒有通知任何人');
+    let shared;
+    if (await p.run(e.currentTarget, '儲存中…', async () => { shared = await save(next); })) toast(`草稿已儲存，還沒有通知任何人${shared ? '。補貼天數上限是整個案件共用的，每一梯都已經改了' : ''}`, shared ? 6000 : undefined);
   };
   f.onsubmit = async (e) => {
     e.preventDefault();

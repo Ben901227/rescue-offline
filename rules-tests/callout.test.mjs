@@ -816,3 +816,34 @@ test('分梯：取消第二梯、改集合地點的通知用自己的編號', as
   await ok('leader', [['update', N2, { status: 'cancelled', cancelReason: '天候', rev: 4, updatedAt: now(), by: mail('leader') }], job('cancel', `cancel~${T2}`)]);
   assert.equal((await k.read('notices/c1')).status, 'open');
 });
+
+test('分梯：第一梯的人數不能拿別梯的報名來改', async () => {
+  await k.put({ ...second(), [`cases/c1/signups/p4.2`]: signupDoc('fresh', 'p4') });
+  const ops = approve('leader', 'p4', { t: T2 });
+  await no('leader', [...ops, ['update', 'notices/c1', { 'approved.field': increment(50), last: 'p4.2', rev: 2, updatedAt: now(), by: mail('leader') }]]);
+  await ok('leader', ops);
+});
+
+test('分梯：人員編號帶梯次的名單、保險、簽名都不收；代填保險的梯次要屬於這個案件', async () => {
+  await k.put(both());
+  await no('leader', [['set', 'cases/c1/team/p4.2', kit.teamDoc('p4')]]);
+  await k.seed(async (db) => { for (const c of ['insurance', 'insuranceMine', 'insuranceStatus']) await deleteDoc(ref(db, `${c}/p4`)); });
+  await k.put({ 'cases/c1/signups/p44': signupDoc('fresh', 'p44'), 'cases/c1/signups/p4': signupDoc('fresh', 'p4', { status: 'cancelled', cancelReason: '有事' }) });
+  await no('leader', kit.insuranceOps('leader', 'p4', { x: { caseId: 'c1', trip: 'c14' } }));
+  await no('leader', kit.insuranceOps('leader', 'p4.2', { x: { caseId: 'c1' } }));
+  await ok('leader', kit.insuranceOps('leader', 'p4', { x: { caseId: 'c1', trip: T2 } }));
+});
+
+test('分梯：梯次編號只收 .2 以後的整數', async () => {
+  for (const t of ['c1.', 'c1.1', 'c1.02', 'c1.x', 'c1.2.3', 'c1.2~9', 'c1..']) await no('leader', [['set', `notices/${t}`, kit.laterNotice('leader', t)]]);
+  for (const t of [T2, 'c1.10']) await ok('leader', [['set', `notices/${t}`, kit.laterNotice('leader', t)]]);
+});
+
+test('分梯：離開最後一梯時，有出勤的留空名單和案件權限；沒有出勤的不能留', async () => {
+  for (const [worked, who, status] of [[true, 'leader', 'removed'], [false, 'leader', 'removed'], [false, 'fresh', 'cancelled']]) {
+    await k.reset();
+    await k.put(kit.approvedDocs('p4', { actual: worked ? { [day(-1)]: 'field' } : {} }));
+    const ops = tweak(leave(who, 'p4', { status, others: {} }), {});
+    await (worked ? ok : no)(who, ops);
+  }
+});
