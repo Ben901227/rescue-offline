@@ -31,3 +31,13 @@ test('draftRevoked：只是不在一個案件時，只清那個案件自己的�
   assert.equal(draftRevoked({ key: '__new', base: null }, what), false);
   assert.equal(draftRevoked(undefined, what), false);
 });
+
+test('draftRevoked：舊版草稿沒有記 base，看案件代號判斷', () => {
+  const old = { key: 'x' };
+  assert.equal(draftRevoked(old, { ids: ['x'], known: ['x'] }), true); // 手機上還是雲端案件
+  assert.equal(draftRevoked(old, { ids: [], known: [] }), true); // 案件已經不在手機上，打不開也還原不了
+  assert.equal(draftRevoked({ key: 'x', base: null }, { ids: [], known: [] }), true); // 還原後再存過的舊草稿
+  assert.equal(draftRevoked(old, { ids: [], known: ['x'] }), false); // 自己新增的案件
+  assert.equal(draftRevoked(old, { ids: [], known: [], root: 'cases' }), false); // 只清正式案件時，可能是還沒下載的練習案件
+  assert.equal(draftRevoked({ key: '__new', base: null }, { ids: [], known: [] }), false);
+});

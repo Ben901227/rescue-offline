@@ -6,7 +6,7 @@ import { icon } from '../icons.js';
 import { db, kv } from '../db.js';
 import { validateCase, caseStatus, debriefForEdit, debriefForSave, tidySignalPoints } from '../lib/caseSchema.js';
 import { restoreDraft, fieldLabels, changedFields } from '../lib/caseDiff.js';
-import { DRAFT_KEYS, draftSlots, draftRevoked } from '../lib/drafts.js';
+import { DRAFT_KEYS, NEW_DRAFT, draftSlots, draftRevoked } from '../lib/drafts.js';
 import { getPath, setPath, tidy } from '../lib/path.js';
 import { parseCoordinate, wgs84ToTwd97, nearTaiwan } from '../lib/twd97.js';
 import { pickPoint, pickBounds } from '../mapPicker.js';
@@ -319,7 +319,7 @@ export async function render(el, app) {
     if (isClosed(original)) return { ...f, hint: '這個案件已結案。要重新開案，請到「參與的人」頁', options: f.options.filter(([v]) => v === '結案') };
     return { ...f, hint: `${f.hint}。要結案請到「參與的人」頁`, options: f.options.filter(([v]) => v !== '結案' || original.meta?.status === '結案') };
   };
-  const draftKey = editId || '__new';
+  const draftKey = editId || NEW_DRAFT;
   const saved = await Promise.all(DRAFT_KEYS.map(kv.get));
   let draft = toForm(original || blankCase(template));
   draft.meta.status = caseStatus(draft);
@@ -332,6 +332,9 @@ export async function render(el, app) {
   const hasEdits = (d) => d.key !== draftKey || !!d.bad?.length || !!d.unread?.length || JSON.stringify(d.data) !== opened;
   let mine = null;
   let kept = saved.filter((d) => d && hasEdits(d)).sort((a, b) => b.at - a.at); // 還原過的會排到前面，照時間排才會先丟掉較舊的
+  // 再打字就會被丟掉的那份。別的案件的草稿：案件還在手機上才寫名字，附連結讓人先去處理
+  const last = kept.length > 1 && kept[1].key !== draftKey ? kept[1] : null;
+  const lastName = last && (last.key === NEW_DRAFT ? '新增案件' : (await db.get('cases', last.key))?.meta?.name);
   let closed = false; // 存完或失去權限後，不再寫草稿
 
   // 地圖選點的起始位置：搜索範圍中心，否則用已知的任一座標
@@ -435,7 +438,13 @@ export async function render(el, app) {
   };
   const offersHtml = () => {
     const offers = kept.filter((d) => d.key === draftKey);
-    if (!offers.length) return '';
+    const oldest = kept[1];
+    const which = oldest && oldest === last
+      ? `（${lastName ? `<a href="#/edit${last.key === NEW_DRAFT ? '' : `?id=${encodeURIComponent(last.key)}`}">${esc(lastName)}</a>` : '另一個案件'}）` : '';
+    if (!offers.length) {
+      // 兩份都是別的案件的：這頁沒有東西可以還原，但一打字就會丟掉較舊的，先說一聲
+      return oldest && !mine ? `<div class="banner"><div>手機上已經有兩份別的案件沒存完的草稿，最多只能留兩份。在這裡改內容，較舊的一份${which}就不會留下。</div></div>` : '';
+    }
     return `<div class="banner"><div style="flex:1;min-width:0">有沒存完的草稿：
       ${offers.map((d) => {
         const when = new Date(d.at).toLocaleString('zh-TW', { hour12: false });
@@ -443,7 +452,7 @@ export async function render(el, app) {
         return `<div class="draft-offer"><b>${when}</b><br>${esc(draftSummary(d))}
           <div class="btn-row" style="margin-top:8px"><button class="btn small primary" data-restore="${i}" aria-label="還原草稿 ${when}">還原草稿</button><button class="btn small" data-discard="${i}" aria-label="捨棄草稿 ${when}">捨棄</button></div></div>`;
       }).join('')}
-      ${kept.length > 1 ? '<p class="small" style="margin-top:8px">手機最多留兩份草稿。如果都不還原就直接改表單，較舊的一份離開後不會留下。</p>' : ''}
+      ${oldest ? `<p class="small" style="margin-top:8px">手機最多留兩份草稿。${offers.length === 1 && offers[0] === oldest ? '如果不還原就直接改表單，上面這份離開後不會留下。' : `如果都不還原就直接改表單，較舊的一份${which}離開後不會留下。`}</p>` : ''}
     </div></div>`;
   };
 
@@ -538,7 +547,7 @@ export async function render(el, app) {
     // 失去權限時草稿已經從手機清掉，這頁開著的也不能留、不能再寫回去
     const onRevoked = ({ detail }) => {
       kept = kept.filter((d) => !draftRevoked(d, detail));
-      if (!draftRevoked({ key: draftKey, base }, detail)) {
+      if (!draftRevoked({ key: draftKey, base: base || original }, detail)) {
         root.querySelector('#draftOffers').innerHTML = offersHtml();
         return;
       }
@@ -762,6 +771,7 @@ export async function render(el, app) {
       b.textContent = '儲存中…';
       root.inert = true; // 存完會離開並清掉草稿，儲存中先不讓人改，免得剛打的字不見
       const r = await saveAndUpload({ ...out, routes: original?.routes || [], _sync: original?._sync }, undefined, original ? { base, norm } : {}).finally(() => (root.inert = false));
+      if (closed) return; // 儲存途中失去權限，這頁已經換成說明
       if (r.blocked) {
         draw(); // 留在這一頁，草稿也還在
         return toast(r.reason, 8000);

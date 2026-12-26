@@ -337,6 +337,29 @@ test('不再參與案件：兩份草稿中屬於這個案件的都清掉並提�
   assert.match(lost(), /編輯到一半/);
 });
 
+test('儲存到一半被移出案件、接著斷線：不會又寫回手機', async () => {
+  await mode('restricted');
+  await signIn(ME);
+  const page = await db.get('cases', MINE);
+  const read = remote.read;
+  remote.read = async (ref) => {
+    const snap = await read(ref);
+    remote.read = read;
+    remote.delete(`cases/${MINE}`);
+    recheckRules();
+    await wait();
+    online(false);
+    return snap;
+  };
+  const r = await cloud.saveAndUpload({ ...page, report: '存到一半' }, undefined, { base: page });
+  remote.read = read;
+  online(true);
+  assert.equal(r.blocked, true);
+  assert.match(r.reason, /你已不在這個案件/);
+  assert.equal(await db.get('cases', MINE), undefined);
+  assert.equal(remote.get(`cases/${MINE}`), undefined);
+});
+
 test('離線新增的案件被退回：留在手機，一起排隊的照片要說沒有上傳', async () => {
   await mode('restricted');
   await signIn(ME);
