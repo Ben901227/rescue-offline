@@ -1,5 +1,5 @@
 // 地圖上常駐顯示座標的重要點（IPP、發現點），不用點標記就看得到。純函式，可在 node 下測試。
-import { wgs84ToTwd97, distance } from './twd97.js';
+import { wgs84ToTwd97, distance, toHalfWidth } from './twd97.js';
 
 // IPP、PLS、LKP 的定義（加拿大陸域搜救訓練標準及北美搜索管理教材）。地圖、編輯頁、摘要、圖例共用
 export const KEY_POINTS = {
@@ -62,7 +62,7 @@ export const showRings = (status) => status === '搜索中' || status === '暫�
 
 // 解析使用者輸入的半徑（公里），例如「2, 5」「1 3 10」；留空表示不畫圈
 export function parseRings(text) {
-  const parts = String(text ?? '').split(/[\s,，、;；]+/).filter(Boolean);
+  const parts = toHalfWidth(text).split(/[\s,，、;；]+/).filter(Boolean);
   const nums = parts.map((p) => Number(p.replace(/km$/i, '')));
   if (nums.some((n) => !Number.isFinite(n) || n <= 0)) return { error: '半徑要填大於 0 的數字（公里），用逗號隔開' };
   if (nums.some((n) => n > RING_MAX)) return { error: `半徑最多 ${RING_MAX} 公里` };

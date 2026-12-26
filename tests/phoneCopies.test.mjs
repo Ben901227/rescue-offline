@@ -170,3 +170,18 @@ test('自己新增、還沒真的上過雲端的案件：換雲端核對後被�
   await wait();
   assert.deepEqual(await ids(), ['new-offline']);
 });
+
+test('被移出名單：兩份草稿都檢查，並通知開著的編輯頁不要再寫回去', async () => {
+  await withCopy();
+  await kv.set('editorDraft', { key: '__new', data: { report: '自己新增的' }, base: null });
+  await kv.set('editorDraftOld', { key: COPY, data: { report: 'x' } });
+  const told = [];
+  const hear = (e) => told.push(e.detail);
+  globalThis.addEventListener('drafts-revoked', hear);
+  remote.delete(`members/${ME}`);
+  await wait();
+  globalThis.removeEventListener('drafts-revoked', hear);
+  assert.ok(await kv.get('editorDraft'));
+  assert.equal(await kv.get('editorDraftOld'), undefined);
+  assert.deepEqual(told.map((d) => d.ids), [[COPY]]);
+});

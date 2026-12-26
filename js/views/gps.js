@@ -1,6 +1,6 @@
 import { esc, copyText, shareText, toast, downloadFile, fmtTime, ask, confirmBox } from '../ui.js';
 import { icon } from '../icons.js';
-import { wgs84ToTwd97, toDMS, parseCoordinate, distance } from '../lib/twd97.js';
+import { wgs84ToTwd97, toDMS, parseCoordinate, distance, nearTaiwan } from '../lib/twd97.js';
 import { toGpx } from '../lib/gpx.js';
 import { subscribe, requestCompass } from '../geo.js';
 import { caseMarkers, addPoint, deletePoint, bearing, compass, fmtDist, TYPE_LABEL } from '../markers.js';
@@ -45,7 +45,7 @@ export async function render(el, app) {
       </section>
       <section class="card">
         <h2>座標換算</h2>
-        <input type="text" id="convIn" inputmode="decimal" placeholder="貼上 25.0308, 121.5355 或 303657 2769789">
+        <input type="text" id="convIn" placeholder="貼上 25.0308, 121.5355 或 303657 2769789">
         <div id="convOut" class="mono small" style="margin-top:8px"></div>
       </section>
       <section class="card">
@@ -153,7 +153,7 @@ export async function render(el, app) {
     $('convOut').innerHTML = `判讀為 ${r.source === 'twd97' ? 'TWD97' : r.source === 'dms' ? 'WGS84 度分秒' : 'WGS84'}<br>
       WGS84：${r.lat.toFixed(6)}, ${r.lng.toFixed(6)}<br>
       度分秒：${toDMS(r.lat, true)} ${toDMS(r.lng, false)}<br>
-      TWD97：${Math.round(t.x)}, ${Math.round(t.y)}
+      ${nearTaiwan(r.lat, r.lng) ? `TWD97：${Math.round(t.x)}, ${Math.round(t.y)}` : '<b>這個座標不在台灣附近，請確認有沒有打錯</b>'}
       ${pos ? `<br>距目前位置：${fmtDist(distance(pos.lat, pos.lng, r.lat, r.lng))}，方位 ${compass(bearing(pos.lat, pos.lng, r.lat, r.lng))}` : ''}<br>
       <a class="btn small" style="margin-top:6px" href="#/map?lat=${r.lat}&lng=${r.lng}">在地圖上看</a>`;
   };

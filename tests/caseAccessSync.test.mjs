@@ -321,6 +321,22 @@ test('換人登入後再開一次 App：前一人沒存完的草稿還在，也�
   }
 });
 
+test('不再參與案件：兩份草稿中屬於這個案件的都清掉並提醒，別的草稿留著', async () => {
+  await mode('restricted');
+  await signIn(ME);
+  const base = await db.get('cases', MINE);
+  await signIn(null);
+  await kv.set('editorDraft', { key: '__new', me: ME, data: { report: '新案件' }, base: null });
+  await kv.set('editorDraftOld', { key: MINE, me: ME, data: { report: '寫到一半' }, base });
+  remote.delete(`cases/${MINE}`);
+  await signIn(ME);
+  recheckRules();
+  await wait();
+  assert.equal(await kv.get('editorDraftOld'), undefined);
+  assert.equal((await kv.get('editorDraft'))?.key, '__new');
+  assert.match(lost(), /編輯到一半/);
+});
+
 test('離線新增的案件被退回：留在手機，一起排隊的照片要說沒有上傳', async () => {
   await mode('restricted');
   await signIn(ME);

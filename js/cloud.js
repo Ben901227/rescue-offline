@@ -27,6 +27,7 @@ import { planRoutes } from './lib/route.js';
 import { planSave, applyChanges, changedFields, sameValue, baseOf, fieldLabels } from './lib/caseDiff.js';
 import { buildRev, isEmptyRev, tidyRev, restoreChanges, restoreRoutes, TooBig } from './lib/caseHistory.js';
 import { caseCaps, isShutOut, accessPeople, omitAccess, pickAccess, isClosed } from './lib/caseAccess.js';
+import { DRAFT_KEYS, draftRevoked } from './lib/drafts.js';
 import { isLiveCase, nextLoaded, mirrorRoutes, copyRoutes, phoneCopySync, freshenRoutes, ALL_LOADED } from './lib/liveCase.js';
 import { sendLog, TEXT_MAX } from './lib/logUpload.js';
 import { checkAccess } from './memberCheck.js';
@@ -286,10 +287,10 @@ function copyOf(c) {
 async function clearCopies(mail, root) {
   if (!mail || (await kv.get(OWNER)) !== mail) return 0;
   const gone = (await local.all('cases')).filter((c) => copyOf(c) && (!root || copyOf(c) === root)).map((c) => c.id);
+  const what = { ids: gone, root };
+  window.dispatchEvent(new CustomEvent('drafts-revoked', { detail: what })); // 編輯頁開著的話先停下來，才不會把清掉的草稿寫回去
   for (const id of gone) await Promise.all([local.delete('cases', id), local.deleteByCase('tracks', id), local.deleteByCase('points', id)]);
-  const draft = await kv.get('editorDraft'); // 編輯頁沒存完的草稿（js/views/editor.js）
-  const from = draft?.base?._sync?.source === 'cloud' && (draft.base._sync.root || 'cases');
-  if (draft && (gone.includes(draft.key) || (from && (!root || from === root)))) await kv.del('editorDraft');
+  for (const key of DRAFT_KEYS) if (draftRevoked(await kv.get(key), what)) await kv.del(key); // 編輯頁沒存完的草稿
   return gone.length;
 }
 
@@ -946,8 +947,10 @@ async function doPurge() {
   const hide = (id) => !ids.has(id) && !aclBusy.has(id);
   const gone = new Set((await local.all('cases')).filter((c) => formal(c) && hide(c.id)).map((c) => c.id));
   for (const id of stash) if (hide(id)) gone.add(id);
-  const draft = await kv.get('editorDraft');
-  if (formal(draft?.base) && !othersDraft(draft) && hide(draft.base.id)) gone.add(draft.base.id);
+  for (const key of DRAFT_KEYS) {
+    const draft = await kv.get(key);
+    if (formal(draft?.base) && !othersDraft(draft) && hide(draft.base.id)) gone.add(draft.base.id);
+  }
   // 另存的版本裡有案件的完整內容。不確定是自己下載的就留著
   if ((await kv.get(OWNER)) === me) for (const c of await local.all('cases')) if (copyOf(c) === 'cases' && hide(c.id.replace(/-phone(-[a-z0-9]+)?$/, ''))) gone.add(c.id);
   for (const id of gone) {
@@ -987,9 +990,13 @@ async function dropCase(id) {
   if (mine && copyOf(mine)) what.add('另存在手機上的版本');
   for (const [, q] of queued) q.what.forEach((l) => what.add(l));
   const count = (n, label, unit) => n && what.add(`${label} ${n} ${unit}`);
-  const draft = await kv.get('editorDraft');
-  const hasDraft = draft && !othersDraft(draft) && (draft.key === id || draft.base?.id === id);
-  if (hasDraft) what.add('編輯到一半、還沒儲存的內容');
+  const revoked = { ids: [id], only: true, me: email() };
+  const drafts = [];
+  for (const key of DRAFT_KEYS) {
+    const draft = await kv.get(key);
+    if (draftRevoked(draft, revoked)) drafts.push([key, draft]);
+  }
+  if (drafts.length) what.add('編輯到一半、還沒儲存的內容');
   const carried = (await listCarry()).filter((p) => p.startsWith(`cases/${id}/`));
   count(carried.length, '還沒上傳的照片或握手範圍', '筆');
   if (what.size) onlyHere = false;
@@ -997,12 +1004,13 @@ async function dropCase(id) {
     count((await local.byCase('tracks', id)).filter((t) => !t.cloudId).length, '還沒分享的航跡', '份');
     count((await local.byCase('points', id)).length, '標記點', '個');
   }
-  const name = (mine || kept || (hasDraft && draft.base) || null)?.meta?.name || queued[0]?.[1].name || id;
+  const name = (mine || kept || drafts.find(([, d]) => d.base)?.[1].base)?.meta?.name || queued[0]?.[1].name || id;
   if (what.size) await addLost({ id, name, what: [...what], why: onlyHere ? OUT_LOCAL : OUT });
   if (mine || (kept && !c)) await Promise.all([local.delete('cases', id), local.deleteByCase('tracks', id), local.deleteByCase('points', id), kv.del(`checklist:${id}`), kv.del(`coords:${id}`)]);
   for (const p of carried) await kv.del(`carry:${p}`);
   for (const [k] of queued) await kv.del(k);
-  if (hasDraft) await kv.del('editorDraft');
+  window.dispatchEvent(new CustomEvent('drafts-revoked', { detail: revoked })); // 編輯頁開著的話先停下來，才不會把清掉的草稿寫回去
+  for (const [key] of drafts) await kv.del(key);
   if (kept) await unstash(id);
   log.info('同步', '已從手機移除沒有參與的案件', id);
   window.dispatchEvent(new CustomEvent('case-dropped', { detail: id }));

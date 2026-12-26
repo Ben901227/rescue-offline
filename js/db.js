@@ -67,4 +67,9 @@ export const kv = {
   get: (key) => db.get('kv', key),
   set: (key, value) => db.put('kv', value, key),
   del: (key) => db.delete('kv', key),
+  // 一次寫好幾筆 [[key, 值]]，undefined 是刪掉。在同一個交易裡，寫不進去時原本的都還在
+  async setAll(entries) {
+    const s = await store('kv', 'readwrite');
+    await Promise.all(entries.map(([key, value]) => wrap(value === undefined ? s.delete(key) : s.put(value, key))));
+  },
 };

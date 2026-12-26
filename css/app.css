@@ -104,6 +104,7 @@ a.icon-btn { text-decoration: none; }
 .fld:first-child { margin-top: 0; }
 .fld > label { display: block; font-size: .9rem; font-weight: 600; margin-bottom: 4px; }
 .fld > small { display: block; color: var(--muted); font-size: .8rem; margin-top: 4px; }
+.fld > small.warn { color: var(--warn); font-weight: 600; }
 .rep-row { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: 8px 0; background: var(--surface-2); }
 .rep-head { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
 .rep-head b { flex: 1; color: var(--muted); font-size: .85rem; }
@@ -156,6 +157,8 @@ main.full { padding: 0; max-width: none; }
 .card.accent { border-color: var(--accent); }
 .banner { display: flex; gap: 8px; align-items: flex-start; font-size: .9rem; padding: 10px 14px; border-radius: var(--radius); background: var(--warn-soft); color: var(--warn); }
 .banner[hidden] { display: none; }
+.draft-offer { margin-top: 8px; }
+.draft-offer + .draft-offer { margin-top: 12px; padding-top: 12px; border-top: 1px solid currentColor; }
 #bootFail { margin: calc(var(--topbar-h) + var(--safe-t) + 16px) 16px 0; }
 
 /* 標籤欄最多佔四成，字放大時值（座標）才不會被擠成一長條 */

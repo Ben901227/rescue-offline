@@ -129,3 +129,11 @@ test('還原草稿：兩邊改到同一欄要列為衝突，可以選留手機�
   const theirs = restoreDraft({ draft, base: opened, current: phone, keepPhone: true });
   assert.deepEqual([theirs.draft.log, theirs.draft.subject.age], [phone.log, 50]);
 });
+
+test('還原草稿：只在這支手機的案件，草稿之後又存過新內容，不會被舊草稿蓋掉', () => {
+  const draft = edit((x) => (x.subject.age = 50));
+  const saved = edit((x) => (x.report = '後來存的'));
+  const r = restoreDraft({ draft, base, current: saved });
+  assert.deepEqual([r.draft.subject.age, r.draft.report, r.conflicts], [50, '後來存的', []]);
+  assert.equal(restoreDraft({ draft, base, current: structuredClone(base) }).draft, draft); // 沒有再存過就原樣還原
+});

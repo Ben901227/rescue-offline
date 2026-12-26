@@ -106,3 +106,7 @@ test('focusMarker：?sig 只找訊號點，名稱叫 SIG1 的地圖標記不會�
   assert.equal(focusMarker(list, {}), null);
   assert.equal(focusMarker(null, { focus: 'x' }), null);
 });
+
+test('parseRings 接受中文鍵盤打出的全形標點與數字', () => {
+  assert.deepEqual(parseRings('1。6，３').rings, [1.6, 3]);
+});
