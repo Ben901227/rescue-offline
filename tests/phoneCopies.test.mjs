@@ -183,5 +183,32 @@ test('被移出名單：兩份草稿都檢查，並通知開著的編輯頁不�
   globalThis.removeEventListener('drafts-revoked', hear);
   assert.ok(await kv.get('editorDraft'));
   assert.equal(await kv.get('editorDraftOld'), undefined);
-  assert.deepEqual(told.map((d) => d.ids), [[COPY]]);
+  assert.deepEqual(told.map((d) => [...d.ids].sort()), [[ID, COPY].sort()]);
+});
+
+test('被移出名單：舊版存的草稿（沒有記開頁時的版本）也清掉，自己新增的案件留著', async () => {
+  await withCopy();
+  await kv.set('editorDraft', { key: ID, data: { report: 'x' } });
+  await kv.set('editorDraftOld', { key: 'own-case', data: { report: 'x' } });
+  remote.delete(`members/${ME}`);
+  await wait();
+  assert.equal(await kv.get('editorDraft'), undefined);
+  assert.ok(await kv.get('editorDraftOld'));
+});
+
+test('儲存到一半被移出名單：案件不會又寫回手機', async () => {
+  await signIn(ME);
+  const page = await get(ID);
+  const read = remote.read;
+  remote.read = async (ref) => {
+    const snap = await read(ref);
+    remote.read = read;
+    remote.delete(`members/${ME}`);
+    await wait();
+    return snap;
+  };
+  const r = await cloud.saveAndUpload({ ...page, report: '存到一半' }, undefined, { base: page });
+  remote.read = read;
+  assert.equal(r.blocked, true);
+  assert.deepEqual(await ids(), []);
 });

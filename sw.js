@@ -1,5 +1,5 @@
 // 改了任何 App 檔案就把版本號 +1，再執行 npm run hashes。手機下次連線時會更新快取。
-const VERSION = 'v0.0.86.7';
+const VERSION = 'v0.0.91';
 const SHELL_CACHE = `shell-${VERSION}`;
 const TILE_CACHE = 'tiles-v1';
 const TILE_HOSTS = ['tile.happyman.idv.tw', 'wmts.nlsc.gov.tw'];
@@ -107,19 +107,19 @@ const SHELL = [
 const HASHES = {
   './': '3e656ae4dfd61792',
   'index.html': '3e656ae4dfd61792',
-  'guide.html': '02fc9d3ff9f23576',
+  'guide.html': '888eab1d9724852c',
   'manifest.webmanifest': '226050f8eb992580',
   'css/app.css': '235956a150d7cec3',
   'js/boot.js': '214e5945dff582ca',
   'js/app.js': '24224c3759a8b678',
-  'js/db.js': 'c6f6ef69eee9b857',
+  'js/db.js': 'c6c9a37bfcde16ba',
   'js/memberCheck.js': 'a76d7f630747fea0',
   'js/lib/memberAccess.js': 'd1c71fbb57af4f24',
   'js/ui.js': '57e3265c6cf7cdfa',
   'js/geo.js': '8747a487943fd124',
   'js/markers.js': '47697f15a7bc6778',
   'js/tiles.js': 'ca85275788e2e470',
-  'js/version.js': '41b09d49bb275467',
+  'js/version.js': '2dd4441cf2378132',
   'js/update.js': '4ebf442563aec65b',
   'js/log.js': '06b5659b818f4d7a',
   'js/lib/logFormat.js': '24f5e9cfd21e178a',
@@ -138,9 +138,9 @@ const HASHES = {
   'js/carry.js': '7165e9edc35b7636',
   'js/lib/carry.js': '3bc08d2c325173da',
   'js/lib/caseDiff.js': '184beccb12e9ee45',
-  'js/lib/drafts.js': 'a4739cd14c975635',
+  'js/lib/drafts.js': '5a7c7dcb12470012',
   'js/gate.js': '3eba9429476d456e',
-  'js/cloud.js': 'f4efc8fc30d5ca7f',
+  'js/cloud.js': 'ff1ee60935211085',
   'js/photos.js': 'e016302f1dda54d5',
   'js/lib/photoStore.js': '1532de1a7e9e778e',
   'js/handshakes.js': '4b52e637709ba324',
@@ -174,7 +174,7 @@ const HASHES = {
   'js/views/settings.js': '07db21f14fdd53ca',
   'js/views/casesettings.js': 'c97712be4880fdb0',
   'js/views/directory.js': '77b7c223bcb791a4',
-  'js/views/editor.js': 'aa3340724985bcf2',
+  'js/views/editor.js': 'dd6a65350382032d',
   'js/views/report.js': '4ec04b829b91e5b5',
   'js/views/backup.js': '2c9149ebc80d74df',
   'js/caseBackup.js': '98fefa9129179767',

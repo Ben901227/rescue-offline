@@ -70,6 +70,18 @@ export const kv = {
   // 一次寫好幾筆 [[key, 值]]，undefined 是刪掉。在同一個交易裡，寫不進去時原本的都還在
   async setAll(entries) {
     const s = await store('kv', 'readwrite');
-    await Promise.all(entries.map(([key, value]) => wrap(value === undefined ? s.delete(key) : s.put(value, key))));
+    // 空間不足有時到交易最後才發現，所以要等整個交易完成，不能只看每一筆
+    const done = new Promise((resolve, reject) => {
+      s.transaction.oncomplete = () => resolve();
+      s.transaction.onabort = () => reject(s.transaction.error || new Error('寫入中斷'));
+    });
+    try {
+      for (const [key, value] of entries) value === undefined ? s.delete(key) : s.put(value, key);
+    } catch (e) {
+      done.catch(() => {}); // 下面直接回報原本的錯誤
+      s.transaction.abort();
+      throw e;
+    }
+    await done;
   },
 };
