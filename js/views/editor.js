@@ -293,6 +293,7 @@ export async function render(el, app) {
 
   // 看不懂的座標：草稿裡的座標物件 → 使用者打的字。用物件當 key，標記上移、刪除後仍對得上
   const badCoords = new WeakMap();
+  let notRestored = []; // 還原草稿時沒有套回去的座標，顯示在最上面
   const coordInputs = () => [...root.querySelectorAll('input[data-type="coord"]')];
   const badText = (t) => badCoords.get(getPath(draft, t.dataset.path) || {});
   const showBadCoord = (t) => {
@@ -339,7 +340,7 @@ export async function render(el, app) {
   };
 
   // 看不懂的座標也跟著草稿存，還原時才不會悄悄變回舊座標
-  const badList = () => coordInputs().map((t) => ({ path: t.dataset.path, text: badText(t) })).filter((x) => x.text != null);
+  const badList = () => coordInputs().map((t) => ({ path: t.dataset.path, label: t.closest('.fld').querySelector('label').textContent, text: badText(t) })).filter((x) => x.text != null);
   const saveDraft = () => kv.set(DRAFT_KEY, { key: draftKey, data: draft, base, bad: badList(), at: Date.now() });
 
   // 監聽器掛在自己的容器上，換頁時隨容器一起丟掉
@@ -355,6 +356,7 @@ export async function render(el, app) {
         <h1 style="font-size:1.3rem">${original ? `編輯：${esc(original.meta.name)}` : '新增案件'}</h1>
         ${original ? `<p class="muted small">案件代號：<span class="mono">${esc(original.id)}</span></p>` : ''}
         ${restoreOffer ? `<div class="banner">有上次未儲存的草稿（${new Date(savedDraft.at).toLocaleString('zh-TW', { hour12: false })}）。<div class="btn-row" style="margin-top:8px"><button class="btn small primary" id="restore">還原草稿</button><button class="btn small" id="discard">捨棄</button></div></div>` : ''}
+        ${notRestored.length ? `<div class="banner" role="alert"><div>草稿裡有看不懂的座標，沒有還原。請確認這些欄位的座標：<ul>${notRestored.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div></div>` : ''}
         ${SECTIONS.map(
           (s, si) => `<details class="card" data-sec="${si}" ${openSections.has(si) ? 'open' : ''}>
             <summary><h2 style="display:inline">${esc(s.title)}</h2></summary>
@@ -555,11 +557,13 @@ export async function render(el, app) {
       draft = restored.draft === savedDraft.data ? savedDraft.data : toForm(restored.draft);
       base = restored.base;
       draft.debrief = debriefForEdit(draft.debrief);
-      for (const { path, text } of savedDraft.bad || []) {
-        const o = getPath(draft, path);
-        // 標記、訊號點合併別人的修改後順序可能不同，不是同一筆就不套用
-        if (o && (!/\.\d+$/.test(path) || JSON.stringify(o) === JSON.stringify(getPath(savedDraft.data, path)))) badCoords.set(o, text);
-      }
+      // 看不懂的座標：原樣還原時套回欄位。和手機上的案件合併過就不套用，位置可能不同，也可能蓋住較新的座標，改列出來請使用者確認
+      const bad = savedDraft.bad || [];
+      if (restored.draft === savedDraft.data) for (const { path, text } of bad) badCoords.set(getPath(draft, path) || {}, text);
+      else notRestored = bad.map(({ path, label, text }) => {
+        const row = /\.\d+$/.test(path) ? getPath(savedDraft.data, path) : null;
+        return `${row ? `${fieldLabels([{ path: path.split('.') }])[0]}${row.name ? `（${row.name}）` : ''}` : label}：${text}`;
+      });
       restoreOffer = false;
       return draw();
     }
