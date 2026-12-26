@@ -169,6 +169,15 @@ async function generateId(reportDate) {
 
 const join = (base, p) => [base, p].filter((x) => x !== '' && x != null).join('.');
 
+const hasCoord = (o) => o?.lat != null && o?.lng != null;
+const coordValue = (o) => (hasCoord(o) ? `${o.lat}, ${o.lng}` : '');
+// 座標欄位下面的小字：有座標顯示 TWD97，沒有就顯示提示
+function coordNote(o, empty) {
+  if (!hasCoord(o)) return empty;
+  const t = wgs84ToTwd97(o.lat, o.lng);
+  return `TWD97 ${Math.round(t.x)}, ${Math.round(t.y)}`;
+}
+
 function fieldHtml(f, draft, base = '') {
   const path = join(base, f.path);
   const v = getPath(draft, path);
@@ -189,12 +198,11 @@ function fieldHtml(f, draft, base = '') {
       return `<div class="fld">${label}<select ${common}>${f.options.map(([val, text]) => `<option value="${esc(val)}" ${String(v ?? '') === val ? 'selected' : ''}>${esc(text)}</option>`).join('')}</select>${hint}</div>`;
     case 'coord': {
       const o = getPath(draft, path) || {};
-      const has = o.lat != null && o.lng != null;
-      const t = has ? wgs84ToTwd97(o.lat, o.lng) : null;
+      const empty = f.emptyHint || '未知可留空（之後可在地圖長按補上）';
       return `<div class="fld">${label}${f.desc ? `<small class="fld-desc">${esc(f.desc)}</small>` : ''}
-        <div class="cl-row"><input type="text" ${common} value="${has ? `${o.lat}, ${o.lng}` : ''}" placeholder="緯度, 經度 或 TWD97 X Y">
+        <div class="cl-row"><input type="text" ${common} value="${coordValue(o)}" placeholder="緯度, 經度 或 TWD97 X Y">
         <button class="btn small" type="button" data-pick="${esc(path)}" aria-label="在地圖上選點">${icon('pin')}</button></div>
-        <small>${has ? `TWD97 ${Math.round(t.x)}, ${Math.round(t.y)}` : esc(f.emptyHint || '未知可留空（之後可在地圖長按補上）')}</small></div>`;
+        <small data-empty="${esc(empty)}">${esc(coordNote(o, empty))}</small></div>`;
     }
     case 'bbox':
       return `<div class="fld">${label}<div class="cl-row"><input type="text" readonly value="${v ? esc(v.map((p) => p.join(', ')).join(' → ')) : '未設定'}">
@@ -272,7 +280,7 @@ export async function render(el, app) {
   // 從摘要頁的「編輯」按鈕進來時，打開對應的區塊（?sec=subject,clothing），照片則捲到照片區
   const wanted = (params.get('sec') || '').split(',').filter(Boolean);
   const openSections = new Set(wanted.length ? SECTIONS.map((sec, i) => (wanted.includes(sec.key) ? i : -1)).filter((i) => i >= 0) : [0]);
-  let restoreOffer = savedDraft?.key === draftKey && JSON.stringify(savedDraft.data) !== JSON.stringify(draft);
+  let restoreOffer = savedDraft?.key === draftKey && (!!savedDraft.bad?.length || JSON.stringify(savedDraft.data) !== JSON.stringify(draft));
 
 
   // 地圖選點的起始位置：搜索範圍中心，否則用已知的任一座標
@@ -291,10 +299,25 @@ export async function render(el, app) {
     const fld = t.closest('.fld');
     if (fld.classList.contains('err')) return;
     fld.classList.add('err');
-    fld.querySelector(':scope > small:last-child')?.remove(); // 原本座標的 TWD97，留著會以為已經改好
+    fld.querySelector('[data-empty]').textContent = ''; // 原本座標的 TWD97，留著會以為已經改好
     t.setAttribute('aria-invalid', 'true');
     t.setAttribute('aria-describedby', `${t.id}_err`);
     fld.insertAdjacentHTML('beforeend', `<span class="err-msg" id="${t.id}_err" role="alert">無法辨識座標，還沒存進去。請改成「25.0308, 121.5355」或「303657 2769789」這樣的格式，或把欄位清空。</span>`);
+  };
+  // 只更新這一欄，不重畫整頁：失焦時重畫會換掉正要按的按鈕，那一下就沒反應
+  const refreshCoord = (t) => {
+    const fld = t.closest('.fld');
+    const o = getPath(draft, t.dataset.path);
+    fld.classList.remove('err');
+    fld.querySelector('.err-msg')?.remove();
+    t.removeAttribute('aria-invalid');
+    t.removeAttribute('aria-describedby');
+    t.value = t.defaultValue = coordValue(o);
+    const note = fld.querySelector('[data-empty]');
+    note.textContent = coordNote(o, note.dataset.empty);
+    draft.meta.status = caseStatus(draft); // 填了發現座標會變已尋獲
+    const status = root.querySelector('[data-path="meta.status"]');
+    if (status) status.value = draft.meta.status;
   };
   // 把欄位裡的字讀進草稿。看不懂時草稿不動，記下來擋住儲存，回傳 false
   const readCoord = (t) => {
@@ -305,12 +328,19 @@ export async function render(el, app) {
       setPath(draft, `${path}.lat`, r ? +r.lat.toFixed(6) : null);
       setPath(draft, `${path}.lng`, r ? +r.lng.toFixed(6) : null);
     }
-    if (bad) badCoords.set(getPath(draft, path), t.value);
-    else badCoords.delete(getPath(draft, path));
+    if (bad) {
+      badCoords.set(getPath(draft, path), t.value);
+      showBadCoord(t);
+    } else {
+      badCoords.delete(getPath(draft, path));
+      refreshCoord(t);
+    }
     return !bad;
   };
 
-  const saveDraft = () => kv.set(DRAFT_KEY, { key: draftKey, data: draft, base, at: Date.now() });
+  // 看不懂的座標也跟著草稿存，還原時才不會悄悄變回舊座標
+  const badList = () => coordInputs().map((t) => ({ path: t.dataset.path, text: badText(t) })).filter((x) => x.text != null);
+  const saveDraft = () => kv.set(DRAFT_KEY, { key: draftKey, data: draft, base, bad: badList(), at: Date.now() });
 
   // 監聽器掛在自己的容器上，換頁時隨容器一起丟掉
   const root = document.createElement('div');
@@ -469,9 +499,8 @@ export async function render(el, app) {
       return draw();
     }
     if (t.dataset.type === 'coord') {
-      if (!readCoord(t)) return showBadCoord(t);
+      readCoord(t);
       saveDraft();
-      draw();
     }
   });
 
@@ -526,6 +555,11 @@ export async function render(el, app) {
       draft = restored.draft === savedDraft.data ? savedDraft.data : toForm(restored.draft);
       base = restored.base;
       draft.debrief = debriefForEdit(draft.debrief);
+      for (const { path, text } of savedDraft.bad || []) {
+        const o = getPath(draft, path);
+        // 標記、訊號點合併別人的修改後順序可能不同，不是同一筆就不套用
+        if (o && (!/\.\d+$/.test(path) || JSON.stringify(o) === JSON.stringify(getPath(savedDraft.data, path)))) badCoords.set(o, text);
+      }
       restoreOffer = false;
       return draw();
     }
@@ -542,16 +576,11 @@ export async function render(el, app) {
       const wrong = unread.filter((t) => !readCoord(t));
       if (unread.length) saveDraft();
       if (wrong.length) {
-        const path = wrong[0].dataset.path;
-        document.activeElement?.blur(); // 先失焦：剛改好的欄位失焦時會重畫，之後才找得到畫面上的欄位
-        draw();
-        const t = coordInputs().find((x) => x.dataset.path === path);
-        t.closest('details').open = true;
-        t.focus();
-        t.scrollIntoView({ block: 'center' });
-        return toast(`有 ${wrong.length} 個座標無法辨識，改好或清空後再儲存`, 5000);
+        wrong[0].closest('details').open = true;
+        wrong[0].focus();
+        wrong[0].scrollIntoView({ block: 'center' });
+        return;
       }
-      if (unread.length) draft.meta.status = caseStatus(draft); // 填了發現座標會變已尋獲，和 draw 一樣
       const out = toSave(draft);
       out.meta.updated = new Date().toISOString().slice(0, 10);
       const errors = validateCase({ ...out, id: original ? out.id : 'pending' });
