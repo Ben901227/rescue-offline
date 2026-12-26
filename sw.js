@@ -1,5 +1,5 @@
-// 改了任何 App 檔案就把版本號 +1，再執行 npm run hashes。手機下次連線時會更新快取。
-const VERSION = 'v0.0.86.7';
+// 改了任何 App 檔案就執行 npm run bump（自動加版號、更新雜湊）。手機下次連線時會更新快取。
+const VERSION = 'v0.0.92';
 const SHELL_CACHE = `shell-${VERSION}`;
 const TILE_CACHE = 'tiles-v1';
 const TILE_HOSTS = ['tile.happyman.idv.tw', 'wmts.nlsc.gov.tw'];
@@ -119,7 +119,7 @@ const HASHES = {
   'js/geo.js': '8747a487943fd124',
   'js/markers.js': '47697f15a7bc6778',
   'js/tiles.js': 'ca85275788e2e470',
-  'js/version.js': '41b09d49bb275467',
+  'js/version.js': 'f0efd4d02b3a6225',
   'js/update.js': '4ebf442563aec65b',
   'js/log.js': '06b5659b818f4d7a',
   'js/lib/logFormat.js': '24f5e9cfd21e178a',
