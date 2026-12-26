@@ -283,6 +283,33 @@ export async function render(el, app) {
     return p ? [p.lat, p.lng] : null;
   };
 
+  // 看不懂的座標：草稿裡的座標物件 → 使用者打的字。用物件當 key，標記上移、刪除後仍對得上
+  const badCoords = new WeakMap();
+  const coordInputs = () => [...root.querySelectorAll('input[data-type="coord"]')];
+  const badText = (t) => badCoords.get(getPath(draft, t.dataset.path) || {});
+  const showBadCoord = (t) => {
+    const fld = t.closest('.fld');
+    if (fld.classList.contains('err')) return;
+    fld.classList.add('err');
+    fld.querySelector(':scope > small:last-child')?.remove(); // 原本座標的 TWD97，留著會以為已經改好
+    t.setAttribute('aria-invalid', 'true');
+    t.setAttribute('aria-describedby', `${t.id}_err`);
+    fld.insertAdjacentHTML('beforeend', `<span class="err-msg" id="${t.id}_err" role="alert">無法辨識座標，還沒存進去。請改成「25.0308, 121.5355」或「303657 2769789」這樣的格式，或把欄位清空。</span>`);
+  };
+  // 把欄位裡的字讀進草稿。看不懂時草稿不動，記下來擋住儲存，回傳 false
+  const readCoord = (t) => {
+    const path = t.dataset.path;
+    const r = t.value.trim() ? parseCoordinate(t.value) : null;
+    const bad = !!t.value.trim() && !r;
+    if (!bad || !getPath(draft, path)) {
+      setPath(draft, `${path}.lat`, r ? +r.lat.toFixed(6) : null);
+      setPath(draft, `${path}.lng`, r ? +r.lng.toFixed(6) : null);
+    }
+    if (bad) badCoords.set(getPath(draft, path), t.value);
+    else badCoords.delete(getPath(draft, path));
+    return !bad;
+  };
+
   const saveDraft = () => kv.set(DRAFT_KEY, { key: draftKey, data: draft, base, at: Date.now() });
 
   // 監聽器掛在自己的容器上，換頁時隨容器一起丟掉
@@ -329,6 +356,11 @@ export async function render(el, app) {
         </div>
         <p class="muted small" style="text-align:center">儲存後會同時上傳到雲端，全隊會自動收到更新。<br>輸入內容會自動保存為草稿，離開頁面也不會遺失。</p>
       </div>`;
+    for (const t of coordInputs()) {
+      if (badText(t) == null) continue;
+      t.value = badText(t);
+      showBadCoord(t);
+    }
     window.scrollTo(0, scrollY);
     drawPhotos();
   };
@@ -437,16 +469,7 @@ export async function render(el, app) {
       return draw();
     }
     if (t.dataset.type === 'coord') {
-      const path = t.dataset.path;
-      if (!t.value.trim()) {
-        setPath(draft, `${path}.lat`, null);
-        setPath(draft, `${path}.lng`, null);
-      } else {
-        const r = parseCoordinate(t.value);
-        if (!r) return toast('無法辨識座標，請輸入「緯度, 經度」、「TWD97 X Y」或度分秒（25°01\'46"N 121°32\'07"E）', 5000);
-        setPath(draft, `${path}.lat`, +r.lat.toFixed(6));
-        setPath(draft, `${path}.lng`, +r.lng.toFixed(6));
-      }
+      if (!readCoord(t)) return showBadCoord(t);
       saveDraft();
       draw();
     }
@@ -478,6 +501,7 @@ export async function render(el, app) {
       if (!p) return;
       setPath(draft, `${path}.lat`, p.lat);
       setPath(draft, `${path}.lng`, p.lng);
+      badCoords.delete(getPath(draft, path));
       saveDraft();
       return draw();
     }
@@ -513,6 +537,21 @@ export async function render(el, app) {
 
     if (b.id === 'saveCase') {
       // 先同步檢查表單，有錯就不跳出 Google 登入
+      // 手機打完直接按儲存時欄位可能還沒失焦，座標要在這裡再讀一次；沒動過的不重讀，免得小數位數被改掉
+      const unread = coordInputs().filter((t) => t.value !== t.defaultValue || badText(t) != null);
+      const wrong = unread.filter((t) => !readCoord(t));
+      if (unread.length) saveDraft();
+      if (wrong.length) {
+        const path = wrong[0].dataset.path;
+        document.activeElement?.blur(); // 先失焦：剛改好的欄位失焦時會重畫，之後才找得到畫面上的欄位
+        draw();
+        const t = coordInputs().find((x) => x.dataset.path === path);
+        t.closest('details').open = true;
+        t.focus();
+        t.scrollIntoView({ block: 'center' });
+        return toast(`有 ${wrong.length} 個座標無法辨識，改好或清空後再儲存`, 5000);
+      }
+      if (unread.length) draft.meta.status = caseStatus(draft); // 填了發現座標會變已尋獲，和 draw 一樣
       const out = toSave(draft);
       out.meta.updated = new Date().toISOString().slice(0, 10);
       const errors = validateCase({ ...out, id: original ? out.id : 'pending' });

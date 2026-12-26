@@ -1,5 +1,5 @@
 // 改了任何 App 檔案就把版本號 +1，再執行 npm run hashes。手機下次連線時會更新快取。
-const VERSION = 'v0.0.86.1';
+const VERSION = 'v0.0.86.2';
 const SHELL_CACHE = `shell-${VERSION}`;
 const TILE_CACHE = 'tiles-v1';
 const TILE_HOSTS = ['tile.happyman.idv.tw', 'wmts.nlsc.gov.tw'];
@@ -106,7 +106,7 @@ const SHELL = [
 const HASHES = {
   './': '3e656ae4dfd61792',
   'index.html': '3e656ae4dfd61792',
-  'guide.html': '3796d8ddf43582db',
+  'guide.html': '9c68c5579ce2e3f9',
   'manifest.webmanifest': '226050f8eb992580',
   'css/app.css': '7e67a5d136b782b8',
   'js/boot.js': '214e5945dff582ca',
@@ -118,7 +118,7 @@ const HASHES = {
   'js/geo.js': '8747a487943fd124',
   'js/markers.js': '47697f15a7bc6778',
   'js/tiles.js': 'ca85275788e2e470',
-  'js/version.js': '8f1218e58f4354c0',
+  'js/version.js': 'dbee1dfc765f12f5',
   'js/update.js': '4ebf442563aec65b',
   'js/log.js': '06b5659b818f4d7a',
   'js/lib/logFormat.js': '24f5e9cfd21e178a',
@@ -172,7 +172,7 @@ const HASHES = {
   'js/views/settings.js': '07db21f14fdd53ca',
   'js/views/casesettings.js': 'c97712be4880fdb0',
   'js/views/directory.js': '77b7c223bcb791a4',
-  'js/views/editor.js': 'a1cf40b2001d3e2a',
+  'js/views/editor.js': '40fc8b76ca2718e8',
   'js/views/report.js': '4ec04b829b91e5b5',
   'js/views/backup.js': '2c9149ebc80d74df',
   'js/caseBackup.js': '98fefa9129179767',
