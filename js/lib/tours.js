@@ -262,7 +262,7 @@ export const TOURS = [
     needs: ['case', 'leads'],
     steps: [
       { page: 'callout?id={case}', keep: true, el: '#view a[href^="#/notice"]', title: '從這裡填召集', text: '打開案件，在「摘要」頁最下面按<b>召集</b>，就會到這一頁。還沒發送過的按「建立召集」，發送過的按「修改召集」。' },
-      { page: 'notice?id={case}', keep: true, el: '[data-fld="title"]', title: '填任務內容', text: '填案名、大概地區、類別、開始和結束日期，下面會顯示是幾天幾夜。「要全程參加」已經先勾好，可以只去幾天的話就把勾拿掉。全隊都看得到，也會貼到 LINE，<b>不要寫失蹤者的姓名、電話和座標</b>。', side: 'bottom' },
+      { page: 'notice?id={case}', keep: true, el: '[data-fld="title"]', title: '填任務內容', text: '填案名、大概地區、類別、開始和結束日期，下面會顯示是幾天幾夜。「第幾梯」會自動填好，可以改。「要全程參加」已經先勾好，可以只去幾天的話就把勾拿掉。全隊都看得到，也會貼到 LINE，<b>不要寫失蹤者的姓名、電話和座標</b>。', side: 'bottom' },
       { keep: true, el: '[data-fld="meetPlace"]', title: '集合時間和地點', text: '地點寫停車場、路標或里程。要給精確位置，就把<b>集合地點</b>的 Google 地圖網址貼在下一格，不要貼失蹤者的位置。' },
       { keep: true, el: '[data-fld="groups"]', title: '各組需要幾人', text: '填現場、後勤、空拍各要幾人，不需要的填 0。後面可以寫這一組要做什麼。' },
       { keep: true, el: '[data-fld="info"]', title: '給大家的說明', text: '要帶的裝備、有沒有訊號、外地來的人住哪裡，都寫在這裡，也會寫進 LINE 通知。App 會先寫好常用的，可以改或刪掉。', side: 'top' },

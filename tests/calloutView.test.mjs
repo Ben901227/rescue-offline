@@ -170,3 +170,14 @@ test('能不能申請換組：只有已核准的後勤，而且這次有需要�
 test('已核准的人，修改還在手機時要說原本的核准不受影響', () => {
   assert.match(signupState(s('p1', { status: 'approved', approvedDates: D }), notice, { at: 'x' }).text, /原本核准的不變/);
 });
+
+test('第幾梯自動帶入：新召集和空白的草稿帶入順序；填過的、已發送的不動', async () => {
+  const { withBatch } = await import('../js/lib/calloutView.js');
+  const c = { id: 'c1', meta: { name: '示範山' } };
+  assert.equal(newNotice(c, D[0]).batch, '第一梯');
+  assert.deepEqual(['c1', 'c1.2', 'c1.3'].map((id) => withBatch({ id, status: 'draft', batch: ' ' }).batch), ['第一梯', '第二梯', '第三梯']);
+  assert.equal(withBatch({ id: 'c1', status: 'draft', batch: '先遣' }).batch, '先遣');
+  for (const status of ['open', 'ended']) assert.equal(withBatch({ id: 'c1', status, batch: '' }).batch, ''); // 補了會被當成有修改
+  // 案名已經寫了第一梯，就不再帶一次，通知才不會重複
+  assert.equal(newNotice({ ...c, meta: { name: '示範山第一梯' } }, D[0]).batch, '');
+});

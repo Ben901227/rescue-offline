@@ -7,7 +7,7 @@ import { getPerson, listPeople } from '../people.js';
 import { isInsured, submitSignup, pendingSignups, dropSignup } from '../insurance.js';
 import * as co from '../callout.js';
 import { caseOf, isTripId, tripNo, tripName, needsCover, wantedGroup, GROUPS, isMapUrl, mapUrlOf, noticeErrors, signupErrors, needsNewSignature, canSelfCancel, seat, shownStatus, lineText, dateRange, periodText } from '../lib/callout.js';
-import { dayText, daysText, meetText, leakErrors, newNotice, nextTrip, followNotice, leaderNames, subjectNames, joinBlock, signupState, isActive, hasRequest, canSwap, boardNotices } from '../lib/calloutView.js';
+import { dayText, daysText, meetText, leakErrors, newNotice, nextTrip, followNotice, withBatch, leaderNames, subjectNames, joinBlock, signupState, isActive, hasRequest, canSwap, boardNotices } from '../lib/calloutView.js';
 import { isClosed } from '../lib/caseAccess.js';
 import { CATEGORIES, cohortText, peopleRows, todayTW } from '../lib/roster.js';
 import { askSignature } from './insurance.js';
@@ -490,7 +490,7 @@ async function openEditor(p, app) {
   let cap = kept?.cap ?? main?.capDays; // 打開時第一梯的補貼上限，用來分辨是不是這次改的
   const changed = kept && (late?.saved ? late.rev : kept.base?.rev ?? null) !== (notice?.rev ?? null); // 填到一半時，別人存了別的內容
   const names = leaderNames(c);
-  const v = { ...(kept?.values || notice || (later ? followNotice(co.withShared(trips.filter((n) => n.status !== 'draft').at(-1), main), id, todayTW()) : newNotice(c, todayTW()))), leaderNames: names.length ? names : notice?.leaderNames || [] };
+  const v = { ...(kept?.values || (notice && withBatch(notice)) || (later ? followNotice(co.withShared(trips.filter((n) => n.status !== 'draft').at(-1), main), id, todayTW()) : newNotice(c, todayTW()))), leaderNames: names.length ? names : notice?.leaderNames || [] };
   const audience = new Set(v.drill ? v.audience : []);
   let dirty = !!kept;
   const closed = isClosed(c);
@@ -506,7 +506,7 @@ async function openEditor(p, app) {
     <form id="noForm" class="stack" novalidate>
       <section class="card"><h2>任務</h2>
         ${fld('title', '案名', text('title', 60), '隊員會看到這個名稱，不要寫失蹤者的姓名')}
-        ${fld('batch', later ? '第幾梯' : '第幾梯（可不填）', text('batch', 20), later ? `不填就是「${tripName({ id })}」` : '例如「第一梯」。之後要再開一梯，請在召集頁按「再開一梯」')}
+        ${fld('batch', later ? '第幾梯' : '第幾梯（可不填）', text('batch', 20), v.batch === tripName({ id }) && !sent ? '已自動填好，可以改' : later ? `不填就是「${tripName({ id })}」` : '例如「第一梯」')}
         ${fld('area', '大概地區', text('area', 60), '例如「花蓮秀林山區」，不要寫精確座標')}
         ${fld('category', '類別', `<select id="f-category" ${later ? 'disabled' : ''}><option value="">請選擇</option>${['mission', 'official'].map((k) => `<option value="${k}" ${v.category === k ? 'selected' : ''}>${CATEGORIES[k]}</option>`).join('')}</select>`, later ? '和第一梯相同，要改請到第一梯改' : '')}
         ${fld('startDate', '開始日期', `<input type="date" id="f-startDate" value="${esc(v.startDate)}">`)}

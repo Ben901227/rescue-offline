@@ -34,12 +34,17 @@ export const subjectNames = (c) => [c?.subject?.name, c?.subject?.nickname];
 export const leaderNames = (c) => (c?.aclLeaders || []).map((id) => c.aclNames?.[id]).filter(Boolean);
 // 「給大家的說明」先帶入的內容，帶隊官可以改或刪掉。會貼到 LINE，不能有真實案件的內容
 export const DEFAULT_INFO = '請自備個人裝備、頭燈、糧食和飲水。\n山區可能沒有訊號，出發前請先下載離線地圖。\n有問題請聯絡帶隊官。';
+// 「第幾梯」空白時照順序帶入，帶隊官可以改。已經發送的不補，不然會被當成有修改；案名已經寫了就不再寫一次
+export function withBatch(n) {
+  const name = tripName({ id: n.id });
+  return (n.status && n.status !== 'draft') || squash(n.batch) || squash(n.title).includes(name) ? n : { ...n, batch: name };
+}
 // 還沒有召集時，表單先帶入的內容
 export function newNotice(c, today) {
-  const title = c?.meta?.name || '';
+  const name = c?.meta?.name || '';
+  const title = leakErrors({ title: name }, subjectNames(c)).title ? '' : name.slice(0, 60);
   return {
-    title: leakErrors({ title }, subjectNames(c)).title ? '' : title.slice(0, 60),
-    batch: '', info: DEFAULT_INFO, area: '', meetAt: '', meetPlace: '', startDate: today, endDate: today, category: '', capDays: null,
+    title, batch: withBatch({ id: c?.id || '', title }).batch || '', info: DEFAULT_INFO, area: '', meetAt: '', meetPlace: '', startDate: today, endDate: today, category: '', capDays: null,
     groups: Object.fromEntries(Object.keys(GROUPS).map((g) => [g, { need: 0, note: '' }])),
     leaderNames: leaderNames(c), audience: ['all'], drill: false, whole: true,
   };
