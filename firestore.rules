@@ -653,7 +653,8 @@ service cloud.firestore {
       allow create, update: if (isStaff() || (isMe(pid) && filled(request.resource.data))) && !isGuest(pid) && active(request.resource.data)
         && copied(request.resource.data, getAfter(privatePath(pid)).data);
       allow create, update: if isGuest(pid) && leads(caseId) && active(request.resource.data) && okGuestContact(request.resource.data);
-      allow delete: if isAdmin() || ((isMe(pid) || leads(caseId)) && !existsAfter(teamPath(caseId, pid)) && !active(resource.data));
+      // 一個案件一份、每一梯共用。規則查不到這個人還報了哪幾梯，所以取消報名時留著，刪案件時才由管理員清掉
+      allow delete: if isAdmin();
     }
 
     // 補貼單價：發送召集時由幹部從設定抄一份，之後調整設定不影響舊案件。一般隊員與記錄人看不到

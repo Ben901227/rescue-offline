@@ -211,7 +211,18 @@ test('名單與聯絡資料：報名還有效時，帶隊官和本人都不能�
   await k.seed((db) => updateDoc(ref(db, S('p4')), { status: 'removed' }));
   for (const col of ['team', 'contacts']) await no('other', [['delete', `cases/c1/${col}/p4`]]);
   await ok('leader', [['delete', 'cases/c1/team/p4']]);
-  await ok('fresh', [['delete', 'cases/c1/contacts/p4']]);
+  // 聯絡資料跟著案件留著，只有管理員刪案件時才清
+  for (const n of ['fresh', 'leader', 'staff']) await no(n, [['delete', 'cases/c1/contacts/p4']]);
+  await ok('admin', [['delete', 'cases/c1/contacts/p4']]);
+});
+
+test('聯絡資料一個案件一份：寫的是已取消的那一梯時，另一梯還在等審核或已核准，本人和帶隊官都刪不掉', async () => {
+  for (const status of ['pending', 'approved']) for (const [here, other] of [['p4', 'p4.2'], ['p4.2', 'p4']]) {
+    const tripOf = (id) => (id === 'p4' ? {} : { trip: 'c1.2' });
+    await k.reset();
+    await k.put({ [S(here)]: signupDoc('fresh', 'p4', { status: 'cancelled' }), [S(other)]: signupDoc('fresh', 'p4', { status, approvedDates: status === 'approved' ? DATES : [] }), 'cases/c1/contacts/p4': { ...contactDoc('p4'), ...tripOf(here) } });
+    for (const n of ['fresh', 'leader']) await no(n, [['delete', 'cases/c1/contacts/p4']]);
+  }
 });
 
 // ---------- 聯絡資料 ----------
