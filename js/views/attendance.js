@@ -43,6 +43,7 @@ export function overlay(r, edits = {}) {
   return { ...r, actual, days, points: r.guest ? 0 : days * RATES.mission, missing: r.missing?.filter((d) => !actual[d]), dirty: true };
 }
 const unsaved = (r) => !r.clash && (r.dirty || !r.recorded);
+const dayGroups = (a) => Object.keys(a).sort().map((d) => `${dayText(d)}${a[d] ? GROUPS[a[d]] : '沒到'}`).join('、') || '都沒到';
 // 選要留哪一份時，兩邊各記了什麼
 export const clashText = ({ dates, mine, theirs }) => {
   const list = (a) => dates.map((d) => `<span>${dayText(d)}${a[d] ? GROUPS[a[d]] : '沒到'}</span>`).join('、');
@@ -73,7 +74,7 @@ export function cardHtml(r, v) {
   return `<article class="card att" data-pid="${esc(r.id)}"><div class="att-head">${headHtml(r, v)}</div>
     <details class="fold" ${r.open ? 'open' : ''}><summary><b>哪幾天到、在哪一組</b></summary><div class="fold-body att-days">${v.dates.map(choice).join('') || '<p class="muted">召集的日子還沒到。</p>'}</div></details>
     <div class="btn-row att-act">${actHtml(r, v)}</div>
-    <div class="att-msg" aria-live="polite">${r.error ? `<p class="banner err" role="alert">${esc(r.error)}</p>` : ''}${r.failed ? `<div class="banner err" role="alert"><span>離線記的出勤沒有存進去。${esc(r.failed)}</span></div><button type="button" class="btn" data-drop>知道了</button>` : ''}</div></article>`;
+    <div class="att-msg" aria-live="polite">${r.error && !r.failed ? `<p class="banner err" role="alert">${esc(r.error)}</p>` : ''}${r.failed ? `<div class="banner err" role="alert"><span>${esc(r.failed)}${r.lost ? `<br>你記的是：${dayGroups(r.lost)}` : ''}</span></div><button type="button" class="btn" style="margin-top:8px" data-drop>知道了</button>` : ''}</div></article>`;
 }
 
 export function summaryHtml(rows, v) {
@@ -308,7 +309,7 @@ export async function render(el, app) {
     if (b.matches('[data-save]')) return save(b, [r]);
     if (b.matches('[data-final]')) return finalize(b, [r]);
     if (b.matches('[data-clash]')) return choose(b, r);
-    if (b.matches('[data-drop]')) return run(b, '清除中…', () => dropServed(id, r.id));
+    if (b.matches('[data-drop]')) return delete errors[r.id], run(b, '清除中…', () => dropServed(id, r.id));
     if (b.id === 'attSaveAll') {
       const todo = list().filter(unsaved);
       if (await confirmBox(`把這 ${todo.length} 人的出勤都記成畫面上的日子？還沒記過的人，會照核准的日子記。`, { ok: '確認出勤' }) && alive()) await save(b, todo);

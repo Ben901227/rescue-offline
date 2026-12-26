@@ -210,3 +210,110 @@ test('舊帳號留下的超過 30 天就刪掉', async () => {
   assert.equal(await waiting(), 0);
   assert.ok(net);
 });
+
+test('一次存很多人而訊號很差：全部先留在手機，一起等，不是一個等完才存下一個', async (t) => {
+  const pids = Array.from({ length: 20 }, (_, i) => `q${i}`);
+  for (const p of pids) served({}, null, p);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  txn.beforeRead = () => new Promise(() => {});
+  const all = Promise.all(pids.map((p) => att.setActual('c1', p, on('field', D1), { was: {} })));
+  for (let i = 0; i < 200; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(await waiting(), 20);
+  t.mock.timers.tick(15000);
+  assert.deepEqual([...new Set(await all)], ['queued']);
+});
+
+test('補送卡住時又改了同一個人：新的馬上存在手機，最後送出的是新的', async () => {
+  offline();
+  await att.setActual('c1', 'p1', on('field', D1), { was: {} });
+  navigator.onLine = true;
+  let go;
+  txn.afterCommit = () => new Promise((res) => (go = res));
+  const flush = att.flushServed();
+  for (let i = 0; !go && i < 1000; i++) await new Promise((r) => setImmediate(r));
+  const save = att.setActual('c1', 'p1', on('support', D1), { was: on('field', D1), recorded: true });
+  for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r));
+  const key = (await db.keys('kv')).find((k) => String(k).startsWith('servedOutbox:'));
+  assert.equal((await kv.get(key)).all[D1], 'support');
+  txn.afterCommit = null;
+  go();
+  assert.equal(await save, 'sent');
+  await flush;
+  assert.deepEqual([now().actual, await waiting()], [on('support', D1), 0]);
+});
+
+test('另一個視窗存了新的：這裡送完舊的，不能把新的刪掉', async () => {
+  const { flushServed, setActual } = await import('../js/attendance.js');
+  const other = await import('../js/servedOutbox.js?window2');
+  offline();
+  await setActual('c1', 'p1', on('field', D1), { was: {} });
+  navigator.onLine = true;
+  let go;
+  txn.afterCommit = () => new Promise((res) => (go = res));
+  const flush = flushServed();
+  for (let i = 0; !go && i < 1000; i++) await new Promise((r) => setImmediate(r));
+  offline();
+  assert.equal(await other.saveServed('c1', 'p1', on('support', D1), on('field', D1), true), 'queued');
+  txn.afterCommit = null;
+  go();
+  await flush;
+  assert.equal(await waiting(), 1);
+  await online();
+  assert.deepEqual([now().actual, await waiting()], [on('support', D1), 0]);
+});
+
+test('存的前一刻剛發現衝突：這次改的也要留著，不能不見', async () => {
+  offline();
+  await att.setActual('c1', 'p1', on('field', D1), { was: {} });
+  served(on('support', D1), OTHER);
+  await online();
+  assert.equal(await att.setActual('c1', 'p1', on('field', D1, D2), { was: on('field', D1), recorded: true }), 'conflict');
+  assert.deepEqual((await att.clashOf('c1', 'p1')).mine, on('field', D1, D2));
+});
+
+test('有衝突的後來被雲端拒絕：寫出原因和記了什麼，之後可以重新存', async () => {
+  offline();
+  await att.setActual('c1', 'p1', on('field', D1), { was: {} });
+  served(on('support', D1), OTHER);
+  await online();
+  rules.write = (path) => !path.includes('served');
+  await assert.rejects(att.resolveServed('c1', 'p1', 'mine'), /沒有權限/);
+  let r = await row();
+  assert.deepEqual([r.clash, r.lost], [false, on('field', D1)]);
+  assert.match(r.failed, /沒有權限/);
+  rules.write = null;
+  assert.equal(await att.setActual('c1', 'p1', on('drone', D1), { was: r.was, recorded: true }), 'sent');
+  assert.equal((r = await row()).failed, null);
+  assert.deepEqual(now().actual, on('drone', D1));
+});
+
+test('送到一半 App 被關掉、其實有送達：再打開改，不會說是別人記的', async () => {
+  txn.afterCommit = () => new Promise(() => {}); // 之後就沒有回音，像 App 被關掉
+  att.setActual('c1', 'p1', on('field', D1), { was: {} });
+  await wait();
+  txn.afterCommit = null;
+  const again = await import('../js/servedOutbox.js?restart');
+  offline();
+  await again.saveServed('c1', 'p1', on('field', D1, D2), on('field', D1), true);
+  navigator.onLine = true;
+  await again.flushServed();
+  assert.deepEqual([now().actual, await waiting()], [on('field', D1, D2), 0]);
+});
+
+test('改了又改回來：等於沒有改，別人後來改那天也不用選', async () => {
+  served(on('field', D1), OTHER);
+  offline();
+  await att.setActual('c1', 'p1', on('drone', D1), { was: on('field', D1), recorded: true });
+  await att.setActual('c1', 'p1', on('field', D1), { was: on('drone', D1), recorded: true });
+  assert.equal(await waiting(), 0);
+  served(on('support', D1), OTHER);
+  await online();
+  assert.deepEqual([now().actual, (await row()).clash], [on('support', D1), false]);
+});
+
+test('登入還沒恢復時不清理：自己放很久的不能當成別人的刪掉', async () => {
+  await kv.set(`servedOutbox:${ME}~c1~p1`, { uid: ME, id: 'x', caseId: 'c1', pid: 'p1', at: '2026-01-01T00:00:00.000Z', first: true, all: on('field', D1), days: {}, past: [], by: ME });
+  cloud.auth.currentUser = null;
+  await att.flushServed();
+  assert.equal(await waiting(), 1);
+});

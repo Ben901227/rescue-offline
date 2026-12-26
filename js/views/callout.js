@@ -298,7 +298,7 @@ function openDetail(p, app) {
     const dates = dateRange(n.startDate, n.endDate).filter((x) => n.whole || x >= todayTW() || now.dates.includes(x));
     if (!dates.length) return box(`${status}<p>召集期間已經過了，不能報名。</p>`);
     return box(`${isActive(s) ? '' : status}<form id="coForm" novalidate>
-      ${groupField(groupsOf(n, now.group), now.group, { label: '1. 選組別', fixed: approved.length > 0 && !canSwap(s, n) })}${canSwap(s, n) ? '<p class="small">換組要帶隊官核准，核准前仍是後勤。</p>' : ''}
+      ${groupField([...new Map([...groupsOf(n, now.group), ...(isActive(s) ? groupsOf(n, s.group) : [])].map((x) => [x.g, x])).values()], now.group, { label: '1. 選組別', fixed: approved.length > 0 && !canSwap(s, n) })}${canSwap(s, n) ? '<p class="small">換組要帶隊官核准，核准前仍是後勤。</p>' : ''}
       ${n.whole ? wholeField(n, dates) : datesField(dates, [...new Set([...now.dates, ...approved])], { label: '2. 選可以出勤的日期', locked: approved, hint: '可以只選其中幾天' })}
       <p class="small" style="margin-top:14px"><span id="coStep" role="status">${lastStep(now.group).text}</span><br>${approved.length ? '' : '名額已滿也可以報名，會列為候補。'}${d.insured === null && !navigator.onLine ? '現在離線，報名會先留在手機，連上網路後自動送出。' : ''}</p>
       <div class="form-msg" aria-live="polite">${d.failed ? errBox(d.failed) : ''}</div>
@@ -600,7 +600,7 @@ async function openEditor(p, app) {
     unsaved.delete(id);
     if (r.notified) sentChange.set(id, r.rev);
   };
-  const follow = async (what) => {
+  const follow = async () => {
     const turn = ++round;
     const say = (html) => (f.querySelector('.form-msg').innerHTML = html);
     say(`<p class="banner note" role="status">${co.UPDATE_UNSURE}</p>`);
@@ -617,10 +617,15 @@ async function openEditor(p, app) {
       } else if (!r.saved) {
         if (p.alive()) return say(errBox(new Error(`${NOT_SAVED}請再按一次「儲存修改」。`)));
         return toast(`${NOT_SAVED}內容還留著，請打開「修改召集」再存一次。`, 9000);
-      } else if (p.alive() && !co.sameNotice(values(), what)) { // 等的時候又改了別的
+      } else if (!p.alive() && unsaved.has(id) && !co.sameNotice(unsaved.get(id).values, r.next)) { // 等的時候又改了別的才離開：那些還沒存
+        const later = unsaved.get(id);
+        saved(r);
+        unsaved.set(id, { ...later, base: { ...r.next, rev: r.rev } });
+        return toast(`${lateText(r)}後來改的還沒有存，請打開「修改召集」再存一次。`, 9000);
+      } else if (p.alive() && !co.sameNotice(values(), r.next)) {
         saved(r);
         dirty = true;
-        base = { ...what, rev: r.rev };
+        base = { ...r.next, rev: r.rev };
         return say(`<p class="banner note" role="status">${lateText(r)}後來改的還沒有存，請再按一次「儲存修改」。</p>`);
       } else {
         saved(r);
@@ -628,7 +633,7 @@ async function openEditor(p, app) {
       }
     }
   };
-  if (late === 'unsure' && kept) follow(kept.values);
+  if (late === 'unsure' && kept) follow();
   $('#noSave').onclick = async (e) => {
     if (sent) return;
     const next = values();
@@ -654,7 +659,7 @@ async function openEditor(p, app) {
           throw err;
         });
       });
-      if (unsure) follow(next);
+      if (unsure) follow();
       if (ok) {
         saved(r);
         go(r.notified ? '已儲存，會通知已核准的人' : '已儲存，這次修改不會發通知');

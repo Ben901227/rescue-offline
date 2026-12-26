@@ -88,5 +88,6 @@ test('別人也記過：只能選要留哪一份，不能改、不能儲存、�
 });
 
 test('離線記的沒有存進去：寫出原因，可以按知道了', () => {
+  assert.match(text(cardHtml(row({ failed: "x", error: "x", lost: { [D1]: "field", "2026-11-02": null } }), lead)), /^(?!.*x.*x).*你記的是：11\/1（日）現場、11\/2（一）沒到/);
   assert.match(cardHtml(row({ failed: '沒有權限<b>' }), lead), /沒有權限&lt;b&gt;.*data-drop/);
 });

@@ -181,8 +181,9 @@ const clashText = (keys) => `別人剛改過：${keys.map((k) => LABEL[k]).join(
 // own：自己先前送出、當時沒收到回覆的內容。雲端現在和它一樣，就是自己改的，不算別人
 function changedFrom(latest, next, base, own = []) {
   const [now, was] = [pickNotice(latest), pickNotice(base || latest)];
-  const keys = Object.keys(next).filter((k) => !sameValue(next[k], was[k]) && !sameValue(next[k], now[k]));
-  const clash = keys.filter((k) => !sameValue(now[k], was[k]) && !own.some((o) => sameValue(o[k], now[k])));
+  const ours = (k) => !sameValue(now[k], was[k]) && own.some((o) => sameValue(o[k], now[k]));
+  const keys = Object.keys(next).filter((k) => !sameValue(next[k], now[k]) && (!sameValue(next[k], was[k]) || ours(k))); // 自己剛改的又改回來，也是這次的修改
+  const clash = keys.filter((k) => !sameValue(now[k], was[k]) && !ours(k));
   if (clash.length) throw fail(clashText(clash), 'clash');
   return Object.fromEntries(keys.map((k) => [k, next[k]]));
 }
@@ -272,16 +273,16 @@ export async function updateNotice(trip, input, { base = null } = {}) {
     // 內容已經是這樣，或只多改了別的：先前沒收到回覆的那次可能已經通知了，要照實說
     if (!out.notified && mine.tries.some((x) => x.notified && x.rev !== out.rev)) out = { ...out, ...(await landed(trip, mine.tries.filter((x) => x.notified))) };
   } catch (e) {
-    if (!e.unsure) {
-      if (!mine.settled) sentOut.delete(trip);
-      throw e;
-    }
+    if (!e.unsure && !mine.settled) sentOut.delete(trip);
+    // 這次沒送出去，但上一次還不知道結果：不能說沒有存
+    if (!e.unsure && !(mine.settled && NO_REPLY.includes(e.code))) throw e;
     mine.settled = Promise.all([mine.settled, e.settled]);
-    throw Object.assign(e, { message: UPDATE_UNSURE });
+    throw Object.assign(e, { message: UPDATE_UNSURE, unsure: true });
   }
   sentOut.delete(trip);
   return out.notified ? { notified: true, rev: out.rev } : { notified: false };
 }
+const NO_REPLY = ['offline', 'timeout', 'unavailable', 'aborted', 'failed-precondition', 'deadline-exceeded'];
 export const UPDATE_UNSURE = '訊號太弱，還不確定有沒有存好、有沒有發通知。App 會繼續確認，結果會寫在這裡。再按一次也不會重複通知。';
 // 送出去的召集修改，還沒確定結果的：梯次編號 → { by, tries: [{ rev, notified, diff, next }], settled }
 const sentOut = new Map();
@@ -295,10 +296,10 @@ async function landed(trip, tries) {
           if (e.code === 'permission-denied') return null; // 沒有這一筆時，規則也是拒絕
           throw e;
         });
-        if (job?.exists() && job.data().by === email()) return { saved: true, notified: true, rev: x.rev };
+        if (job?.exists() && job.data().by === email()) return { saved: true, notified: true, rev: x.rev, next: x.next };
       } else {
         const now = await getDocFromServer(at('notices', trip));
-        if (now.exists() && now.data().rev >= x.rev && Object.keys(x.diff).every((k) => sameValue(now.data()[k], x.diff[k]))) return { saved: true, notified: false, rev: x.rev };
+        if (now.exists() && now.data().rev >= x.rev && Object.keys(x.diff).every((k) => sameValue(now.data()[k], x.diff[k]))) return { saved: true, notified: false, rev: x.rev, next: x.next };
       }
     }
   } catch {
@@ -306,7 +307,7 @@ async function landed(trip, tries) {
   }
   return { saved: false, notified: false };
 }
-// 上次修改召集沒收到回覆，後來怎麼了。回傳 { saved, notified, rev }，rev 是那次存好的版本；沒有不確定的是 null；最多等 wait 毫秒，還是不知道就丟出 unsure
+// 上次修改召集沒收到回覆，後來怎麼了。回傳 { saved, notified, rev, next }，rev、next 是那次存好的版本和內容；沒有不確定的是 null；最多等 wait 毫秒，還是不知道就丟出 unsure
 export async function updateResult(trip, { wait = WAIT } = {}) {
   const mine = sentOut.get(trip);
   if (mine?.by !== email() || !mine.settled) return null;

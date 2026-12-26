@@ -76,8 +76,8 @@ export const boardNotices = (list, { today, closed = new Set(), mine = new Map()
 export const extraDates = (s) => (s.status === 'approved' ? s.dates.filter((d) => !s.approvedDates.includes(d)) : []);
 // 已核准的人另外提出、還沒審的：新日期，或後勤想換組
 export const hasRequest = (s) => s.status === 'approved' && (!!s.wantGroup || extraDates(s).length > 0);
-// 能不能申請換組：已核准的後勤，而且這次有需要現場或空拍
-export const canSwap = (s, notice) => s?.status === 'approved' && !needsCover(s.group) && Object.keys(GROUPS).some((g) => needsCover(g) && seat(notice, g).need > 0);
+// 能不能申請換組：已核准的後勤，而且這次有需要現場或空拍；已經申請的，名額改成 0 了也要能改回後勤
+export const canSwap = (s, notice) => s?.status === 'approved' && !needsCover(s.group) && (!!s.wantGroup || Object.keys(GROUPS).some((g) => needsCover(g) && seat(notice, g).need > 0));
 export const isActive = (s) => ['pending', 'approved'].includes(s?.status);
 
 // 審核頁的分區。等待的依報名時間（只是排列，不代表要先核准誰）；核准的裡面，有新日期或換組要審的在前

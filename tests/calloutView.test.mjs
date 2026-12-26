@@ -181,3 +181,9 @@ test('第幾梯自動帶入：新召集和空白的草稿帶入順序；填過�
   // 案名已經寫了第一梯，就不再帶一次，通知才不會重複
   assert.equal(newNotice({ ...c, meta: { name: '示範山第一梯' } }, D[0]).batch, '');
 });
+
+test('申請換組後名額被改成 0：仍然可以改回後勤', () => {
+  const n = { groups: { field: { need: 0 }, support: { need: 1 }, drone: { need: 0 } }, approved: {} };
+  assert.equal(canSwap({ status: 'approved', group: 'support', wantGroup: 'field' }, n), true);
+  assert.equal(canSwap({ status: 'approved', group: 'support' }, n), false);
+});

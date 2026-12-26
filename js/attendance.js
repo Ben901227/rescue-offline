@@ -36,14 +36,14 @@ export function attendanceRights(c) {
 // money 只有帶隊官以上才傳：{ rate, contact, allowance }；其他人的列裡沒有 pay。
 // state：new 還沒記錄、open 還沒核定、final 已核定、changed 核定後改過出勤或類別、pay 只有補貼要重算、guest 非搜救員
 // pay：{ days, amount, final }；還沒設定單價是 null；算不出來是 { error }
-// person：{ id, name, status: 'approved' 還在名單上 | 'left', plan: 核准的 { 日期: 組別 }, actual, actualBy, pending, clash: 別人也記過，還沒選, failed: 沒有存進去的原因 }
+// person：{ id, name, status: 'approved' 還在名單上 | 'left', plan: 核准的 { 日期: 組別 }, actual, actualBy, pending, clash: 別人也記過，還沒選, failed: 沒有存進去的原因, lost: 那次記的 { 日期: 組別 } }
 export function rowOf({ person: s, notice, attendance: a = null, points = null, money = null, today = todayTW() }) {
   const guest = isGuest(s.id);
   const recorded = !!s.actualBy;
   // 還沒記錄時先帶入核准的日子，還沒到的不帶
   const actual = recorded ? Object.fromEntries(servedDays(s.actual)) : Object.fromEntries(servedDays(s.plan).filter(([d]) => d <= today));
   const days = attendanceDays(actual);
-  const row = { id: s.id, name: s.name, plan: s.plan, status: s.status, guest, recorded, actual, was: Object.fromEntries(servedDays(s.actual)), days, pending: !!s.pending, clash: !!s.clash, failed: s.failed || null, missing: recorded && s.status === 'approved' ? Object.keys(s.plan).filter((d) => d <= today && !actual[d]).sort() : [], points: guest ? 0 : days * RATES.mission };
+  const row = { id: s.id, name: s.name, plan: s.plan, status: s.status, guest, recorded, actual, was: Object.fromEntries(servedDays(s.actual)), days, pending: !!s.pending, clash: !!s.clash, failed: s.failed || null, lost: s.lost || null, missing: recorded && s.status === 'approved' ? Object.keys(s.plan).filter((d) => d <= today && !actual[d]).sort() : [], points: guest ? 0 : days * RATES.mission };
   if (guest) return { ...row, state: 'guest' };
   if (!recorded) row.state = 'new';
   else if (!a) row.state = 'open';

@@ -283,7 +283,8 @@ test('更新召集逾時但其實寫好了：說不確定；之後查得到真�
   assert.match(e.message, /還不確定.*通知/);
   const result = co.updateResult('c1');
   arrive();
-  assert.deepEqual(await result, { saved: true, notified: true, rev: 5 });
+  const { next, ...r } = await result;
+  assert.deepEqual([r, next.meetPlace], [{ saved: true, notified: true, rev: 5 }, MOVED.meetPlace]);
   assert.equal(await co.updateResult('c1'), null); // 問過就清掉
 });
 
@@ -369,7 +370,7 @@ test('只改不通知的欄位時逾時：結果是已儲存、沒有通知', as
   loseReply();
   await timeOut(t, () => co.updateNotice('c1', { ...N, area: '虛構溪谷' }));
   txn.afterCommit = null;
-  assert.deepEqual(await co.updateResult('c1', { wait: 0 }), { saved: true, notified: false, rev: 5 });
+  assert.deepEqual((({ next, ...r }) => r)(await co.updateResult('c1', { wait: 0 })), { saved: true, notified: false, rev: 5 });
 });
 
 test('讀不到雲端時還是不確定，之後可以再問', async (t) => {
@@ -381,5 +382,36 @@ test('讀不到雲端時還是不確定，之後可以再問', async (t) => {
   remote.read = async () => { throw Object.assign(new Error('x'), { code: 'unavailable' }); };
   await assert.rejects(co.updateResult('c1'), { unsure: true });
   remote.read = read;
-  assert.deepEqual(await co.updateResult('c1'), { saved: true, notified: true, rev: 5 });
+  assert.deepEqual((({ next, ...r }) => r)(await co.updateResult('c1')), { saved: true, notified: true, rev: 5 });
+});
+
+const lost = () => (txn.afterCommit = () => { throw Object.assign(new Error('x'), { code: 'unavailable' }); });
+
+test('不確定有沒有存好時又改回原本的：要真的改回去，並再通知一次', async () => {
+  for (const [change, notified] of [[{ meetPlace: '虛構車站' }, true], [{ area: '虛構溪谷' }, false]]) {
+    open();
+    const base = get();
+    lost();
+    await assert.rejects(co.updateNotice('c1', { ...N, ...change }, { base }), { unsure: true });
+    txn.afterCommit = null;
+    const r = await co.updateNotice('c1', N, { base });
+    const [k] = Object.keys(change);
+    assert.deepEqual([get()[k], r.notified], [N[k], notified], k);
+  }
+});
+
+test('第一次其實有存好，第二次連不上：仍然說不確定，之後查得到第一次的結果', async () => {
+  open();
+  const base = get();
+  lost();
+  await assert.rejects(co.updateNotice('c1', { ...N, meetPlace: '虛構車站' }, { base }), { unsure: true });
+  txn.afterCommit = null;
+  txn.beforeRead = () => { throw Object.assign(new Error('x'), { code: 'unavailable' }); };
+  await assert.rejects(co.updateNotice('c1', { ...N, meetPlace: '虛構車站', area: '虛構溪谷' }, { base }), { unsure: true });
+  navigator.onLine = false;
+  await assert.rejects(co.updateNotice('c1', { ...N, meetPlace: '虛構車站', area: '虛構溪谷' }, { base }), { unsure: true });
+  navigator.onLine = true;
+  txn.beforeRead = null;
+  const r = await co.updateResult('c1');
+  assert.deepEqual([r.saved, r.notified, r.next.area, r.next.meetPlace], [true, true, N.area, '虛構車站']);
 });
