@@ -424,7 +424,7 @@ export async function render(el, app) {
   // iPhone 點按鈕時，正在打字的欄位不一定會失焦。在任何按鈕、分頁處理點擊之前先把座標讀進草稿，免得重畫或換頁時不見
   if (token === renderToken) {
     const onTap = (e) => {
-      const typed = coordInputs().filter((t) => t !== e.target && t.value !== t.defaultValue && t.value !== badText(t));
+      const typed = coordInputs().filter((t) => t !== e.target && t.value !== (badText(t) ?? t.defaultValue));
       if (!typed.length) return;
       typed.forEach(readCoord);
       saveDraft();
@@ -562,8 +562,11 @@ export async function render(el, app) {
     if (b.id === 'restore') {
       const from = { draft: savedDraft.data, base: savedDraft.base, current: original, norm };
       let restored = restoreDraft(from);
-      if (restored.conflicts.length) {
-        const keep = await draftConflictBox(fieldLabels(restored.conflicts));
+      const conflict = restored.conflicts.length > 0;
+      const keep = conflict ? await draftConflictBox(fieldLabels(restored.conflicts)) : null;
+      // 按還原之前打的字可能已經存成草稿，把舊草稿放回去；不然還原後直接離開，舊草稿就找不回來
+      await kv.set(DRAFT_KEY, savedDraft);
+      if (conflict) {
         if (!keep) return;
         restored = restoreDraft({ ...from, keepPhone: keep === 'theirs' });
       }
