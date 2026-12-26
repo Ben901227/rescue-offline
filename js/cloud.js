@@ -1495,7 +1495,7 @@ export async function saveAndUpload(c, routeChange, { base, norm, ask = conflict
     while (changes.length) {
       const read = await readLatest(ref);
       if (read === null) return { uploaded: false, blocked: true, reason: DELETED };
-      if (!read && mustRead) return { uploaded: false, blocked: true, reason: RESTORE_ONLINE };
+      if (!read && mustRead) return { uploaded: false, blocked: true, reason: typeof mustRead === 'string' ? mustRead : RESTORE_ONLINE }; // 可以給自己的說明
       latest = read || latest; // 這次沒讀到就用上次讀到的，不要當成對方沒改
       const plan = planSave({ base: was || (latest ? null : {}), next: c, current: latest || known, norm });
       changes = plan.changes;
