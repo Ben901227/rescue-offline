@@ -257,12 +257,17 @@ function copyOf(c) {
   if (c._sync?.from === 'cloud' || /-phone(-[a-z0-9]+)?$/.test(c.id)) return c._sync?.root || 'cases';
   return null;
 }
+// 清過幾次手機上的雲端資料。儲存要等雲端回應，等待期間清過的話就不能再把案件寫回手機（見 saveAndUpload）
+let clears = 0;
 // 被移出名單（或改成學員）時清掉上面那些。自己新增、沒上過雲端的案件不動。root 不給＝正式和練習都清。
 // 確定是同一個帳號才清：不知道是誰下載的（舊版留下的）可能只是選錯帳號，而這可能是唯一一份修改。回傳清了幾個
 async function clearCopies(mail, root) {
   if (!mail || (await kv.get(OWNER)) !== mail) return 0;
-  const gone = (await local.all('cases')).filter((c) => copyOf(c) && (!root || copyOf(c) === root)).map((c) => c.id);
-  const what = { ids: gone, root };
+  const all = await local.all('cases');
+  const gone = all.filter((c) => copyOf(c) && (!root || copyOf(c) === root)).map((c) => c.id);
+  const mirrored = all.filter((c) => c._sync?.source === 'cloud' && (!root || (c._sync.root || 'cases') === root)).map((c) => c.id);
+  if (gone.length) clears++;
+  const what = { ids: [...gone, ...mirrored], root, known: all.map((c) => c.id) };
   window.dispatchEvent(new CustomEvent('drafts-revoked', { detail: what })); // 編輯頁開著的話先停下來，才不會把清掉的草稿寫回去
   for (const id of gone) await Promise.all([local.delete('cases', id), local.deleteByCase('tracks', id), local.deleteByCase('points', id)]);
   for (const key of DRAFT_KEYS) if (draftRevoked(await kv.get(key), what)) await kv.del(key); // 編輯頁沒存完的草稿
@@ -277,6 +282,7 @@ async function recordOwner(me, root) {
 
 // 移除本機所有雲端案件，並清掉 Firestore 離線快取（被移出名單或登出時）
 async function wipeCloudData(reason) {
+  clears++;
   await clearMirror();
   for (const k of await local.keys('kv')) if (/^(stash|practiceStash|carry|hidden):/.test(k)) await kv.del(k);
   stash.clear();
@@ -971,6 +977,14 @@ async function gone(e, ref) {
 // 還沒上過雲端的案件，第一次上傳會連同路線整份寫上去。
 // 回傳 blocked: true 代表沒有存，畫面要留在原地
 export async function saveAndUpload(c, routeChange, { base, norm, ask = conflictBox } = {}) {
+  const before = clears;
+  const LOST = { uploaded: false, blocked: true, reason: '儲存時帳號的登入或權限有變動，這次沒有存進去' };
+  // 存回手機。等待期間雲端資料被清掉（失去權限、登出）就不寫，回傳 false
+  const keep = async (rec) => {
+    if (clears !== before) return false;
+    await local.put('cases', rec);
+    return true;
+  };
   let prev = (await local.get('cases', c.id)) || {};
   c = freshenRoutes(c, prev);
   // 還沒上過雲端的案件（只在這支手機、或舊版 Drive 來的）一律整份上傳
@@ -985,12 +999,12 @@ export async function saveAndUpload(c, routeChange, { base, norm, ask = conflict
   const mine = { ...(partial ? applyChanges(prev, planSave({ base: from, next: c, current: prev, norm }).changes) : c), routes: routePlan().routes };
   const onPhone = { ...mine, _sync: prev._sync, _localEdit: true, ...(fromCloud ? { _base: prev._localEdit ? prev._base : stripLocal(prev) } : {}) };
   if (!state.user) {
-    await local.put('cases', onPhone);
+    if (!(await keep(onPhone))) return LOST;
     return { uploaded: false, reason: '尚未登入，只存在這支手機。登入後請重新儲存' };
   }
   // 角色還沒讀到前不知道該寫正式還是練習資料，先只存手機
   if (!state.role) {
-    await local.put('cases', onPhone);
+    if (!(await keep(onPhone))) return LOST;
     return { uploaded: false, reason: '還在確認帳號權限，已存在手機。連上雲端後請再儲存一次' };
   }
   const errors = validateCase(c);
@@ -998,14 +1012,14 @@ export async function saveAndUpload(c, routeChange, { base, norm, ask = conflict
   // 開頁時還在雲端、現在手機上已經沒有，或改成只在這支手機：編輯期間被刪除了，不要整份傳回去
   if (prev._sync?.source !== 'cloud' && base?._sync?.source === 'cloud') return { uploaded: false, blocked: true, reason: DELETED };
   if (HELD) {
-    await local.put('cases', { ...onPhone, updatedAt: new Date().toISOString(), updatedBy: email() });
+    if (!(await keep({ ...onPhone, updatedAt: new Date().toISOString(), updatedBy: email() }))) return LOST;
     return { uploaded: false, reason: '雲端已更換，先存在這支手機。連上網路、切換並重新登入後會核對' };
   }
   // 剛換雲端、這個案件還沒從新雲端讀到：先存手機並更新備份，核對時才不會用舊的蓋掉
   const unread = casesRoot() === 'cases' && prev._sync?.source === 'cloud' && (prev._sync.root || 'cases') === 'cases' && !caseCache.get(c.id)?.data;
   if (unread && (await notChecked())) {
     const kept = { ...onPhone, updatedAt: new Date().toISOString(), updatedBy: email() };
-    await local.put('cases', kept);
+    if (!(await keep(kept))) return LOST;
     await restash(kept);
     stash.add(c.id);
     return { uploaded: false, reason: '還在和新雲端核對，先存在這支手機。核對後如果和雲端不同，會另存一份' };
@@ -1015,7 +1029,7 @@ export async function saveAndUpload(c, routeChange, { base, norm, ask = conflict
   const root = casesRoot();
   // （練習案件另存的版本有記 root，可以再傳回練習資料）
   if ((root === PRACTICE_ROOT && prev.id && prev._sync?.source !== 'cloud' && prev._sync?.root !== root) || (prev._sync?.root && prev._sync.root !== root)) {
-    await local.put('cases', { ...mine, _sync: prev._sync });
+    if (!(await keep({ ...mine, _sync: prev._sync }))) return LOST;
     return { uploaded: false, reason: root === PRACTICE_ROOT ? '這是手機上的正式案件，練習模式下不會上傳。請先關掉練習模式再儲存' : '這是練習資料的案件，不會上傳到正式案件' };
   }
   const ref = doc(fs, root, c.id);
@@ -1049,6 +1063,7 @@ export async function saveAndUpload(c, routeChange, { base, norm, ask = conflict
       if (!answer) return { uploaded: false, blocked: true, reason: '還沒儲存，你填的內容還在這一頁' };
       asked = plan.seen;
     }
+    if (clears !== before) return LOST; // 還沒送出就先停
     if (changes.length) {
       const fields = changes.flatMap(({ path, value }) => [new FieldPath(...path), value === undefined ? deleteField() : encode(value)]);
       writes.push(updateDoc(ref, ...fields, 'updatedAt', stamp.updatedAt, 'updatedBy', stamp.updatedBy));
@@ -1057,11 +1072,13 @@ export async function saveAndUpload(c, routeChange, { base, norm, ask = conflict
     const newest = latest && String(latest.updatedAt || '') >= String(prev.updatedAt || '') ? latest : baseOf(prev) || c;
     body = stripLocal(applyChanges(newest, changes));
   }
+  if (clears !== before) return LOST;
   const plan = routePlan();
   for (const r of plan.write) writes.push(setDoc(doc(fs, root, c.id, 'routes', r.id), encode({ ...r, created: r.created || new Date().toISOString(), by: r.by || email() })));
   for (const id of plan.remove) writes.push(deleteDoc(doc(fs, root, c.id, 'routes', id)));
 
-  await local.put('cases', { ...body, routes: plan.routes, _sync: { source: 'cloud', root, updatedAt: fromCloud ? prev._sync.updatedAt : null, stamp: prev._sync?.stamp, loaded: prev._sync?.source === 'cloud' ? prev._sync.loaded : ALL_LOADED } });
+  const saved = await keep({ ...body, routes: plan.routes, _sync: { source: 'cloud', root, updatedAt: fromCloud ? prev._sync.updatedAt : null, stamp: prev._sync?.stamp, loaded: prev._sync?.source === 'cloud' ? prev._sync.loaded : ALL_LOADED } });
+  if (!saved) return LOST;
   const name = c.meta?.name || c.id;
   if (!writes.length) return { uploaded: true, keptTheirs };
   // 離線時 Firestore 會排隊，不等伺服器回應
