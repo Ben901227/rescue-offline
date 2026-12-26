@@ -6,8 +6,8 @@ import { state as cloud, caps, isStaff, isTrainee, email, inPractice, onChange, 
 import { getPerson, listPeople } from '../people.js';
 import { isInsured, submitSignup, pendingSignups, dropSignup } from '../insurance.js';
 import * as co from '../callout.js';
-import { caseOf, isTripId, tripNo, tripName, needsCover, GROUPS, isMapUrl, mapUrlOf, noticeErrors, signupErrors, needsNewSignature, canSelfCancel, seat, shownStatus, lineText, dateRange, periodText } from '../lib/callout.js';
-import { dayText, daysText, meetText, leakErrors, newNotice, nextTrip, followNotice, leaderNames, subjectNames, joinBlock, signupState, isActive, boardNotices } from '../lib/calloutView.js';
+import { caseOf, isTripId, tripNo, tripName, needsCover, wantedGroup, GROUPS, isMapUrl, mapUrlOf, noticeErrors, signupErrors, needsNewSignature, canSelfCancel, seat, shownStatus, lineText, dateRange, periodText } from '../lib/callout.js';
+import { dayText, daysText, meetText, leakErrors, newNotice, nextTrip, followNotice, leaderNames, subjectNames, joinBlock, signupState, isActive, hasRequest, canSwap, boardNotices } from '../lib/calloutView.js';
 import { isClosed } from '../lib/caseAccess.js';
 import { CATEGORIES, cohortText, peopleRows, todayTW } from '../lib/roster.js';
 import { askSignature } from './insurance.js';
@@ -283,8 +283,10 @@ function openDetail(p, app) {
       ${d.queued ? `<div class="btn-row" style="margin-top:12px"><button type="button" class="btn" data-act="drop">${d.queued.error ? '知道了' : '不送了'}</button></div>` : ''}` : '';
     if (d.queued) return box(status);
     if (isActive(s) && !editing) {
-      const canEdit = open && !(n.whole && s.status === 'approved' && s.dates.length === dateRange(n.startDate, n.endDate).length); // 全程都報了就沒有日期可以加
-      return box(`${status}<div class="btn-row" style="margin-top:12px">${canEdit ? `<button type="button" class="btn" id="coEdit" data-act="edit">${s.status === 'approved' ? '增加日期' : n.whole ? '改組別' : '改組別或日期'}</button>` : ''}
+      const swap = open && canSwap(s, n);
+      const more = open && s.dates.length < dateRange(n.startDate, n.endDate).length; // 全程都報了就沒有日期可以加
+      const canEdit = open && (s.status !== 'approved' || swap || more || !n.whole);
+      return box(`${status}<div class="btn-row" style="margin-top:12px">${canEdit ? `<button type="button" class="btn" id="coEdit" data-act="edit">${s.status === 'approved' ? (!swap ? '增加日期' : more ? '換組別或增加日期' : '換組別') : n.whole ? '改組別' : '改組別或日期'}</button>` : ''}
         ${canQuit ? '<button type="button" class="btn danger" id="coQuit" data-act="quit" data-net>取消我的報名</button>' : ''}</div>
         ${canQuit || n?.status === 'cancelled' ? '' : '<p class="muted small" style="margin-top:8px">第一個出勤日已經到了，要取消請聯絡帶隊官。</p>'}`);
     }
@@ -292,13 +294,13 @@ function openDetail(p, app) {
     if (d.mine === undefined && pid && !why) return box('<p class="muted">讀取中…</p>');
     if (why) return n.status === 'cancelled' && !st ? '' : box(`${status}<p${st ? ' style="margin-top:10px"' : ''}>${esc(why.text)}</p>${why.href ? `<a class="btn primary" style="margin-top:12px" href="${why.href === '#/insurance' ? `#/insurance?back=${encodeURIComponent(calloutHref(id))}` : why.href}">${esc(why.link)}</a>` : ''}`);
     const approved = s?.status === 'approved' ? s.approvedDates : [];
-    const now = picking || (isActive(s) ? s : { group: groupsOf(n).length === 1 ? groupsOf(n)[0].g : '', dates: [] });
+    const now = picking || (isActive(s) ? { group: wantedGroup(s), dates: s.dates } : { group: groupsOf(n).length === 1 ? groupsOf(n)[0].g : '', dates: [] });
     const dates = dateRange(n.startDate, n.endDate).filter((x) => n.whole || x >= todayTW() || now.dates.includes(x));
     if (!dates.length) return box(`${status}<p>召集期間已經過了，不能報名。</p>`);
     return box(`${isActive(s) ? '' : status}<form id="coForm" novalidate>
-      ${groupField(groupsOf(n, now.group), now.group, { label: '1. 選組別', fixed: approved.length > 0 })}
+      ${groupField(groupsOf(n, now.group), now.group, { label: '1. 選組別', fixed: approved.length > 0 && !canSwap(s, n) })}${canSwap(s, n) ? '<p class="small">換組要帶隊官核准，核准前仍是後勤。</p>' : ''}
       ${n.whole ? wholeField(n, dates) : datesField(dates, [...new Set([...now.dates, ...approved])], { label: '2. 選可以出勤的日期', locked: approved, hint: '可以只選其中幾天' })}
-      <p class="small" style="margin-top:14px"><span id="coStep" role="status">${lastStep(now.group).text}</span><br>名額已滿也可以報名，會列為候補。${d.insured === null && !navigator.onLine ? '現在離線，報名會先留在手機，連上網路後自動送出。' : ''}</p>
+      <p class="small" style="margin-top:14px"><span id="coStep" role="status">${lastStep(now.group).text}</span><br>${approved.length ? '' : '名額已滿也可以報名，會列為候補。'}${d.insured === null && !navigator.onLine ? '現在離線，報名會先留在手機，連上網路後自動送出。' : ''}</p>
       <div class="form-msg" aria-live="polite">${d.failed ? errBox(d.failed) : ''}</div>
       <div class="btn-row" style="margin-top:12px"><button type="submit" class="btn primary" id="coSend">${lastStep(now.group).go}</button>${isActive(s) ? '<button type="button" class="btn" data-act="unedit">不改了</button>' : ''}</div></form>`, isActive(s) ? '修改報名' : '我要報名');
   }
@@ -332,7 +334,7 @@ function openDetail(p, app) {
   const watchWaiting = () => {
     if (counting || !leader() || !d.notice || d.notice.status === 'draft') return;
     counting = co.watchSignups(id, (list) => {
-      d.waiting = (list || []).filter((s) => s.status === 'pending').length;
+      d.waiting = (list || []).filter((s) => s.status === 'pending' || hasRequest(s)).length;
       draw();
     });
     p.keep(counting);
@@ -406,7 +408,7 @@ function openDetail(p, app) {
     });
     if (ok) {
       picking = null;
-      toast(result === 'queued' ? '還沒送達：報名先留在這支手機，連上網路後打開 App 會自動送出' : prev?.status === 'approved' ? '已送出。原本核准的日期不變，新日期等帶隊官審核' : '報名已送達，等帶隊官審核', 6000);
+      toast(result === 'queued' ? '還沒送達：報名先留在這支手機，連上網路後打開 App 會自動送出' : prev?.status === 'approved' ? (group !== prev.group ? `已送出，等帶隊官審核。核准前仍是${GROUPS[prev.group]}` : dates.some((x) => !prev.approvedDates.includes(x)) ? '已送出。原本核准的日期不變，新日期等帶隊官審核' : '已儲存，維持原本核准的內容') : '報名已送達，等帶隊官審核', 6000);
       await loadQueue();
     } else {
       await loadQueue();
@@ -421,7 +423,7 @@ function openDetail(p, app) {
     if (act === 'copy') return copyText(lineText(n, shareUrl(id)));
     if (act === 'share') return shareText(lineText(n, shareUrl(id)));
     if (act === 'edit' || act === 'unedit') {
-      picking = act === 'edit' ? { who: email(), id, editing: true, group: d.mine.group, dates: d.mine.dates } : null;
+      picking = act === 'edit' ? { who: email(), id, editing: true, group: wantedGroup(d.mine), dates: d.mine.dates } : null;
       draw();
       return p.root.querySelector(act === 'edit' ? '#coMine input:not(:disabled)' : '#coEdit')?.focus();
     }

@@ -275,3 +275,30 @@ test('審核時本人剛改過日期或組別：不能核准舊的內容，也�
   await co.approveSignup('c1', 'p3', { group: 'field', dates: D.slice(0, 1), seen: { dates: D.slice(0, 1), group: 'support' } });
   assert.equal(mine('p3').status, 'approved');
 });
+
+// 已核准的後勤，又申請換到現場
+const swapping = (x = {}) => {
+  approved('p3', { group: 'support', wantGroup: 'field', signSeq: 2, ...x });
+  remote.set('notices/c1', { ...notice(), approved: { field: 0, support: 1, drone: 0 } });
+};
+
+test('後勤申請換到現場：核准後人數一減一加，申請清掉；日期一樣也要寫', async () => {
+  swapping();
+  await co.approveSignup('c1', 'p3', { group: 'field', dates: D, seen: mine('p3') });
+  assert.deepEqual([mine('p3').group, 'wantGroup' in mine('p3'), notice().approved, get('cases/c1/team/p3').trips.c1.group], ['field', false, { field: 1, support: 0, drone: 0 }, 'field']);
+});
+
+test('後勤申請換到現場：選回後勤或按不同意，都維持後勤、人數不變，並通知本人', async () => {
+  for (const act of [() => co.declineDates('c1', 'p3'), () => co.approveSignup('c1', 'p3', { group: 'support', dates: D })]) {
+    swapping();
+    const before = jobs().length;
+    await act();
+    assert.deepEqual([mine('p3').status, mine('p3').group, 'wantGroup' in mine('p3'), notice().approved, jobs().length - before], ['approved', 'support', false, { field: 0, support: 1, drone: 0 }, 1]);
+    remote.set('notices/c1', { ...notice(), rev: 20 });
+  }
+});
+
+test('審核時本人剛收回或改了換組申請，要先看過新的', async () => {
+  swapping();
+  await assert.rejects(co.approveSignup('c1', 'p3', { group: 'field', dates: D, seen: { ...mine('p3'), wantGroup: 'drone' } }), { code: 'clash' });
+});

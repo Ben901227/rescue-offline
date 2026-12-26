@@ -249,7 +249,7 @@ export const TOURS = [
       { keep: true, el: '#coForm [data-fld="group"]', title: '選組別', text: '在「我要報名」選一個組別。名額已滿也可以報名，會列為候補。' },
       { keep: true, el: '#coForm [data-fld="dates"]', title: '選日期', text: '寫<b>要全程參加</b>時不用選，報名就是全部日期。沒有寫的話，勾可以出勤的日期，只去其中幾天也可以。' },
       { keep: true, el: '#coForm #coSend', title: '簽名並送出', text: '現場和空拍要看投保內容，用手指簽名後送出；還沒填保險資料時，App 會先帶你去填。<b>後勤不用保險和簽名</b>，直接送出。', side: 'top' },
-      { keep: true, el: '#coMine', title: '看到「已核准」才算數', text: '送出後，「我的報名」會寫現在的狀態。<b>還沒看到「已核准」，請不要前往集合。</b>要改日期或取消報名，也在這裡。', side: 'top' },
+      { keep: true, el: '#coMine', title: '看到「已核准」才算數', text: '送出後，「我的報名」會寫現在的狀態。<b>還沒看到「已核准」，請不要前往集合。</b>要改日期、換組或取消報名，也在這裡。', side: 'top' },
     ],
   },
   {

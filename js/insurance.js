@@ -247,7 +247,7 @@ async function buildSignup(item, skip = 0) {
   if (cur?.submitId === item.submitId) return null;
   const known = item.replaced.includes(cur?.submitId); // 是自己前一次送的，只是當時沒收到回覆
   const moved = known ? false
-    : item.base !== undefined ? (cur?.submitId ?? null) !== (item.base?.submitId ?? null) || (!!cur && !!item.base && ((!active(cur) && active(item.base)) || cur.group !== item.base.group || String(cur.dates) !== String(item.base.dates)))
+    : item.base !== undefined ? (cur?.submitId ?? null) !== (item.base?.submitId ?? null) || (!!cur && !!item.base && ((!active(cur) && active(item.base)) || cur.group !== item.base.group || (cur.wantGroup || null) !== (item.base.wantGroup || null) || String(cur.dates) !== String(item.base.dates)))
       : item.queued && !!cur && Date.parse(cur.updatedAt) > Date.parse(item.at);
   if (moved) throw refuse('這筆報名在別的地方已經改過，沒有送出。請重新打開召集頁確認。');
 
@@ -269,8 +269,9 @@ async function buildSignup(item, skip = 0) {
   const { group, dates } = item;
   const by = myMail();
   const again = active(cur); // 還有效的報名，這次是改日期或組別
+  const swap = again && cur.status === 'approved' && group !== cur.group; // 已核准的後勤申請換組：核准前還是後勤
   if (again && cur.status === 'approved') {
-    if (group !== cur.group) throw refuse(`你已核准在${GROUPS[cur.group]}組，要換組請聯絡帶隊官`);
+    if (swap && needsCover(cur.group)) throw refuse(`你已核准在${GROUPS[cur.group]}組，要換組請聯絡帶隊官`);
     if (cur.approvedDates.some((d) => !dates.includes(d))) throw refuse('已核准的日期不能自己拿掉。請取消整個報名，或聯絡帶隊官。');
   }
   const sign = needsNewSignature(cur, dates, group);
@@ -282,11 +283,11 @@ async function buildSignup(item, skip = 0) {
   const id = `${trip}_${pid}_${seq}`;
   const writes = [
     again
-      ? { path, set: { group, dates, submitId: item.submitId, by, ...signed }, serverTime: ['updatedAt'] }
+      ? { path, set: { group: swap ? cur.group : group, ...(swap ? { wantGroup: group } : {}), dates, submitId: item.submitId, by, ...signed }, serverTime: ['updatedAt'], ...(cur.wantGroup && !swap ? { remove: ['wantGroup'] } : {}) }
       : {
           path, serverTime: ['at', 'updatedAt'], create: !cur,
           set: { personId: pid, name: person.name, group, dates, approvedDates: [], ...signed, status: 'pending', submitId: item.submitId, kind, by, ...(!self && item.reason ? { reason: item.reason } : {}) },
-          remove: cur ? ['cancelReason', ...(self || !item.reason ? ['reason'] : [])] : [],
+          remove: cur ? ['cancelReason', ...(cur.wantGroup ? ['wantGroup'] : []), ...(self || !item.reason ? ['reason'] : [])] : [],
         },
   ];
   if (sign) {
@@ -381,7 +382,7 @@ export function submitSignup({ trip, personId, group, dates, signature = null, k
     const item = {
       uid, trip, personId, group, dates: list, signature, kind, reason, name, submitId: crypto.randomUUID(), at: new Date().toISOString(),
       consentVersion: CONSENT.version, consentText: CONSENT.insure, replaced: before?.submitId ? [...before.replaced, before.submitId] : [],
-      ...(prev === undefined ? {} : { base: prev && { submitId: prev.submitId, status: prev.status, group: prev.group, dates: prev.dates } }),
+      ...(prev === undefined ? {} : { base: prev && { submitId: prev.submitId, status: prev.status, group: prev.group, wantGroup: prev.wantGroup || null, dates: prev.dates } }),
     };
 
     // 身分證字號和非搜救員的聯絡資料不存在手機

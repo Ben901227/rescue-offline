@@ -113,12 +113,16 @@ export function noticeErrors(notice) {
 
 // 這一組要不要投保。後勤不上山，不用保險資料也不用簽名；和 firestore.rules 的 covered 相同，要改就兩邊一起改
 export const needsCover = (group) => group !== 'support';
+// 已核准的後勤可以申請換到要投保的組：wantGroup 是想換去的組，帶隊官核准前 group 還是後勤，名單和名額都不變
+export const wantedGroup = (s) => s.wantGroup || s.group;
 
 // 要不要重新簽名：第一次報名、取消或移除後再報、增加了現在報名沒有的日期、從後勤換到要投保的組。後勤不用簽。
+// 已核准的後勤申請換組時，不管以前簽過沒有都要重簽。
 // 簽過但後來拿掉的日期，再加回來也要重簽，和 firestore.rules 的 selfEdit 相同
 export function needsNewSignature(prev, dates, group) {
   if (!needsCover(group)) return false;
   if (!prev || !['pending', 'approved'].includes(prev.status)) return true;
+  if (prev.status === 'approved' && !needsCover(wantedGroup(prev))) return true;
   const signed = (prev.signedDates || []).filter((d) => !prev.dates || prev.dates.includes(d));
   return dates.some((d) => !signed.includes(d));
 }

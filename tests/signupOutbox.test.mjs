@@ -527,3 +527,34 @@ test('後勤離線報名也會排隊；非搜救員做後勤不用保險，但�
   assert.equal(remote.get('insurance/guest-1'), undefined);
   await assert.rejects(ins.submitSignup({ ...guest, personId: 'guest-2', group: 'field', signature: IMG }), /保險/);
 });
+
+test('已核准的後勤申請換到現場：要保險資料和新簽名，核准前仍是後勤，會通知帶隊官；可以收回', async () => {
+  const approved = { personId: 'p1', name: '王小明', group: 'support', dates: [D[0], D[1]], approvedDates: [D[0], D[1]], signedDates: [], status: 'approved', signSeq: 1, submitId: 's0', kind: 'self', at: '2030-01-01', updatedAt: '2030-01-01', by: ME };
+  remote.set(SIGNUP, approved);
+  const s = () => remote.get(SIGNUP);
+  const go = (x = {}) => ins.submitSignup({ ...FORM, prev: s(), ...x });
+  remote.set('insuranceStatus/p1', { filled: false });
+  await assert.rejects(go(), /保險/);
+  remote.set('insuranceStatus/p1', { filled: true });
+  await assert.rejects(go({ signature: null }), /簽名/);
+  assert.equal(await go(), 'sent');
+  assert.deepEqual([s().status, s().group, s().wantGroup, s().approvedDates, s().signSeq, s().signedDates], ['approved', 'support', 'field', [D[0], D[1]], 2, [D[0], D[1]]]);
+  assert.ok(remote.get('signatures/c1_p1_2'));
+  assert.ok(remote.get('pushJobs/signup~c1~p1~2'));
+  assert.equal(await go({ group: 'support', signature: null }), 'sent');
+  assert.deepEqual([s().group, 'wantGroup' in s(), s().signSeq], ['support', false, 2]);
+  await assert.rejects(go({ signature: null }), /簽名/); // 收回之後再申請，要重新簽
+});
+
+test('換組的申請排隊時帶隊官已經處理過，不會蓋掉', async () => {
+  const approved = { personId: 'p1', name: '王小明', group: 'support', dates: [D[0], D[1]], approvedDates: [D[0], D[1]], signedDates: [D[0], D[1]], status: 'approved', signSeq: 2, submitId: 's0', kind: 'self', wantGroup: 'field', at: '2030-01-01', updatedAt: '2030-01-01', by: ME };
+  const { wantGroup, ...declined } = approved;
+  remote.set(SIGNUP, declined);
+  await assert.rejects(ins.submitSignup({ ...FORM, group: 'drone', prev: approved }), /已經改過/);
+});
+
+test('取消後再報名：不留舊的換組申請', async () => {
+  remote.set(SIGNUP, { personId: 'p1', name: '王小明', group: 'support', dates: [D[0]], approvedDates: [D[0]], signedDates: [D[0]], status: 'cancelled', cancelReason: '有事', signSeq: 2, submitId: 's0', kind: 'self', wantGroup: 'field', at: '2030-01-01', updatedAt: '2030-01-01', by: ME });
+  assert.equal(await ins.submitSignup(FORM), 'sent');
+  assert.deepEqual([remote.get(SIGNUP).status, 'wantGroup' in remote.get(SIGNUP)], ['pending', false]);
+});

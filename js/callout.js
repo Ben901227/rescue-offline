@@ -13,11 +13,11 @@ import { submitSignup, isInsured } from './insurance.js';
 import { pokeBackend } from './backend.js';
 import { contactErrors, todayTW } from './lib/roster.js';
 import { caseOf, tripNo, signupId, tripField, needsCover, GROUPS, infoOf, mapUrlOf, noticeErrors, canSelfCancel, seat } from './lib/callout.js';
-import { extraDates, isActive } from './lib/calloutView.js';
+import { hasRequest, isActive } from './lib/calloutView.js';
 import { buildRev } from './lib/caseHistory.js';
 import { sameValue } from './lib/caseDiff.js';
 import { encode } from './lib/fsCodec.js';
-import { doc, collection, query, where, onSnapshot, runTransaction, increment, serverTimestamp, getDoc, getDocs, getDocFromServer, getDocsFromServer } from '../vendor/firebase/firebase.js';
+import { doc, collection, query, where, onSnapshot, runTransaction, increment, deleteField, serverTimestamp, getDoc, getDocs, getDocFromServer, getDocsFromServer } from '../vendor/firebase/firebase.js';
 
 const WAIT = 20000;
 const TRIES = 4; // 別人搶先寫入時最多重做幾次
@@ -311,6 +311,9 @@ function changePeople(tx, caseId, theCase, { aclPeople, aclNames }) {
 const seatChange = (tx, trip, notice, pid, delta = {}) =>
   tx.update(at('notices', trip), { ...Object.fromEntries(Object.entries(delta).map(([g, n]) => [`approved.${g}`, increment(n)])), last: pid, rev: notice ? notice.rev + 1 : increment(1), ...stamp() });
 
+// 審過之後，後勤想換組的申請要清掉
+const noWant = (s) => (s.wantGroup ? { wantGroup: deleteField() } : {});
+
 // 核准，或核准之後換組、改日期。dates 是最後核准的日期，只能從本人簽過的裡面挑。
 // seen：畫面上看到的那筆報名，本人之後改過就不核准，新加的日期才不會默默不見。
 // over：這一組核准後超過名額（畫面在送出前先確認，這裡不擋）
@@ -327,19 +330,19 @@ export async function approveSignup(trip, pid, { group, dates, seen = null }) {
     if (!notice || !s || !c) throw fail('找不到這筆報名，請重新打開名單。');
     if (!isActive(s)) throw fail('這筆報名已經取消或移除，沒有核准。');
     if (!['open', 'ended'].includes(notice.status)) throw fail('這次召集已經取消，不能核准。');
-    if (list.some((d) => !s.dates.includes(d)) || (seen && (seen.group !== s.group || !sameValue(seen.dates, s.dates)))) throw fail('這筆報名剛改過組別或日期，沒有核准。請看過新的內容再審核。', 'clash');
-    if (needsCover(group) && list.some((d) => !(s.signedDates || []).includes(d))) throw fail(`${GROUPS[group]}要投保，但 ${s.name} 還沒有為這些日期簽名。請先移除，再重新加入${GROUPS[group]}並當場簽名${s.status === 'pending' && !isGuest(pid) ? '；也可以請本人自己改組別' : ''}。`, 'unsigned');
+    if (list.some((d) => !s.dates.includes(d)) || (seen && (seen.group !== s.group || (seen.wantGroup || null) !== (s.wantGroup || null) || !sameValue(seen.dates, s.dates)))) throw fail('這筆報名剛改過組別或日期，沒有核准。請看過新的內容再審核。', 'clash');
+    if (needsCover(group) && list.some((d) => !(s.signedDates || []).includes(d))) throw fail(`${GROUPS[group]}要投保，但 ${s.name} 還沒有為這些日期簽名。請先移除，再重新加入${GROUPS[group]}並當場簽名${s.status === 'pending' && !isGuest(pid) ? '；也可以請本人自己改組別' : s.status === 'approved' && s.kind !== 'guest' && !needsCover(s.group) ? '；也可以請本人在召集頁按「換組別」' : ''}。`, 'unsigned');
     const team = await read('cases', caseId, 'team', pid);
     const served = await read('cases', caseId, 'served', pid);
     const was = s.status === 'approved' ? s.group : null;
     const delta = was === group ? {} : { [group]: 1, ...(was ? { [was]: -1 } : {}) };
     const now = seat(notice, group);
     const over = now.approved + (delta[group] || 0) > now.need;
-    if (was === group && sameValue(s.approvedDates, list) && sameValue(s.dates, list)) return { over };
+    if (was === group && !s.wantGroup && sameValue(s.approvedDates, list) && sameValue(s.dates, list)) return { over };
     const inCase = (c.aclPeople || []).includes(pid);
     if (c.closedAtMs != null && !isStaff() && (!was || (!inCase && !isGuest(pid)))) throw fail(CLOSED);
 
-    tx.update(signupRef(trip, pid), { status: 'approved', group, dates: list, approvedDates: list, ...stamp() });
+    tx.update(signupRef(trip, pid), { status: 'approved', group, dates: list, approvedDates: list, ...noWant(s), ...stamp() });
     tx.set(at('cases', caseId, 'team', pid), { name: s.name, trips: { ...team?.trips, [trip]: { group, dates: list } }, last: trip });
     if (!served) tx.set(at('cases', caseId, 'served', pid), { name: s.name, actual: {}, ...stamp() }); // 有這一份，記錄人才能記出勤
     seatChange(tx, trip, notice, pid, delta);
@@ -351,12 +354,12 @@ export async function approveSignup(trip, pid, { group, dates, seen = null }) {
   });
 }
 
-// 不同意核准後新增的日期：退回原本核准的，已核准的不受影響
+// 不同意核准後新增的日期或換組：退回原本核准的，已核准的不受影響
 export async function declineDates(trip, pid) {
-  await change(trip, '不同意新增的日期', async ({ tx, notice, read, job }) => {
+  await change(trip, '不同意新增的日期或換組', async ({ tx, notice, read, job }) => {
     const s = await read('cases', caseOf(trip), 'signups', signupId(trip, pid));
-    if (!notice || !s || !extraDates(s).length) return;
-    tx.update(signupRef(trip, pid), { dates: s.approvedDates, ...stamp() });
+    if (!notice || !s || !hasRequest(s)) return;
+    tx.update(signupRef(trip, pid), { dates: s.approvedDates, ...noWant(s), ...stamp() });
     seatChange(tx, trip, notice, pid);
     if (!isGuest(pid)) job('result', { personId: pid, signSeq: s.signSeq, rev: notice.rev + 1 });
   });

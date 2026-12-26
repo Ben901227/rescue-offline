@@ -858,3 +858,93 @@ test('分梯：離開最後一梯時，有出勤的留空名單和案件權限�
     await (worked ? ok : no)(who, ops);
   }
 });
+
+// ---------- 已核准的後勤申請換到現場、空拍 ----------
+const approvedSupport = (x = {}, docs = {}) => ({ ...approvedDocs('p4', { group: 'support', ...docs }), [S('p4')]: signupDoc('fresh', 'p4', { group: 'support', status: 'approved', dates: docs.dates || DATES, approvedDates: docs.dates || DATES, signedDates: [], ...x }) });
+const swap = (who, { want = 'field', dates = DATES, seq = 2, x = {} } = {}) => [
+  ['update', S('p4'), { group: 'support', wantGroup: want, dates, signedDates: dates, signSeq: seq, submitId: `s${seq}`, updatedAt: now(), by: mail(who), ...x }],
+  ...signatureOps(who, 'p4', { seq, dates }),
+  ['set', `pushJobs/signup~c1~p4~${seq}`, { type: 'signup', caseId: 'c1', personId: 'p4', status: 'pending', at: now(), by: mail(who) }],
+];
+const settled = (ops, change = { wantGroup: deleteField() }) => tweak(ops, { signups: change });
+const needDrone = { groups: { field: { need: 2, note: '' }, support: { need: 1, note: '' }, drone: { need: 1, note: '' } } };
+
+test('後勤申請換組：要有保險資料、重新簽名；核准前組別、名單、人數都還是後勤', async () => {
+  await k.put(approvedSupport());
+  await no('fresh', tweak(swap('fresh'), { signatures: null, signatureImages: null }));
+  await no('fresh', swap('fresh', { x: { signSeq: 1 } }));
+  await no('fresh', swap('fresh', { x: { group: 'field' } })); // 不能自己直接換過去
+  await no('fresh', swap('fresh', { x: { approvedDates: [] } }));
+  await no('fresh', swap('fresh', { want: 'support' }));
+  await no('fresh', swap('fresh', { want: 'cook' }));
+  await no('fresh', swap('fresh', { want: 'drone' })); // 這次不需要空拍
+  await no('other', swap('other'));
+  await k.put({ 'insuranceStatus/p4': { filled: false, at: new Date() } });
+  await no('fresh', swap('fresh'));
+  await k.put({ 'insuranceStatus/p4': { filled: true, at: new Date() } });
+  await ok('fresh', swap('fresh'));
+  assert.deepEqual([(await k.read(S('p4'))).group, (await k.read('cases/c1/team/p4')).trips.c1.group, (await k.read('notices/c1')).approved], ['support', 'support', { field: 0, support: 1, drone: 0 }]);
+});
+
+test('後勤申請換組：以前在現場簽過名、被改成後勤的人，也要重新簽名', async () => {
+  await k.put(approvedSupport({ signedDates: DATES }));
+  await no('fresh', [['update', S('p4'), { wantGroup: 'field', updatedAt: now(), by: mail('fresh') }]]);
+  await ok('fresh', swap('fresh'));
+});
+
+test('只有已核准的後勤能申請換組：等審核的、已核准在現場的、新報名都不行', async () => {
+  await k.put({ [S('p4')]: signupDoc('fresh', 'p4', { group: 'support', signedDates: [] }), 'cases/c1/contacts/p4': contactDoc('p4') });
+  await no('fresh', swap('fresh'));
+  await k.put({ ...approvedDocs('p4'), 'notices/c1': noticeOf('leader', { ...needDrone, approved: { field: 1, support: 0, drone: 0 } }) });
+  await no('fresh', swap('fresh', { want: 'drone', x: { group: 'field' } }));
+  await k.reset();
+  await no('fresh', tweak(signup('fresh', { group: 'support' }), { signups: { wantGroup: 'field' } }));
+});
+
+test('申請中：可以改選另一組、收回，或連同新日期一起申請', async () => {
+  await k.put({ ...approvedSupport(), 'notices/c1': noticeOf('leader', { ...needDrone, approved: { field: 0, support: 1, drone: 0 } }) });
+  await ok('fresh', swap('fresh'));
+  await ok('fresh', [['update', S('p4'), { wantGroup: 'drone', updatedAt: now(), by: mail('fresh') }]]);
+  await ok('fresh', [['update', S('p4'), { wantGroup: deleteField(), updatedAt: now(), by: mail('fresh') }]]);
+  await no('fresh', [['update', S('p4'), { wantGroup: 'field', updatedAt: now(), by: mail('fresh') }]]);
+  await k.reset();
+  await k.put(approvedSupport({}, { dates: DATES.slice(0, 1) }));
+  await no('fresh', swap('fresh', { x: { signedDates: DATES.slice(0, 1) } }));
+  await ok('fresh', swap('fresh'));
+});
+
+test('核准換組：後勤減一、新的組加一，申請要一起清掉；不同意就維持後勤', async () => {
+  const ready = { wantGroup: 'field', signedDates: DATES, signSeq: 2 };
+  await k.put(approvedSupport(ready));
+  const go = (x) => approve('leader', 'p4', { group: 'field', was: 'support', rev: 3, sign: 2, ...x });
+  await no('leader', go()); // 沒有清掉申請
+  await no('leader', settled(tweak(go(), { notices: { 'approved.support': increment(0) } })));
+  await no('joined', settled(approve('joined', 'p4', { group: 'field', was: 'support', rev: 3, sign: 2 })));
+  await ok('leader', settled(go()));
+  assert.deepEqual([(await k.read('notices/c1')).approved, (await k.read(S('p4'))).wantGroup], [{ field: 1, support: 0, drone: 0 }, undefined]);
+
+  await k.reset();
+  await k.put(approvedSupport(ready));
+  await ok('leader', [
+    ['update', S('p4'), { wantGroup: deleteField(), updatedAt: now(), by: mail('leader') }],
+    ['update', 'notices/c1', { last: 'p4', rev: 3, updatedAt: now(), by: mail('leader') }],
+    ['set', 'pushJobs/result~c1~p4~2~3', { type: 'result', caseId: 'c1', personId: 'p4', status: 'pending', at: now(), by: mail('leader') }],
+  ]);
+});
+
+test('申請換組中取消或被移除：扣的是後勤的人數；再報名時不能留著舊的申請', async () => {
+  await k.put(approvedSupport({ wantGroup: 'field', signedDates: DATES, signSeq: 2 }));
+  await no('fresh', leave('fresh', 'p4', { group: 'field', sign: 2 }));
+  await ok('fresh', leave('fresh', 'p4', { group: 'support', sign: 2 }));
+  const again = { ...signupDoc('fresh', 'p4', { signSeq: 3, submitId: 's3' }) };
+  const ops = (doc) => [['set', S('p4'), doc], ...signatureOps('fresh', 'p4', { seq: 3 })];
+  await no('fresh', ops({ ...again, wantGroup: 'field' }));
+  await ok('fresh', ops(again));
+});
+
+test('換組：30 天、第二梯都不會超過規則的運算上限', async () => {
+  const long = Array.from({ length: 30 }, (_, i) => day(i + 1));
+  await k.put({ ...approvedSupport({}, { dates: long }), 'notices/c1': noticeOf('leader', { startDate: long[0], endDate: long[29], whole: true, approved: { field: 0, support: 1, drone: 0 }, rev: 2 }) });
+  await ok('fresh', swap('fresh', { dates: long }));
+  await ok('leader', settled(approve('leader', 'p4', { group: 'field', was: 'support', rev: 3, sign: 2, dates: long })));
+});

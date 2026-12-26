@@ -1,5 +1,5 @@
 // 召集畫面的判斷與文字。純函式，測試在 tests/calloutView.test.mjs。規則見 firestore.rules，共用的判斷在 callout.js
-import { GROUPS, seat, shownStatus, dayText, caseOf, tripNo, tripId, tripName, dayIndex, dateRange } from './callout.js';
+import { GROUPS, needsCover, seat, shownStatus, dayText, caseOf, tripNo, tripId, tripName, dayIndex, dateRange } from './callout.js';
 
 export { dayText };
 
@@ -69,9 +69,13 @@ export const boardNotices = (list, { today, closed = new Set(), mine = new Map()
 
 // 核准之後本人又增加、還沒審的日期
 export const extraDates = (s) => (s.status === 'approved' ? s.dates.filter((d) => !s.approvedDates.includes(d)) : []);
+// 已核准的人另外提出、還沒審的：新日期，或後勤想換組
+export const hasRequest = (s) => s.status === 'approved' && (!!s.wantGroup || extraDates(s).length > 0);
+// 能不能申請換組：已核准的後勤，而且這次有需要現場或空拍
+export const canSwap = (s, notice) => s?.status === 'approved' && !needsCover(s.group) && Object.keys(GROUPS).some((g) => needsCover(g) && seat(notice, g).need > 0);
 export const isActive = (s) => ['pending', 'approved'].includes(s?.status);
 
-// 審核頁的分區。等待的依報名時間（只是排列，不代表要先核准誰）；核准的裡面，有新日期要審的在前
+// 審核頁的分區。等待的依報名時間（只是排列，不代表要先核准誰）；核准的裡面，有新日期或換組要審的在前
 export function reviewGroups(signups, notice) {
   const byTime = (a, b) => (a.at || '').localeCompare(b.at || '');
   const groups = Object.keys(GROUPS).map((group) => {
@@ -79,7 +83,7 @@ export function reviewGroups(signups, notice) {
     return {
       group, ...seat(notice, group),
       waiting: mine.filter((s) => s.status === 'pending').sort(byTime),
-      approved: mine.filter((s) => s.status === 'approved').sort((a, b) => !!extraDates(b).length - !!extraDates(a).length || a.name.localeCompare(b.name, 'zh-Hant')),
+      approved: mine.filter((s) => s.status === 'approved').sort((a, b) => hasRequest(b) - hasRequest(a) || a.name.localeCompare(b.name, 'zh-Hant')),
     };
   });
   return {
@@ -110,14 +114,14 @@ export function signupState(s, notice, queued = null) {
   if (queued) {
     return queued.error
       ? { label: '沒有送出', tone: 'err', text: queued.error }
-      : { label: '尚未送達', tone: 'warn', text: '報名還在這支手機，還不算報名成功。連上網路後打開 App 會自動送出。' };
+      : { label: '尚未送達', tone: 'warn', text: `${s?.status === 'approved' ? '這次的修改還在這支手機，原本核准的不變' : '報名還在這支手機，還不算報名成功'}。連上網路後打開 App 會自動送出。` };
   }
   if (!s) return null;
   if (notice?.status === 'cancelled' && isActive(s)) return { label: '召集已取消', tone: 'muted', text: '不用前往集合。' };
   const label = shownStatus(s, notice || { groups: { [s.group]: { need: 1 } } });
   const why = s.cancelReason ? `原因：${s.cancelReason}` : '';
   const more = extraDates(s);
-  if (label === '已核准') return { label, tone: 'ok', text: `可以出勤：${daysText(s.approvedDates)}${more.length ? `。${daysText(more)} 還在等待審核` : ''}` };
+  if (label === '已核准') return { label, tone: 'ok', text: `可以出勤：${daysText(s.approvedDates)}${more.length ? `。${daysText(more)} 還在等待審核` : ''}${s.wantGroup ? `。你想換到${GROUPS[s.wantGroup]}，等帶隊官審核，核准前仍是${GROUPS[s.group]}` : ''}` };
   if (label === '候補') return { label, tone: 'warn', text: '這一組目前額滿，有人取消時由帶隊官決定遞補。核准前請不要前往集合。' };
   if (label === '等待審核') return { label, tone: 'warn', text: '已送到，等帶隊官審核。核准前請不要前往集合。' };
   return { label, tone: 'muted', text: why };

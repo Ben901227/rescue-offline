@@ -303,3 +303,20 @@ test('有出勤時被移除，之後更正成沒有出勤：再報第二梯又�
   await co.cancelMySignup('c1.2', '臨時有事');
   assert.deepEqual([await t.read('cases/c1/team/p4'), (await theCase()).aclPeople.includes('p4'), await sees()], [undefined, false, false]);
 });
+
+test('後勤申請換到現場：核准、不同意、選回後勤，都通過規則', async () => {
+  const start = async () => {
+    await t.reset();
+    await t.put(approvedDocs('p4', { group: 'support' }));
+    await t.put({ 'cases/c1/signups/p4': signupDoc('fresh', 'p4', { group: 'support', wantGroup: 'field', status: 'approved', approvedDates: DATES, signSeq: 2 }) });
+    be('leader');
+  };
+  await start();
+  await co.approveSignup('c1', 'p4', { group: 'field', dates: DATES.slice(0, 2), seen: await s('p4') });
+  assert.deepEqual([(await notice()).approved, (await s('p4')).group, (await s('p4')).wantGroup], [{ field: 1, support: 0, drone: 0 }, 'field', undefined]);
+  for (const act of [() => co.declineDates('c1', 'p4'), () => co.approveSignup('c1', 'p4', { group: 'support', dates: DATES })]) {
+    await start();
+    await act();
+    assert.deepEqual([(await notice()).approved, (await s('p4')).group, (await s('p4')).wantGroup], [{ field: 0, support: 1, drone: 0 }, 'support', undefined]);
+  }
+});
