@@ -215,8 +215,9 @@ class Increment {
 }
 export const increment = (n) => new Increment(n);
 // 交易：讀過的文件在送出前被別人改過就整個重做，最多 5 次；寫入整批成功或整批失敗。
-// txn.beforeCommit：送出前先執行（模擬另一支手機搶先寫入）；txn.runs：總共做了幾次
-export const txn = { beforeCommit: null, runs: 0 };
+// txn.beforeCommit：送出前先執行（模擬另一支手機搶先寫入）；txn.runs：總共做了幾次；
+// beforeRead：每次讀之前；afterCommit(第幾次)：寫好之後、回覆之前，不結束就是回覆沒到，丟出 retry 就是套件自己再做一次
+export const txn = { beforeCommit: null, beforeRead: null, afterCommit: null, runs: 0 };
 export async function runTransaction(base, body) {
   for (let i = 0; i < 5; i++) {
     txn.runs++;
@@ -226,6 +227,7 @@ export async function runTransaction(base, body) {
     const tx = {
       get: async (ref) => {
         if (wrote) throw new Error('交易裡要先讀完再寫');
+        await txn.beforeRead?.();
         if (!mayRead(ref)) throw refuse();
         seen.set(ref.path, store.get(ref.path));
         return snapOf(ref.path, store.get(ref.path));
@@ -238,6 +240,12 @@ export async function runTransaction(base, body) {
     await txn.beforeCommit?.(i);
     if ([...seen].some(([p, d]) => store.get(p) !== d)) continue;
     await batch.commit();
+    try {
+      await txn.afterCommit?.(i);
+    } catch (e) {
+      if (e.retry) continue;
+      throw e;
+    }
     return out;
   }
   throw Object.assign(new Error('aborted'), { code: 'aborted' });

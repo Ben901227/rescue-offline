@@ -448,6 +448,8 @@ function openDetail(p, app) {
 }
 
 // ---------- 帶隊官填寫與發送（#/notice） ----------
+const lateText = (r) => `剛才的修改已經存好，${r.notified ? '會通知已核准的人' : '這次修改不會發通知'}。`;
+const NOT_SAVED = '剛才的修改沒有存進去，也沒有發通知。';
 const unsaved = new Map(); // 填到一半離開的內容，每一梯一份：梯次編號 → { who, values, base, cap }
 export const editor = {
   render: (el, app) => startPage(el, '召集內容', (p) => openEditor(p, app), app),
@@ -463,6 +465,10 @@ async function openEditor(p, app) {
     return p.paint(`${title}${card(`<p>${c && c._sync?.source !== 'cloud' ? '這個案件只在這支手機，上傳到雲端後才能召集。' : '只有這個案件的帶隊官和幹部可以發送召集。'}</p><a class="btn" href="#/list">回案件目錄</a>`)}`);
   }
   p.paint(`${title}<p class="muted" role="status">讀取中…</p>`);
+  // 上次按了儲存、還不知道結果就離開：先問清楚，自己存的才不會說成別人改的
+  const late = unsaved.get(id)?.who === email() ? await co.updateResult(id, { wait: 3000 }).catch(() => 'unsure') : null;
+  if (!p.alive()) return;
+  if (late?.notified) sentChange.set(id, late.rev);
   const [[own, error], trips] = await Promise.all([new Promise((done) => {
     let off = null;
     off = co.watchNotice(id, (...got) => (done(got), off?.()));
@@ -476,12 +482,13 @@ async function openEditor(p, app) {
   const several = later || trips?.length > 1;
   if (notice?.status === 'cancelled') return p.paint(`${title}${card(`<p>這次召集已經取消，不能再改。</p><a class="btn" href="${calloutHref(id)}">看召集</a>`)}`);
   if ((notice?.status === 'draft' ? notice : notice ? null : main)?.drill && !isStaff()) return p.paint(`${title}${card(`<p><b>這是幹部準備的演練，還沒有發送。</b></p><p class="small">只有幹部能改和發送演練。要發正式召集，請先和幹部確認。</p><a class="btn" href="${calloutHref(later && !notice ? caseId : id)}">← 回召集</a>`)}`);
-  const kept = unsaved.get(id)?.who === email() ? unsaved.get(id) : null;
+  const mine = unsaved.get(id)?.who === email() ? unsaved.get(id) : null;
+  const kept = late?.saved && notice && co.sameNotice(mine.values, notice) ? null : mine; // 已經存好了
   unsaved.delete(id);
   const sent = !!notice && notice.status !== 'draft';
   let base = kept && !notice ? kept.base : notice;
   let cap = kept?.cap ?? main?.capDays; // 打開時第一梯的補貼上限，用來分辨是不是這次改的
-  const changed = kept && (kept.base?.rev ?? null) !== (notice?.rev ?? null); // 填到一半時，別人存了別的內容
+  const changed = kept && (late?.saved ? late.rev : kept.base?.rev ?? null) !== (notice?.rev ?? null); // 填到一半時，別人存了別的內容
   const names = leaderNames(c);
   const v = { ...(kept?.values || notice || (later ? followNotice(co.withShared(trips.filter((n) => n.status !== 'draft').at(-1), main), id, todayTW()) : newNotice(c, todayTW()))), leaderNames: names.length ? names : notice?.leaderNames || [] };
   const audience = new Set(v.drill ? v.audience : []);
@@ -490,7 +497,8 @@ async function openEditor(p, app) {
   const text = (key, max) => `<input type="text" id="f-${key}" maxlength="${max}" value="${esc(v[key] || '')}" autocomplete="off">`;
   p.paint(`${title}<p class="muted">${esc(c.meta.name)}${notice ? ` ${noticeChips(notice)}` : ''}</p>
     ${later && !notice ? `<p class="banner plain" role="note"><span><b>再開一梯：${tripName({ id })}</b><br>已經先帶入上一梯的內容，請改好日期、集合時間和各組人數。報過上一梯的人，這一梯也要另外報名。</span></p>` : ''}
-    ${kept ? '<p class="banner note" role="status">上次填到一半、還沒儲存的內容還在。</p>' : ''}
+    ${late?.saved ? `<p class="banner plain" role="status">${lateText(late)}</p>` : ''}
+    ${kept ? `<p class="banner note" role="status">${late?.saved === false ? NOT_SAVED : ''}上次填到一半、還沒儲存的內容還在。</p>` : ''}
     ${changed ? '<div class="banner note" role="alert"><span><b>別人也改過這次召集。</b>下面是你填的，儲存後會蓋掉對方改的。<br><button type="button" class="btn" id="noTheirs" style="margin-top:8px">改用對方的內容</button></span></div>' : ''}
     ${!sent && !cloud.restricted ? `<p class="banner note" role="note">${esc(co.NOT_RESTRICTED)}</p>` : ''}
     ${!sent && closed ? '<p class="banner note" role="note">案件已結案，不能發送召集。</p>' : ''}
@@ -585,6 +593,42 @@ async function openEditor(p, app) {
     toast(msg, 5000);
     if (p.alive()) location.hash = calloutHref(id);
   };
+  // 更新召集時沒收到回覆：繼續問雲端，直到知道有沒有存好。又按了一次儲存就由那一次接手
+  let round = 0;
+  const saved = (r) => {
+    dirty = false;
+    unsaved.delete(id);
+    if (r.notified) sentChange.set(id, r.rev);
+  };
+  const follow = async (what) => {
+    const turn = ++round;
+    const say = (html) => (f.querySelector('.form-msg').innerHTML = html);
+    say(`<p class="banner note" role="status">${co.UPDATE_UNSURE}</p>`);
+    for (;;) {
+      const r = await co.updateResult(id).catch(() => 'unsure');
+      if (turn !== round || !r) return;
+      if (r === 'unsure') {
+        if (!p.alive()) return; // 再打開這一頁時會重新確認
+        await new Promise((done) => {
+          const timer = setTimeout(done, 10000);
+          window.addEventListener('online', () => (clearTimeout(timer), done()), { once: true });
+        });
+        if (turn !== round) return;
+      } else if (!r.saved) {
+        if (p.alive()) return say(errBox(new Error(`${NOT_SAVED}請再按一次「儲存修改」。`)));
+        return toast(`${NOT_SAVED}內容還留著，請打開「修改召集」再存一次。`, 9000);
+      } else if (p.alive() && !co.sameNotice(values(), what)) { // 等的時候又改了別的
+        saved(r);
+        dirty = true;
+        base = { ...what, rev: r.rev };
+        return say(`<p class="banner note" role="status">${lateText(r)}後來改的還沒有存，請再按一次「儲存修改」。</p>`);
+      } else {
+        saved(r);
+        return go(lateText(r));
+      }
+    }
+  };
+  if (late === 'unsure' && kept) follow(kept.values);
   $('#noSave').onclick = async (e) => {
     if (sent) return;
     const next = values();
@@ -599,12 +643,20 @@ async function openEditor(p, app) {
     if (showErrors(f, { ...noticeErrors(next), ...leakErrors(next, subjectNames(c)) })) return;
     if (sent) {
       const people = Object.values(notice.approved).reduce((a, b) => a + b, 0);
-      const moved = people > 0 && (next.meetAt !== notice.meetAt || next.meetPlace.trim() !== notice.meetPlace || next.mapUrl !== (notice.mapUrl || ''));
+      const moved = people > 0 && (next.meetAt !== base.meetAt || next.meetPlace.trim() !== base.meetPlace.trim() || next.mapUrl !== (base.mapUrl || ''));
       if (moved && !(await confirmBox(`集合時間或地點改了，會通知已核准的 ${people} 人。要儲存嗎？`, { ok: '儲存並通知' }))) return;
       let r;
-      if (await p.run($('#noSave'), '儲存中…', async () => { r = await co.updateNotice(id, next, { base }); })) {
-        dirty = false;
-        if (r.notified) sentChange.set(id, r.rev);
+      round++;
+      let unsure = false;
+      const ok = await p.run($('#noSave'), '儲存中…', async () => {
+        r = await co.updateNotice(id, next, { base }).catch((err) => {
+          unsure = !!err.unsure;
+          throw err;
+        });
+      });
+      if (unsure) follow(next);
+      if (ok) {
+        saved(r);
         go(r.notified ? '已儲存，會通知已核准的人' : '已儲存，這次修改不會發通知');
       }
       return;
