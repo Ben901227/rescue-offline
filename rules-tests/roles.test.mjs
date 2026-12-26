@@ -169,7 +169,7 @@ test('settings：開放設定登入就讀得到，其他文件只有幹部以上
     await assertFails(getDocs(collection(as(who), 'settings')));
   }
   for (const who of [STAFF, VALID, STRANGER]) await assertFails(setDoc(doc(as(who), 'settings', 'access'), { cases: 'restricted' }));
-  await assertSucceeds(setDoc(doc(as(ADMIN), 'settings', 'access'), { cases: 'restricted', minVersion: 'v0.0.90' }));
+  await assertSucceeds(setDoc(doc(as(ADMIN), 'settings', 'access'), { cases: 'restricted', minVersion: 'v0.1.0' }));
   await assertFails(setDoc(doc(as(ADMIN), 'settings', 'access'), { cases: 'closed' }));
 });
 
