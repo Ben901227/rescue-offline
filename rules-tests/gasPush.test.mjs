@@ -523,7 +523,7 @@ test('連續改了兩次集合資訊：只發最新的一則', async () => {
 });
 
 for (const [name, setup, change] of [
-  ['剛被加入召集', {}, () => changeNow(P, 'cases/c1/signups/p6', { status: { stringValue: 'pending' }, kind: { stringValue: 'added' } })],
+  ['剛被加入召集', {}, () => changeNow(P, 'cases/c1/signups/p6', { personId: { stringValue: 'p6' }, status: { stringValue: 'pending' }, kind: { stringValue: 'added' } })],
   ['案件剛重新開案', { 'cases/c1': { id: 'c1', ...kit.ACL, closedAtMs: 1 }, 'cases/c1/signups/p6': signupDoc('leader', 'p6') }, () => changeNow(P, 'cases/c1', { closedAtMs: { nullValue: null } })],
 ]) {
   test(`保險資料：查到之後、刪之前${name}，就不刪`, async () => {
@@ -581,7 +581,8 @@ test('自己報名、非搜救員、已取消的不補；取消了但有出勤�
     'cases/c1/signups/p4': signupDoc('fresh', 'p4'),
     'cases/c1/signups/guest-1': signupDoc('leader', 'p4', { kind: 'guest' }),
     ...added('p5', { status: 'removed' }),
-    ...added('p3', { status: 'cancelled', actual: { [day(-1)]: 'field' } }),
+    ...added('p3', { status: 'cancelled' }),
+    'cases/c1/served/p3': kit.servedDoc('leader', 'p3', { [day(-1)]: 'field' }),
   });
   run(gas());
   assert.deepEqual((await all('cases/c1/contacts')).map((d) => d.id), ['p3']);
@@ -589,7 +590,7 @@ test('自己報名、非搜救員、已取消的不補；取消了但有出勤�
 
 test('補完後帶隊官可以核定補貼', async () => {
   const actual = { [day(0)]: 'field' };
-  await k.put(added('p4', { status: 'approved', approvedDates: [day(0)], dates: [day(0)], actual }));
+  await k.put({ ...added('p4', { status: 'approved', approvedDates: [day(0)], dates: [day(0)] }), 'cases/c1/served/p4': kit.servedDoc('leader', 'p4', actual) });
   run(gas());
   assert.deepEqual(await k.read('cases/c1/contacts/p4'), contactDoc('p4'));
   await k.run('leader', finalize('leader', 'p4', actual));
@@ -602,4 +603,25 @@ test('結束報名後改集合地點，已核准的人仍會收到', async () =>
   const g = gas();
   run(g);
   assert.deepEqual(to(g), ['fresh']);
+});
+
+test('第二梯：通知只給這一梯的人，連結到這一梯；聯絡資料和保險資料也看得到第二梯', async () => {
+  await phones('fresh', 'other', 'leader');
+  const T2 = 'c1.2';
+  await k.put({
+    ...approvedDocs('p4'), [`notices/${T2}`]: kit.laterNotice('leader', T2),
+    'cases/c1/signups/p5.2': signupDoc('other', 'p5', { status: 'approved', approvedDates: kit.DATES, kind: 'added', reason: '虛構原因' }),
+  });
+  await job(`change~${T2}~2`, 'change', { trip: T2 });
+  await job('change~c1~5', 'change'); // 不同梯的變更各發各的
+  await job(`signup~${T2}~p5~1`, 'signup', { trip: T2, personId: 'p5' });
+  await job(`change~${T2}~9`, 'change', { trip: 'c2' }); // 梯次和案件對不上
+  const g = gas();
+  run(g);
+  assert.deepEqual(g.sent.map((s) => [s.fid.split('-')[0], s.url]).sort(), [['fresh', '#/callout?id=c1'], ['leader', `#/callout?id=${T2}`], ['other', `#/callout?id=${T2}`]].sort());
+  assert.match(g.sent.find((s) => s.fid === fid('other')).title, /第二梯/);
+  assert.equal((await k.read('cases/c1/contacts/p5')).trip, T2);
+  await expiry('p5', lastYear(-100));
+  run(dailyGas(day(0)));
+  assert.equal(await three('p5'), 3); // 第二梯還在用，不能刪
 });

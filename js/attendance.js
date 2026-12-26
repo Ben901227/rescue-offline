@@ -13,6 +13,7 @@ import { todayTW } from './lib/roster.js';
 import { RATES } from './lib/points.js';
 import { servedDays, attendanceDays, pointChanges, isGuest } from './lib/attendance.js';
 import { calcAllowance } from './lib/allowance.js';
+import { needsCover } from './lib/callout.js';
 import { toast } from './ui.js';
 import { collection, doc, query, where, getDoc, getDocs, getDocsFromServer, getDocFromServer, updateDoc, FieldPath, deleteField, serverTimestamp, waitForPendingWrites } from '../vendor/firebase/firebase.js';
 
@@ -22,7 +23,8 @@ const TOGETHER = 5; // 同時核定幾個人
 const listOf = (c, k) => (Array.isArray(c?.[k]) ? c[k] : []);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const sameActual = (a, b) => same(servedDays(a), servedDays(b));
-const signupRef = (caseId, pid) => doc(fs, 'cases', caseId, 'signups', pid);
+// 實際出勤一個人在一個案件一份，不分梯次；類別與補貼上限照第一梯的召集（notices/案件編號）
+const servedRef = (caseId, pid) => doc(fs, 'cases', caseId, 'served', pid);
 
 // 這個人能做什麼。真正擋住的是規則；結案後也一樣能記錄與核定
 export function attendanceRights(c) {
@@ -35,13 +37,14 @@ export function attendanceRights(c) {
 // money 只有帶隊官以上才傳：{ rate, contact, allowance }；其他人的列裡沒有 pay。
 // state：new 還沒記錄、open 還沒核定、final 已核定、changed 核定後改過出勤或類別、pay 只有補貼要重算、guest 非搜救員
 // pay：{ days, amount, final }；還沒設定單價是 null；算不出來是 { error }
-export function rowOf({ signup: s, notice, attendance: a = null, points = null, money = null, today = todayTW() }) {
-  const guest = s.kind === 'guest' || isGuest(s.id);
+// person：{ id, name, status: 'approved' 還在名單上 | 'left', plan: 核准的 { 日期: 組別 }, actual, actualBy, pending }
+export function rowOf({ person: s, notice, attendance: a = null, points = null, money = null, today = todayTW() }) {
+  const guest = isGuest(s.id);
   const recorded = !!s.actualBy;
   // 還沒記錄時先帶入核准的日子，還沒到的不帶
-  const actual = recorded ? Object.fromEntries(servedDays(s.actual)) : Object.fromEntries(listOf(s, 'approvedDates').filter((d) => d <= today).map((d) => [d, s.group]));
+  const actual = recorded ? Object.fromEntries(servedDays(s.actual)) : Object.fromEntries(servedDays(s.plan).filter(([d]) => d <= today));
   const days = attendanceDays(actual);
-  const row = { id: s.id, name: s.name, group: s.group, status: s.status, guest, recorded, actual, was: Object.fromEntries(servedDays(s.actual)), days, pending: !!s.pending, missing: recorded && s.status === 'approved' ? listOf(s, 'approvedDates').filter((d) => d <= today && !actual[d]).sort() : [], points: guest ? 0 : days * RATES.mission };
+  const row = { id: s.id, name: s.name, plan: s.plan, status: s.status, guest, recorded, actual, was: Object.fromEntries(servedDays(s.actual)), days, pending: !!s.pending, missing: recorded && s.status === 'approved' ? Object.keys(s.plan).filter((d) => d <= today && !actual[d]).sort() : [], points: guest ? 0 : days * RATES.mission };
   if (guest) return { ...row, state: 'guest' };
   if (!recorded) row.state = 'new';
   else if (!a) row.state = 'open';
@@ -68,6 +71,12 @@ const paidDays = (actual) => servedDays(actual).filter(([, g]) => g !== 'support
 const samePay = (a, b) => a.days === b.days && a.amount === b.amount && same(a.dates, b.dates) && sameActual(a.paid, b.paid);
 
 // ---------- 讀取 ----------
+// 各梯核准的日子合在一起。同一天兩梯都有時，留要投保的那一組
+export function planOf(signups) {
+  const plan = {};
+  for (const { group, approvedDates } of signups) for (const d of approvedDates) if (!plan[d] || needsCover(group)) plan[d] = group;
+  return plan;
+}
 const rows = (snap) => snap.docs.map((d) => ({ ...d.data(), id: d.id, pending: !!d.metadata?.hasPendingWrites }));
 // 讀不到（沒有權限、離線又沒有快取）就是 null
 const orNull = (p) => p.catch((e) => {
@@ -83,14 +92,18 @@ export async function loadAttendance(c, today = todayTW()) {
   const n = await orNull(getDoc(ref('notices', c.id)));
   if (!n?.exists() || n.data().status === 'draft') return { rights, notice: null, unreadable: !n, rows: [], money: false };
   const notice = n.data();
-  const signups = await getDocs(collection(fs, 'cases', c.id, 'signups')).catch((e) => {
+  const sub = (name) => getDocs(collection(fs, 'cases', c.id, name)).catch((e) => {
     throw e.code === 'permission-denied' ? fail('沒有權限讀取。', e.code) : fail('這一頁還沒有下載過，請連上網路再打開。', 'offline');
   });
-  if (!signups.docs.length && signups.metadata?.fromCache) throw fail('這一頁還沒有下載過，請連上網路再打開。', 'offline');
+  const [served, signups] = await Promise.all([sub('served'), sub('signups')]);
+  if (!served.docs.length && served.metadata?.fromCache) throw fail('這一頁還沒有下載過，請連上網路再打開。', 'offline');
   const ofCase = (name) => orNull(getDocs(query(col(name), where('caseId', '==', c.id))));
   const [att, pts] = await Promise.all([ofCase('attendance'), ofCase('points')]);
   const attBy = new Map((att ? rows(att) : []).map((a) => [a.personId, a]));
-  const people = rows(signups).filter((s) => s.status === 'approved' || attendanceDays(s.actual) || attBy.has(s.id));
+  const approved = rows(signups).filter((s) => s.status === 'approved');
+  const people = rows(served).map((s) => ({ s, mine: approved.filter((x) => x.personId === s.id) }))
+    .map(({ s, mine }) => ({ ...s, status: mine.length ? 'approved' : 'left', plan: planOf(mine) }))
+    .filter((s) => s.status === 'approved' || attendanceDays(s.actual) || attBy.has(s.id));
   const pointsOf = (pid) => pts && rows(pts).filter((p) => p.personId === pid && !p.voidedAt);
 
   let money = null;
@@ -105,7 +118,7 @@ export async function loadAttendance(c, today = todayTW()) {
   }
   return {
     rights, notice, rate: !!money?.rate, money: !!money, moneyError, unread: !att,
-    rows: people.map((s) => rowOf({ signup: s, notice, today, attendance: attBy.get(s.id), points: pointsOf(s.id), money: money && { rate: money.rate, ...money.by.get(s.id) } }))
+    rows: people.map((s) => rowOf({ person: s, notice, today, attendance: attBy.get(s.id), points: pointsOf(s.id), money: money && { rate: money.rate, ...money.by.get(s.id) } }))
       .sort((a, b) => a.guest - b.guest || a.name.localeCompare(b.name, 'zh-Hant')),
   };
 }
@@ -113,7 +126,7 @@ async function readMoney(caseId, people, attBy, staff) {
   const uid = auth.currentUser?.uid;
   const read = (path) => readSensitive(path, { uid });
   const rate = await read(`cases/${caseId}/finance/rate`);
-  const by = new Map(await Promise.all(people.filter((s) => s.kind !== 'guest').map(async (s) => {
+  const by = new Map(await Promise.all(people.filter((s) => !isGuest(s.id)).map(async (s) => {
     const [allowance, contact, now] = await Promise.all([
       attBy.has(s.id) ? read(`cases/${caseId}/allowances/${s.id}`) : null,
       read(`cases/${caseId}/contacts/${s.id}`),
@@ -158,10 +171,10 @@ const soon = (p, ms = 4000) => {
 export async function setActual(caseId, pid, actual, { was, recorded = false } = {}) {
   const days = servedDays(actual);
   if (days.some(([d]) => d > todayTW())) throw fail('還沒到的日子不能記錄出勤');
-  const target = signupRef(caseId, pid);
+  const target = servedRef(caseId, pid);
   if (!was) {
     const s = await getDoc(target);
-    if (!s.exists()) throw fail('找不到這個人的報名');
+    if (!s.exists()) throw fail('找不到這個人的出勤');
     was = s.data().actual || {};
     recorded = !!s.data().actualBy;
   }
@@ -217,10 +230,9 @@ class ExactTime extends Date {
 async function plan(caseId, pid, { uid, seen }) {
   const read = (path) => readSensitive(path, { uid });
   if (isGuest(pid)) throw fail('非搜救員不用核定，沒有積分和補貼');
-  const snap = await fresh(() => getDocFromServer(signupRef(caseId, pid))); // 手機上還沒送出的出勤會先等它送達
-  if (!snap.exists()) throw fail('找不到這個人的報名');
+  const snap = await fresh(() => getDocFromServer(servedRef(caseId, pid))); // 手機上還沒送出的出勤會先等它送達
+  if (!snap.exists()) throw fail('找不到這個人的出勤');
   const s = snap.data();
-  if (s.kind === 'guest') throw fail('非搜救員不用核定，沒有積分和補貼');
   if (!s.actualBy) throw fail('還沒記錄實際出勤');
   if (seen && !sameActual(seen, s.actual)) throw fail('出勤紀錄剛改過，還沒核定。請重新打開這一頁，確認後再核定。', 'changed');
   const served = servedDays(s.actual);

@@ -44,9 +44,9 @@ const signIn = async (n) => {
   await signInAs(mail(n));
   await settle();
 };
-const record = async (actual) => t.put({ 'cases/c1/signups/p4': { ...((await t.read('cases/c1/signups/p4')) || approvedDocs('p4')['cases/c1/signups/p4']), actual, actualBy: mail('recorder') } });
+const record = async (actual) => t.put({ 'cases/c1/served/p4': { ...((await t.read('cases/c1/served/p4')) || approvedDocs('p4')['cases/c1/served/p4']), actual, actualBy: mail('recorder') } });
 const finalize = async (opt) => {
-  remote.set('cases/c1/signups/p4', await t.read('cases/c1/signups/p4'));
+  remote.set('cases/c1/served/p4', await t.read('cases/c1/served/p4'));
   for (const id of remote.ids('points')) remote.delete(`points/${id}`);
   await t.seed(async (db) => {
     for (const d of (await getDocs(collection(db, 'points'))).docs) {

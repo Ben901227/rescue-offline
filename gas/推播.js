@@ -22,8 +22,11 @@ const RECHECK_MS = 60 * 60 * 1000; // 每次只看這段時間內有變動的報
 
 const okId_ = (s) => typeof s === 'string' && s !== '' && !s.includes('/');
 const okFid_ = (s) => /^[\w-]{10,200}$/.test(s);
-const hasActual_ = (s) => Object.keys(s.actual || {}).length > 0;
-const inUse_ = (s) => ['pending', 'approved'].includes(s.status) || hasActual_(s);
+// 一個案件可能召集好幾梯，編號的寫法見 js/lib/callout.js 的 caseOf。實際出勤（served）一個案件一份，不分梯次
+const tripOf_ = (job) => job.trip || job.caseId;
+const okTrip_ = (job) => okId_(job.caseId) && okId_(tripOf_(job)) && caseOf(tripOf_(job)) === job.caseId;
+const hasActual_ = (served) => !!served && Object.keys(served.data.actual || {}).length > 0;
+const isActive_ = (s) => ['pending', 'approved'].includes(s.status);
 const newDoc_ = (path) => ({ name: name_(path) });
 const twDay_ = (ms) => new Date(ms + 8 * 3600000).toISOString().slice(0, 10);
 
@@ -39,14 +42,14 @@ function sendPending_(run, stopAt, memo) {
     limit: 300,
   });
   const rank = (d) => (URGENT.includes(d.data.type) ? URGENT.indexOf(d.data.type) : URGENT.length);
-  // 同一個案件連續改了幾次集合資訊：文字都取最新的，只發最後一則
+  // 同一梯連續改了幾次集合資訊：文字都取最新的，只發最後一則
   const newest = {};
-  const isChange = (d) => d.data.type === 'change' && okId_(d.data.caseId);
+  const isChange = (d) => d.data.type === 'change' && okTrip_(d.data);
   docs.filter(isChange).forEach((d) => {
-    const other = newest[d.data.caseId];
-    if (!other || Date.parse(d.data.at) > Date.parse(other.data.at)) newest[d.data.caseId] = d;
+    const other = newest[tripOf_(d.data)];
+    if (!other || Date.parse(d.data.at) > Date.parse(other.data.at)) newest[tripOf_(d.data)] = d;
   });
-  const outdated = (d) => isChange(d) && newest[d.data.caseId] !== d;
+  const outdated = (d) => isChange(d) && newest[tripOf_(d.data)] !== d;
   docs.filter((d) => !memo.stuck.includes(d.id))
     .sort((a, b) => rank(a) - rank(b) || Date.parse(a.data.at) - Date.parse(b.data.at))
     .forEach((job) => {
@@ -99,7 +102,7 @@ function sendJob_(job, drop, stopAt, memo) {
   }
 
   const { title, body, url } = plan.text;
-  const data = { title, body, url, tag: job.data.type === 'change' ? `change~${job.data.caseId}` : job.id };
+  const data = { title, body, url, tag: job.data.type === 'change' ? `change~${tripOf_(job.data)}` : job.id };
   let todo = state.left;
   const again = []; // 暫時失敗的，下次執行再試
   while (todo.length) {
@@ -149,18 +152,20 @@ const must_ = (writes) => {
 };
 
 // 這則通知要給誰、寫什麼。不該發就回傳 null
-function plan_({ type, caseId, personId, count }, memo) {
+function plan_(job, memo) {
+  const { type, caseId, personId, count } = job;
   const people = (pids) => membersBy_('personId', pids.filter(okId_)).map((m) => m.email);
   const admins = () => [...membersBy_('role', ['admin']).map((m) => m.email), ...owner_()];
   if (type === 'bind') return { emails: admins(), text: pushText(type, null) };
   if (type === 'cleanup') return { emails: admins(), text: { title: '過期的保險資料還沒刪完', body: `還有 ${Number(count) || 0} 人，明天會繼續刪除`, url: '#/admin' } };
   if (type === 'extend' || type === 'expiring') return okId_(personId) ? { emails: people([personId]), text: pushText(type, null) } : null;
 
-  if (!okId_(caseId)) return null;
-  const [notice] = get_([`notices/${caseId}`]);
+  if (!okTrip_(job)) return null;
+  const trip = tripOf_(job);
+  const [notice] = get_([`notices/${trip}`]);
   if (!notice) return null;
   const n = notice.data;
-  const to = (emails) => ({ emails, text: pushText(type, { ...n, id: caseId }) });
+  const to = (emails) => ({ emails, text: pushText(type, { ...n, id: trip }) });
   if (type === 'call') {
     if (n.status !== 'open') return null;
     const audience = Array.isArray(n.audience) ? n.audience : [];
@@ -170,10 +175,11 @@ function plan_({ type, caseId, personId, count }, memo) {
   }
   if (type === 'change' || type === 'cancel') {
     if (!(type === 'change' ? ['open', 'ended'] : ['cancelled']).includes(n.status)) return null; // 結束報名後，已核准的人仍要知道集合變更
-    return to(people(query_({ from: [{ collectionId: 'signups' }], where: where_('status', 'EQUAL', encodeValue('approved')) }, `cases/${caseId}`).docs.map((d) => d.id)));
+    return to(people(query_({ from: [{ collectionId: 'signups' }], where: where_('status', 'EQUAL', encodeValue('approved')) }, `cases/${caseId}`).docs
+      .filter((d) => d.id === signupId(trip, d.data.personId)).map((d) => d.data.personId))); // 只通知這一梯的人
   }
   if (!['result', 'signup', 'withdraw'].includes(type) || !okId_(personId)) return null;
-  const [signup, theCase] = get_([`cases/${caseId}/signups/${personId}`, `cases/${caseId}`]);
+  const [signup, theCase] = get_([`cases/${caseId}/signups/${signupId(trip, personId)}`, `cases/${caseId}`]);
   if (!signup || !theCase) return null;
   if (type === 'result') return to(people([personId]));
   return to(people((theCase.data.aclLeaders || []).filter((pid) => pid !== personId)));
@@ -260,15 +266,21 @@ function fillContacts_(run, stopAt, everything = false) {
   [where_('status', 'EQUAL', encodeValue('open')), where_('updatedAt', 'GREATER_THAN', encodeValue(since))].forEach((where) => {
     query_({ from: [{ collectionId: 'notices' }], where, select: { fields: [{ fieldPath: 'status' }] } }).docs.forEach((d) => notices.set(d.id, d));
   });
-  for (const caseId of notices.keys()) {
+  // 同一個案件的每一梯一起看，一個人只補一次
+  for (const caseId of new Set([...notices.keys()].map(caseOf))) {
     if (Date.now() > stopAt) return false;
     const where = everything ? where_('kind', 'EQUAL', encodeValue('added')) : where_('updatedAt', 'GREATER_THAN', encodeValue(new Date(Date.now() - RECHECK_MS)));
-    const pids = query_({ from: [{ collectionId: 'signups' }], where }, `cases/${caseId}`).docs.filter((d) => needsContact_(d)).map((d) => d.id);
-    if (!pids.length) continue;
-    const have = get_(pids.map((pid) => `cases/${caseId}/contacts/${pid}`));
-    pids.filter((_, i) => !have[i]).forEach((pid) => {
+    const signups = query_({ from: [{ collectionId: 'signups' }], where }, `cases/${caseId}`).docs.filter((d) => needsContact_(d));
+    if (!signups.length) continue;
+    const have = get_(signups.map((d) => `cases/${caseId}/contacts/${d.data.personId}`));
+    const missing = signups.filter((_, i) => !have[i]);
+    // 已經離開的，有實際出勤才要補
+    const left = missing.filter((d) => !isActive_(d.data));
+    const served = left.length ? get_(left.map((d) => `cases/${caseId}/served/${d.data.personId}`)) : [];
+    const skip = left.filter((_, i) => !hasActual_(served[i]));
+    missing.filter((d) => !skip.includes(d)).forEach((d) => {
       try {
-        if (fillContact_(caseId, pid)) run.filled = (run.filled || 0) + 1;
+        if (fillContact_(caseId, d.id, d.data.personId)) run.filled = (run.filled || 0) + 1;
       } catch (e) {
         run.failed++;
         console.error(`有一筆聯絡資料沒有補上：${e.message}`);
@@ -278,15 +290,17 @@ function fillContacts_(run, stopAt, everything = false) {
   return true;
 }
 
-const needsContact_ = (d) => d.data.kind === 'added' && !d.id.startsWith('guest-') && inUse_(d.data);
+const needsContact_ = (d) => d.data.kind === 'added' && okId_(d.data.personId) && !d.data.personId.startsWith('guest-');
 
-function fillContact_(caseId, pid) {
-  const paths = [`cases/${caseId}/signups/${pid}`, `notices/${caseId}`, `cases/${caseId}`, `peoplePrivate/${pid}`, `cases/${caseId}/contacts/${pid}`];
-  return atomic_(paths, ([signup, notice, theCase, priv, contact]) => {
+// id 是報名的文件編號，第二梯以後比人員編號多了梯次
+function fillContact_(caseId, id, pid) {
+  const trip = caseId + id.slice(pid.length);
+  const paths = [`cases/${caseId}/signups/${id}`, `notices/${trip}`, `cases/${caseId}`, `peoplePrivate/${pid}`, `cases/${caseId}/contacts/${pid}`, `cases/${caseId}/served/${pid}`];
+  return atomic_(paths, ([signup, notice, theCase, priv, contact, served]) => {
     if (!signup || !notice || !theCase || contact || !needsContact_(signup)) return [];
-    if (notice.data.status === 'cancelled' && !hasActual_(signup.data)) return [];
+    if (!hasActual_(served) && (notice.data.status === 'cancelled' || !isActive_(signup.data))) return [];
     if (!priv) throw new Error('沒有人員檔');
-    const set = {};
+    const set = tripField(trip);
     ['phone', 'emergency', 'expiry', 'validFrom'].forEach((f) => {
       if (priv.data[f] !== null && priv.data[f] !== undefined) set[f] = priv.data[f];
     });
@@ -350,6 +364,14 @@ function notifyExpiry_(run, stopAt, memo) {
 // 還沒結案的案件編號。transaction：在交易裡重新確認時傳入
 const openCases_ = (transaction) => query_({ from: [{ collectionId: 'cases' }], select: { fields: [{ fieldPath: 'closedAtMs' }] } }, '', transaction).docs.filter((c) => !c.data.closedAtMs).map((c) => c.id);
 
+// 這些人在這個案件還要用到保險資料的：任何一梯有報名，或有實際出勤
+function busyIn_(caseId, pids, transaction) {
+  const active = chunks_(pids).flatMap((some) => query_({ from: [{ collectionId: 'signups' }], where: where_('personId', 'IN', encodeValue(some)) }, `cases/${caseId}`, transaction).docs)
+    .filter((d) => isActive_(d.data)).map((d) => d.data.personId);
+  const served = get_(pids.map((pid) => `cases/${caseId}/served/${pid}`), transaction ? { transaction } : {});
+  return new Set([...active, ...pids.filter((_, i) => hasActual_(served[i]))]);
+}
+
 // 效期過了滿一年，刪掉保險資料。沒有效期的不刪（可能是還沒匯入）；還在沒結案的召集裡的，保險還要用，也先不刪
 function purgeInsurance_(run, stopAt, memo) {
   const today = twDay_(Date.now());
@@ -360,8 +382,8 @@ function purgeInsurance_(run, stopAt, memo) {
   if (!pids.length) return true;
   openCases_().forEach((caseId) => {
     if (!pids.length) return;
-    const signups = get_(pids.map((pid) => `cases/${caseId}/signups/${pid}`));
-    pids = pids.filter((_, i) => !signups[i] || !inUse_(signups[i].data));
+    const busy = busyIn_(caseId, pids);
+    pids = pids.filter((pid) => !busy.has(pid));
   });
 
   // 今天刪過幾人記在 DAILY，中途出錯再試時才不會重新算起
@@ -373,8 +395,7 @@ function purgeInsurance_(run, stopAt, memo) {
     const gone = atomic_(paths, ([priv, insurance], transaction) => {
       if (!due(priv) || !insurance) return [];
       // 刪了救不回來：再確認一次沒有剛被加入召集、案件沒有剛重新開案
-      const open = openCases_(transaction);
-      if (open.length && get_(open.map((c) => `cases/${c}/signups/${pid}`), { transaction }).some((s) => s && inUse_(s.data))) return [];
+      if (openCases_(transaction).some((c) => busyIn_(c, [pid], transaction).size)) return [];
       return [
         ...['insurance', 'insuranceMine', 'insuranceStatus'].map((c) => ({ delete: name_(`${c}/${pid}`) })),
         update_(newDoc_(`audit/${Utilities.getUuid()}`), { by: 'backend', action: 'insurance.expire', target: pid, detail: { expiry: priv.data.expiry } }, { stamps: ['at'] }),

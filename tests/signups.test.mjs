@@ -25,12 +25,14 @@ const notice = () => get('notices/c1');
 const mine = (pid) => get(`cases/c1/signups/${pid}`);
 const theCase = () => get('cases/c1');
 const signup = (pid, x = {}) => remote.set(`cases/c1/signups/${pid}`, {
-  personId: pid, name: `虛構${pid}`, group: 'field', dates: D, approvedDates: [], signedDates: D, status: 'pending', signSeq: 1, submitId: `s-${pid}`, kind: 'self', actual: {}, at: '2030-01-01', updatedAt: '2030-01-01', by: ME, ...x,
+  personId: pid, name: `虛構${pid}`, group: 'field', dates: D, approvedDates: [], signedDates: D, status: 'pending', signSeq: 1, submitId: `s-${pid}`, kind: 'self', at: '2030-01-01', updatedAt: '2030-01-01', by: ME, ...x,
 });
 // 直接放進雲端的「已核准」
-const approved = (pid, x = {}) => {
-  signup(pid, { status: 'approved', approvedDates: x.dates || D, ...x });
-  remote.set(`cases/c1/team/${pid}`, { name: `虛構${pid}`, group: x.group || 'field', dates: D });
+const approved = (pid, { worked, ...rest } = {}) => {
+  const x = { ...rest, worked };
+  signup(pid, { status: 'approved', approvedDates: rest.dates || D, ...rest });
+  remote.set(`cases/c1/team/${pid}`, { name: `虛構${pid}`, trips: { c1: { group: x.group || 'field', dates: D } }, last: 'c1' });
+  remote.set(`cases/c1/served/${pid}`, { name: `虛構${pid}`, actual: x.worked || {} });
   const c = theCase();
   remote.set('cases/c1', { ...c, aclPeople: [...new Set([...c.aclPeople, pid])], aclNames: { ...c.aclNames, [pid]: `虛構${pid}` } });
   remote.set('notices/c1', { ...notice(), approved: { ...notice().approved, field: notice().approved.field + 1 } });
@@ -69,7 +71,8 @@ test('核准：報名、名單、案件權限、人數、修改歷史、通知�
   assert.deepEqual(await co.approveSignup('c1', 'p3', { group: 'support', dates: D.slice(0, 2) }), { over: false });
   const s = mine('p3');
   assert.deepEqual([s.status, s.group, s.dates, s.approvedDates, s.signedDates, s.by], ['approved', 'support', D.slice(0, 2), D.slice(0, 2), D, LEAD]);
-  assert.deepEqual(get('cases/c1/team/p3'), { name: '虛構p3', group: 'support', dates: D.slice(0, 2) });
+  assert.deepEqual(get('cases/c1/team/p3'), { name: '虛構p3', trips: { c1: { group: 'support', dates: D.slice(0, 2) } }, last: 'c1' });
+  assert.deepEqual((({ name, actual, by }) => [name, actual, by])(get('cases/c1/served/p3')), ['虛構p3', {}, LEAD]);
   assert.deepEqual([theCase().aclPeople, theCase().aclLeaders, theCase().aclNames.p3], [['p1', 'p3'], ['p1'], '虛構p3']);
   assert.deepEqual([notice().approved, notice().last, notice().rev], [{ field: 0, support: 1, drone: 0 }, 'p3', 4]);
   const h = get(`cases/c1/history/${theCase().lastRev}`);
@@ -100,7 +103,7 @@ test('兩支手機同時核准不同的人，人數是 2；超過名額會告知
 test('換組：兩組的人數一減一加', async () => {
   approved('p3');
   await co.approveSignup('c1', 'p3', { group: 'support', dates: D });
-  assert.deepEqual([notice().approved, get('cases/c1/team/p3').group], [{ field: 0, support: 1, drone: 0 }, 'support']);
+  assert.deepEqual([notice().approved, get('cases/c1/team/p3').trips.c1.group], [{ field: 0, support: 1, drone: 0 }, 'support']);
 });
 
 test('核准後增加日期：原本的不受影響；可以核准或不同意新日期', async () => {
@@ -109,7 +112,7 @@ test('核准後增加日期：原本的不受影響；可以核准或不同意�
   assert.deepEqual([mine('p3').dates, mine('p3').approvedDates, mine('p3').status, notice().approved.field, jobs()], [D.slice(0, 1), D.slice(0, 1), 'approved', 1, ['result~c1~p3~2~4']]);
   signup('p3', { status: 'approved', approvedDates: D.slice(0, 1), signSeq: 3 });
   await co.approveSignup('c1', 'p3', { group: 'field', dates: D });
-  assert.deepEqual([mine('p3').approvedDates, get('cases/c1/team/p3').dates, notice().approved.field], [D, D, 1]);
+  assert.deepEqual([mine('p3').approvedDates, get('cases/c1/team/p3').trips.c1.dates, notice().approved.field], [D, D, 1]);
 });
 
 test('不能核准的情況：保險資料不完整、日期不在報名裡、已取消', async () => {
@@ -141,9 +144,9 @@ test('移除：要填原因，移出名單與案件，通知本人', async () =>
 });
 
 test('已有實際出勤的人被移除，保留名單、檢視權與出勤', async () => {
-  approved('p3', { actual: { [D[0]]: 'field' } });
+  approved('p3', { worked: { [D[0]]: 'field' } });
   await co.withdrawSignup('c1', 'p3', '提早下山');
-  assert.deepEqual([mine('p3').status, mine('p3').actual, theCase().aclPeople, !!get('cases/c1/team/p3'), notice().approved.field], ['removed', { [D[0]]: 'field' }, ['p1', 'p3'], true, 0]);
+  assert.deepEqual([mine('p3').status, get('cases/c1/served/p3').actual, theCase().aclPeople, !!get('cases/c1/team/p3'), notice().approved.field], ['removed', { [D[0]]: 'field' }, ['p1', 'p3'], true, 0]);
 });
 
 test('本人取消：移出案件、人數減一；第一天之後不能自己取消', async () => {

@@ -18,11 +18,13 @@ const AT = '2026-12-01T00:00:00.123456Z'; // 雲端的時間比 Date 精細，�
 const [D1, D2, D3, D4, D5] = ['2026-11-01', '2026-11-02', '2026-11-03', '2026-11-04', '2026-11-05'];
 const on = (group, ...days) => Object.fromEntries(days.map((d) => [d, group]));
 const RATE = { first: 700, next: 300 };
-const signup = (pid, actual, x = {}) => remote.set(`cases/c1/signups/${pid}`, { personId: pid, name: `虛構${pid}`, group: 'field', dates: [D1], approvedDates: [D1], status: 'approved', kind: 'self', actual, actualBy: 'recorder@example.com', ...x });
+const signup = (pid, x = {}) => remote.set(`cases/c1/signups/${pid}`, { personId: pid, name: `虛構${pid}`, group: 'field', dates: [D1], approvedDates: [D1], status: 'approved', kind: 'self', ...x });
+// 實際出勤，一個人在一個案件一份
+const served = (pid, actual, actualBy = 'recorder@example.com') => remote.set(`cases/c1/served/${pid}`, { name: `虛構${pid}`, actual, ...(actualBy ? { actualBy } : {}) });
 const contact = (pid, x = {}) => remote.set(`cases/c1/contacts/${pid}`, { phone: '0900000000', emergency: { name: '虛構親友', phone: '0900000001', relation: '' }, expiry: '2029-01-01', ...x });
 const priv = (pid, x = {}) => remote.set(`peoplePrivate/${pid}`, { email: '', phone: '0900000000', emergency: { name: '虛構親友', phone: '0900000001', relation: '' }, start: '2026-01-01', expiry: '2029-01-01', ...x });
 const notice = (x = {}) => remote.set('notices/c1', { title: '示範山', category: 'mission', startDate: D1, endDate: D5, capDays: 3, drill: false, status: 'open', ...x });
-const person = (pid, actual, x) => (signup(pid, actual, x), contact(pid), priv(pid));
+const person = (pid, actual, x) => (signup(pid, x), served(pid, actual), contact(pid), priv(pid));
 const attendance = (pid = 'p1') => remote.get(`attendance/c1_${pid}`);
 const allowance = (pid = 'p1') => remote.get(`cases/c1/allowances/${pid}`);
 const points = (pid = 'p1') => remote.ids('points').map((id) => ({ id, ...remote.get(`points/${id}`) })).filter((p) => p.personId === pid);
@@ -86,7 +88,7 @@ test('同樣內容核定兩次：不再寫入，不會多出積分', async () =>
 
 test('3 天改成 2 天：作廢 1 筆、金額重算、log 照抄改之前的內容', async () => {
   await ok();
-  signup('p1', on('field', D1, D2));
+  served('p1', on('field', D1, D2));
   await ok();
   assert.deepEqual([attendance().rev, attendance().days, live().length, points().length], [2, 2, 2, 3]);
   assert.equal(points().find((p) => p.voidedAt).date, D3);
@@ -98,7 +100,7 @@ test('3 天改成 2 天：作廢 1 筆、金額重算、log 照抄改之前的�
 });
 
 test('5 天、上限 3 天：積分 10 分，補貼 3 天', async () => {
-  signup('p1', on('drone', D1, D2, D3, D4, D5));
+  served('p1', on('drone', D1, D2, D3, D4, D5));
   await ok();
   assert.equal(live().reduce((n, p) => n + p.points, 0), 10);
   assert.deepEqual([allowance().days, allowance().amount], [3, 1300]);
@@ -133,9 +135,9 @@ test('演練、草稿、非搜救員、還沒記錄、有未來日期：都不�
   notice();
   person('guest-1', on('field', D1), { kind: 'guest' });
   assert.match(await why('guest-1'), /非搜救員/);
-  signup('p1', {}, { actualBy: undefined });
+  served('p1', {}, null);
   assert.match(await why(), /還沒記錄/);
-  signup('p1', on('field', D1, '2099-01-01'));
+  served('p1', on('field', D1, '2099-01-01'));
   assert.match(await why(), /還沒到/);
   assert.equal(rest.commits.length, 0);
 });
@@ -185,7 +187,7 @@ test('幹部手動作廢的積分：重新核定不會加回來', async () => {
   await ok();
   const id = `mission~c1~${D1}~1_p1`;
   remote.set(`points/${id}`, { ...remote.get(`points/${id}`), voidedAt: AT, voidReason: '重複登記' });
-  signup('p1', on('field', D1, D2));
+  served('p1', on('field', D1, D2));
   await signIn(STAFF);
   await ok();
   assert.deepEqual(live().map((p) => p.date), [D2]);
@@ -193,9 +195,9 @@ test('幹部手動作廢的積分：重新核定不會加回來', async () => {
 
 test('拿掉的日子又補回來：帶隊官不能送出，要請幹部；幹部可以', async () => {
   await ok();
-  signup('p1', on('field', D1, D2));
+  served('p1', on('field', D1, D2));
   await ok();
-  signup('p1', on('field', D1, D2, D3));
+  served('p1', on('field', D1, D2, D3));
   const r = await att.finalizeAttendance('c1', ['p1']);
   assert.match(r.reasons.p1, /請幹部核定/);
   assert.equal(rest.commits.length, 2);
@@ -272,17 +274,17 @@ test('複製單價：之後改單價，舊案件不變；還沒設定時不寫',
 
 test('實際出勤：只送改過的那幾天，別人同時改的其他天不會被蓋掉', async () => {
   const was = on('field', D1, D2);
-  signup('p1', { ...was, [D3]: 'drone' }); // 別人剛加了第三天
+  served('p1', { ...was, [D3]: 'drone' }); // 別人剛加了第三天
   assert.equal(await att.setActual('c1', 'p1', { [D1]: 'support' }, { was, recorded: true }), 'sent');
-  const s = remote.get('cases/c1/signups/p1');
+  const s = remote.get('cases/c1/served/p1');
   assert.deepEqual([s.actual, s.actualBy], [{ [D1]: 'support', [D3]: 'drone' }, LEADER]);
   assert.deepEqual(calls[0].fields, [`actual.${D1}`, `actual.${D2}`, 'actualBy', 'updatedAt']);
 });
 
 test('實際出勤：都沒到也要能記；沒有改就不寫；未來的日子和不對的組別不收', async () => {
-  signup('p1', {}, { actualBy: undefined });
+  served('p1', {}, null);
   await att.setActual('c1', 'p1', {}, { was: {} });
-  assert.equal(remote.get('cases/c1/signups/p1').actualBy, LEADER);
+  assert.equal(remote.get('cases/c1/served/p1').actualBy, LEADER);
   calls.length = 0;
   await att.setActual('c1', 'p1', {}, { was: {}, recorded: true });
   assert.equal(calls.length, 0);
@@ -291,20 +293,20 @@ test('實際出勤：都沒到也要能記；沒有改就不寫；未來的日�
 });
 
 test('畫面的一列：預估、已核定、改過、效期變了；沒有權限的人拿不到金額', () => {
-  const s = { id: 'p1', name: '虛構', group: 'field', kind: 'self', status: 'approved', approvedDates: [D1, D2], actual: {} };
-  const base = { signup: s, notice: { capDays: 3, category: 'mission' }, today: D1, money: { rate: RATE, contact: { expiry: '2029-01-01' } } };
+  const s = { id: 'p1', name: '虛構', status: 'approved', plan: on('field', D1, D2), actual: {} };
+  const base = { person: s, notice: { capDays: 3, category: 'mission' }, today: D1, money: { rate: RATE, contact: { expiry: '2029-01-01' } } };
   let r = att.rowOf(base);
   assert.deepEqual([r.state, r.recorded, r.actual, r.pay.amount], ['new', false, on('field', D1), 700]); // 先帶入核准而且已經到的日子
-  const done = { signup: { ...s, actual: on('field', D1, D2), actualBy: 'x' }, attendance: { actual: on('field', D2, D1), category: 'mission', rev: 1 }, today: D5 };
+  const done = { person: { ...s, actual: on('field', D1, D2), actualBy: 'x' }, attendance: { actual: on('field', D2, D1), category: 'mission', rev: 1 }, today: D5 };
   const paid = { days: 2, dates: [D1, D2], paid: on('field', D1, D2), amount: 1000, rev: 1 };
   r = att.rowOf({ ...base, ...done, money: { ...base.money, allowance: paid } });
   assert.deepEqual([r.state, r.days, r.points, r.pay.amount], ['final', 2, 4, 1000]);
-  assert.equal(att.rowOf({ ...base, ...done, signup: { ...done.signup, actual: on('field', D1) }, money: { ...base.money, allowance: paid } }).state, 'changed');
+  assert.equal(att.rowOf({ ...base, ...done, person: { ...done.person, actual: on('field', D1) }, money: { ...base.money, allowance: paid } }).state, 'changed');
   assert.equal(att.rowOf({ ...base, ...done, money: { ...base.money, contact: { expiry: D1 }, allowance: paid } }).state, 'pay');
   assert.equal(att.rowOf({ ...base, ...done, money: { ...base.money, rate: null } }).pay, null);
   r = att.rowOf({ ...base, ...done, money: null });
   assert.deepEqual([r.state, 'pay' in r], ['final', false]);
-  r = att.rowOf({ ...base, signup: { ...s, id: 'guest-1', kind: 'guest', actual: on('field', D1), actualBy: 'x' } });
+  r = att.rowOf({ ...base, person: { ...s, id: 'guest-1', actual: on('field', D1), actualBy: 'x' } });
   assert.deepEqual([r.state, r.points, 'pay' in r], ['guest', 0, false]);
 });
 
@@ -363,9 +365,9 @@ test('幹部因為效期改了而把補貼更正成 0：帶隊官看到的也是
 });
 
 test('別人剛記過或改過同一天：不蓋掉，請他重新確認；內容一樣就算送達', async () => {
-  signup('p1', on('field', D1)); // 打開畫面時還沒記錄，之後別人記了只到一天
+  served('p1', on('field', D1)); // 打開畫面時還沒記錄，之後別人記了只到一天
   await assert.rejects(att.setActual('c1', 'p1', on('field', D1, D2, D3), { was: {}, recorded: false }), /別人/);
-  assert.deepEqual(remote.get('cases/c1/signups/p1').actual, on('field', D1));
+  assert.deepEqual(remote.get('cases/c1/served/p1').actual, on('field', D1));
   await assert.rejects(att.setActual('c1', 'p1', on('support', D1), { was: on('drone', D1), recorded: true }), /別人/);
   assert.equal(await att.setActual('c1', 'p1', on('field', D1), { was: {}, recorded: false }), 'sent');
 });
@@ -383,9 +385,9 @@ test('幹部手動作廢過的日子，拿掉再加回來也不會恢復積分',
   await ok();
   const id = `points/mission~c1~${D1}~1_p1`;
   remote.set(id, { ...remote.get(id), voidedAt: AT, voidReason: '重複登記' });
-  signup('p1', on('field', D2, D3));
+  served('p1', on('field', D2, D3));
   await ok();
-  signup('p1', on('field', D1, D2, D3));
+  served('p1', on('field', D1, D2, D3));
   await ok();
   assert.deepEqual(live().map((p) => p.date), [D2, D3]);
 });
@@ -397,16 +399,35 @@ test('補貼暫時讀不到：出勤照樣能看、能記', async () => {
 });
 
 test('記過之後，核准而且已經到的日子還沒記，要列出來', () => {
-  const s = { id: 'p1', name: '虛構', group: 'field', kind: 'self', status: 'approved', approvedDates: [D1, D2, D3], actual: on('field', D1), actualBy: 'x' };
-  assert.deepEqual(att.rowOf({ signup: s, notice: { category: 'mission' }, today: D2 }).missing, [D2]);
-  assert.deepEqual(att.rowOf({ signup: { ...s, actualBy: undefined, actual: {} }, notice: { category: 'mission' }, today: D2 }).missing, []);
+  const s = { id: 'p1', name: '虛構', status: 'approved', plan: on('field', D1, D2, D3), actual: on('field', D1), actualBy: 'x' };
+  assert.deepEqual(att.rowOf({ person: s, notice: { category: 'mission' }, today: D2 }).missing, [D2]);
+  assert.deepEqual(att.rowOf({ person: { ...s, actualBy: undefined, actual: {} }, notice: { category: 'mission' }, today: D2 }).missing, []);
 });
 
 test('補貼超過 30 天：整個人不核定，原因要寫清楚', async () => {
   const days = Array.from({ length: 31 }, (_, i) => new Date(Date.UTC(2026, 9, 1 + i)).toISOString().slice(0, 10));
   notice({ capDays: 40 });
-  signup('p1', on('field', ...days));
+  served('p1', on('field', ...days));
   const r = await att.finalizeAttendance('c1', ['p1']);
   assert.match(r.reasons.p1, /超過 30 天/);
   assert.equal(points().length, 0);
+});
+
+test('兩梯都去：日子合在一起，第一天的補貼只算一次，天數上限整個案件一起算', async () => {
+  notice({ capDays: 4 });
+  remote.set('notices/c1.2', { caseId: 'c1', title: '示範山', category: 'mission', startDate: D4, endDate: D5, capDays: 1, drill: false, status: 'open' });
+  signup('p1', { approvedDates: [D1, D2, D3] });
+  remote.set('cases/c1/signups/p1.2', { personId: 'p1', name: '虛構p1', group: 'support', approvedDates: [D3, D4, D5], status: 'approved', kind: 'self' });
+  const [row] = (await att.loadAttendance(CASE)).rows;
+  assert.deepEqual(row.plan, { ...on('field', D1, D2, D3), ...on('support', D4, D5) }); // 同一天兩梯都有：留要投保的
+  assert.deepEqual([row.id, row.missing], ['p1', [D4, D5]]);
+  served('p1', on('field', D1, D2, D3, D4, D5));
+  await ok();
+  assert.deepEqual([allowance().days, allowance().amount, live().length], [4, 700 + 300 * 3, 5]);
+});
+
+test('離開所有梯次、有過出勤的人仍在名單，標示已離開', async () => {
+  signup('p1', { status: 'removed' });
+  const [row] = (await att.loadAttendance(CASE)).rows;
+  assert.deepEqual([row.status, row.plan, row.missing, row.days], ['left', {}, [], 3]);
 });

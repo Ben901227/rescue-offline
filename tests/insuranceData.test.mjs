@@ -161,7 +161,8 @@ test('投保名單不列後勤；報後勤、實際去了現場的要列，只�
   await listed();
   const s = { name: '後勤甲', group: 'support', status: 'approved', dates: ['2030-01-01', '2030-01-02'], approvedDates: ['2030-01-01', '2030-01-02'], signSeq: 1, kind: 'self' };
   remote.set('cases/c1/signups/p4', { ...s, personId: 'p4' });
-  remote.set('cases/c1/signups/p5', { ...s, personId: 'p5', name: '後勤乙', actual: { '2030-01-01': 'support', '2030-01-02': 'field' } });
+  remote.set('cases/c1/signups/p5', { ...s, personId: 'p5', name: '後勤乙' });
+  remote.set('cases/c1/served/p5', { name: '後勤乙', actual: { '2030-01-01': 'support', '2030-01-02': 'field' } });
   await signIn(BOSS);
   const rows = await ins.insuredList('c1');
   assert.deepEqual(rows.map((r) => r.name).sort(), ['後勤乙', '王小明', '陳阿山'].sort());

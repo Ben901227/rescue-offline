@@ -6,7 +6,7 @@ import './fixtures/peopleFirebase.mjs';
 const { cardHtml, historyHtml, summaryHtml, dayColumns, ready, overlay } = await import('../js/views/attendance.js');
 
 const D1 = '2026-11-01';
-const row = (x = {}) => ({ id: 'p1', name: '虛構一', group: 'field', status: 'approved', guest: false, recorded: true, actual: { [D1]: 'field' }, was: { [D1]: 'field' }, days: 1, points: 2, state: 'open', pending: false, ...x });
+const row = (x = {}) => ({ id: 'p1', name: '虛構一', plan: { [D1]: 'field' }, status: 'approved', guest: false, recorded: true, actual: { [D1]: 'field' }, was: { [D1]: 'field' }, days: 1, points: 2, state: 'open', pending: false, ...x });
 const lead = { rights: { lead: true, record: true, staff: false }, money: true, rate: true, notice: { drill: false }, dates: [D1] };
 const rec = { ...lead, rights: { lead: false, record: true, staff: false }, money: false, rate: false };
 const text = (html) => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');

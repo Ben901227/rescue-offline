@@ -1689,14 +1689,20 @@ export async function setCaseAccess(id, picked, { names = {}, base = null } = {}
   });
   log.info('案件', '已更新參與的人', id);
 }
+// 一個案件的每一梯召集：第一梯的編號就是案件編號，之後的用 caseId 查
+async function noticesOf(id, one = getDoc, many = getDocs) {
+  const [first, later] = await Promise.all([one(doc(fs, 'notices', id)), many(query(collection(fs, 'notices'), where('caseId', '==', id)))]);
+  return [...(first.exists() ? [first] : []), ...later.docs];
+}
 // 結案。還在讓人報名的召集一起結束，不另外通知
 export async function closeCase(id) {
-  const notice = doc(fs, 'notices', id);
-  // 沒有召集、或規則還沒部署就是 null；其他原因讀不到就不結案，免得召集還開著
-  const read = () => within(getDocFromServer(notice), 15000).then((d) => (d.exists() ? d.data() : null), (e) => {
-    if (e.code === 'permission-denied') return null;
+  // 還開著的每一梯。沒有召集、或規則還沒部署就是空的；其他原因讀不到就不結案，免得召集還開著
+  const read = () => within(noticesOf(id, getDocFromServer, getDocsFromServer), 15000).then((list) => list.filter((d) => d.data().status === 'open'), (e) => {
+    if (e.code === 'permission-denied') return [];
     throw new Error('讀不到這個案件的召集，沒有結案。請到訊號好的地方再試一次', { cause: e });
   });
+  const end = (d) => ({ status: 'ended', rev: d.data().rev + 1, updatedAt: serverTimestamp(), by: email() });
+  const revs = (list) => list.map((d) => `${d.id}:${d.data().rev}`).join();
   for (let turn = 1; ; turn++) {
     let seen = null;
     try {
@@ -1705,15 +1711,14 @@ export async function closeCase(id) {
         return { 'meta.status': '結案', closedAtMs: Date.now(), updatedAt: new Date().toISOString(), updatedBy: email() };
       }, async (batch) => {
         seen = await read();
-        if (seen?.status === 'open') batch.update(notice, { status: 'ended', rev: seen.rev + 1, updatedAt: serverTimestamp(), by: email() });
+        for (const d of seen) batch.update(d.ref, end(d));
       });
       // 結案的同時別人剛好按下發送：再看一次
-      const now = seen?.status === 'open' ? null : await read().catch(() => null);
-      if (now?.status === 'open') await updateDoc(notice, { status: 'ended', rev: now.rev + 1, updatedAt: serverTimestamp(), by: email() }).catch((e) => log.warn('案件', '結案後召集沒有結束', e.message));
+      for (const d of await read().catch(() => [])) await updateDoc(d.ref, end(d)).catch((e) => log.warn('案件', '結案後召集沒有結束', e.message));
       break;
     } catch (e) {
       // 剛好有人報名審核，召集的 rev 變了：重讀再做
-      const moved = e.cause?.code === 'permission-denied' && seen && turn < 4 && (await read().catch(() => null))?.rev !== seen.rev;
+      const moved = e.cause?.code === 'permission-denied' && seen && turn < 4 && revs(await read().catch(() => [])) !== revs(seen);
       if (!moved) throw e;
     }
   }
@@ -1950,7 +1955,7 @@ export async function deleteCase(id, root = casesRoot()) {
   }
   // 修改歷史、報名只能和案件一起刪，或案件刪掉之後再刪：一批最多 500 筆，其餘分批清。
   // 召集和報名底下的聯絡資料、名單、補貼也一起刪；出勤、積分、簽名是另外的集合，保留
-  const subs = root === 'cases' ? ['history', 'signups', 'contacts', 'team', 'allowances', 'finance'].map((sub) => query(collection(fs, root, id, sub), limit(499))) : [];
+  const subs = root === 'cases' ? ['history', 'signups', 'contacts', 'team', 'served', 'allowances', 'finance'].map((sub) => query(collection(fs, root, id, sub), limit(499))) : [];
   if (root === 'cases') subs.push(query(collection(fs, 'pushJobs'), where('caseId', '==', id), limit(499))); // 編號固定，留著的話還原後就不能再發送
   const noRules = (e) => { // 有這些資料的規則還沒部署，不會有資料
     if (e.code === 'permission-denied') return { docs: [] };
@@ -1962,9 +1967,9 @@ export async function deleteCase(id, root = casesRoot()) {
     return refs.slice(0, max);
   };
   const first = writeBatch(fs).delete(doc(fs, root, id));
-  const notice = root === 'cases' && (await getDoc(doc(fs, 'notices', id)).catch((e) => noRules(e) && null));
-  if (notice?.exists()) first.delete(notice.ref);
-  for (const r of await rest(498)) first.delete(r);
+  const notices = root === 'cases' ? await noticesOf(id).catch((e) => noRules(e).docs) : [];
+  for (const d of notices) first.delete(d.ref);
+  for (const r of await rest(499 - notices.length)) first.delete(r);
   await first.commit();
   try {
     for (let left = await rest(499); left.length; left = await rest(499)) {

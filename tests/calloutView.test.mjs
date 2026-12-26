@@ -132,3 +132,17 @@ test('沒有保險資料：有需要後勤就先讓他選組別，沒有才擋',
   assert.equal(joinBlock({ ...at, notice: need(1) }), null);
   assert.equal(joinBlock({ ...at, notice: need(0) }).href, '#/insurance');
 });
+
+test('再開一梯：帶入上一梯，日期接在後面、天數相同；過了就從今天', async () => {
+  const { nextTrip, followNotice, teamTexts } = await import('../js/lib/calloutView.js');
+  assert.equal(nextTrip('c1', [{ id: 'c1' }, { id: 'c1.3' }, { id: 'c1.2' }]), 'c1.4');
+  const prev = { id: 'c1', title: '示範山', area: '虛構山區', meetPlace: '停車場', category: 'mission', capDays: 3, groups: {}, leaderNames: ['虛構'], audience: ['all'], drill: false, whole: true, startDate: '2030-01-30', endDate: '2030-02-01', meetAt: '2030-01-29T20:00', status: 'open', approved: { field: 2 }, rev: 5, batch: '第一梯' };
+  const n = followNotice(prev, 'c1.2', '2030-01-20');
+  assert.deepEqual([n.startDate, n.endDate, n.meetAt, n.batch, n.whole], ['2030-02-02', '2030-02-04', '2030-02-01T20:00', '第二梯', true]);
+  assert.ok(!('approved' in n) && !('rev' in n) && !('status' in n) && !('id' in n));
+  assert.equal(followNotice(prev, 'c1.2', '2030-03-01').startDate, '2030-03-01');
+  assert.deepEqual(teamTexts({ c1: { group: 'field', dates: ['2030-01-30'] } }), ['現場・1/30（三）']);
+  const two = { 'c1.2': { group: 'support', dates: ['2030-02-02'] }, c1: { group: 'field', dates: ['2030-01-30'] } };
+  assert.deepEqual(teamTexts(two), ['第一梯：現場・1/30（三）', '第二梯：後勤・2/2（六）']);
+  assert.deepEqual(teamTexts(two, 'c1.2'), ['第一梯：現場・1/30（三）']);
+});

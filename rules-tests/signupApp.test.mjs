@@ -6,7 +6,7 @@ import '../tests/fixtures/peopleFirebase.mjs';
 import { resetDb } from '../tests/fixtures/memoryDb.mjs';
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { open, mail, pidOf, nameOf, contactOf, privOf, approvedDocs, signupDoc, noticeOf, DATES, ID1, ID2, MEMBERS } from './calloutKit.mjs';
+import { open, mail, pidOf, nameOf, contactOf, privOf, approvedDocs, signupDoc, noticeOf, DATES, ID1, ID2, MEMBERS, laterNotice, contactDoc } from './calloutKit.mjs';
 
 const PROJECT = 'demo-signup-app';
 const { FIREBASE } = await import('../js/config.js');
@@ -42,7 +42,7 @@ const signIn = async (n) => {
   await settle();
 };
 const IMG = 'data:image/png;base64,AAAA';
-const form = (pid, x = {}) => ({ caseId: 'c1', personId: pid, group: 'field', dates: DATES, signature: IMG, kind: 'self', ...x });
+const form = (pid, x = {}) => ({ trip: 'c1', personId: pid, group: 'field', dates: DATES, signature: IMG, kind: 'self', ...x });
 const send = async (x) => {
   try {
     return await ins.submitSignup(x);
@@ -131,4 +131,21 @@ test('後勤：沒有保險資料也能報名、加日期；帶隊官加入非�
   await signIn('leader');
   assert.equal(await send(sup('p5', { kind: 'added' })), 'sent');
   assert.equal(await send(sup('guest-1', { kind: 'guest', name: '虛構志工', reason: '協助', contact: contactOf() })), 'sent');
+});
+
+test('第二梯：另外報名、簽名、改日期；帶隊官加入隊員與非搜救員', async () => {
+  const trip = 'c1.2';
+  await t.put({ [`notices/${trip}`]: laterNotice('leader', trip), ...approvedDocs('p4') });
+  await signIn('fresh');
+  assert.equal(await send(form('p4', { trip, dates: DATES.slice(0, 1) })), 'sent');
+  assert.equal(await send(form('p4', { trip })), 'sent');
+  const s = await t.read('cases/c1/signups/p4.2');
+  assert.deepEqual([s.personId, s.status, s.signSeq, (await signupOf('p4')).status], ['p4', 'pending', 2, 'approved']);
+  assert.deepEqual((({ caseId, trip: x }) => [caseId, x])(await t.read('signatures/c1.2_p4_2')), ['c1', trip]);
+  assert.equal((await t.read('pushJobs/signup~c1.2~p4~2')).trip, trip);
+  assert.deepEqual(await t.read('cases/c1/contacts/p4'), { ...contactDoc('p4'), trip });
+  await signIn('leader');
+  assert.equal(await send(form('p5', { trip, kind: 'added' })), 'sent');
+  assert.equal(await send(form('guest-1', { trip, kind: 'guest', name: '虛構志工', reason: '協助', contact: contactOf(), insurance })), 'sent');
+  assert.equal((await t.read('insurance/guest-1')).trip, trip);
 });

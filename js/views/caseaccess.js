@@ -4,9 +4,8 @@ import { esc, sheet, closeSheet, toast, confirmBox } from '../ui.js';
 import { icon } from '../icons.js';
 import { state as cloud, caps, shutOut, isStaff, email, setCaseAccess, closeCase, reopenCase, onChange } from '../cloud.js';
 import { listPeople } from '../people.js';
-import { watchTeam, watchSignups } from '../callout.js';
-import { GROUPS as TEAMS } from '../lib/callout.js';
-import { daysText, isActive } from '../lib/calloutView.js';
+import { watchTeam, watchCaseSignups } from '../callout.js';
+import { teamTexts, isActive } from '../lib/calloutView.js';
 import { peopleRows, cohortText } from '../lib/roster.js';
 import { isClosed, accessPeople, DEBRIEF_MS } from '../lib/caseAccess.js';
 
@@ -78,12 +77,12 @@ export async function render(el, app) {
   };
   let busy = false;
   let roster = null; // null：讀取中；false：讀不到
-  let team = []; // 召集核准的人：[{ id, name, group, dates }]。沒有召集過的案件是空的
+  let team = []; // 召集核准的人：[{ id, name, trips }]。沒有召集過的案件是空的
   const inTeam = (pid) => team.find((t) => t.id === pid);
   // 有出勤紀錄的人被移除後仍留在名單：這時可以在這裡收回檢視權，其他人要到審核頁移除
   let left = new Set();
   const seated = (pid) => !!inTeam(pid) && !left.has(pid);
-  const teamText = (t) => `<br><span class="small">${TEAMS[t.group] || ''}・${esc(daysText(t.dates))}</span>`;
+  const teamText = (t) => teamTexts(t.trips).map((x) => `<br><span class="small">${esc(x)}</span>`).join('');
   const root = document.createElement('div');
   root.className = 'stack';
   el.replaceChildren(root);
@@ -269,8 +268,9 @@ export async function render(el, app) {
       team = list || [];
       show();
     })];
-    if (caps(c).manage) offs.push(watchSignups(c.id, (list) => {
-      left = new Set((list || []).filter((s) => !isActive(s)).map((s) => s.id));
+    if (caps(c).manage) offs.push(watchCaseSignups(c.id, (list) => {
+      const active = new Set((list || []).filter(isActive).map((s) => s.id));
+      left = new Set((list || []).map((s) => s.id).filter((pid) => !active.has(pid)));
       show();
     }));
     offTeam = () => offs.forEach((stopOne) => stopOne());

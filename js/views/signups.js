@@ -5,13 +5,13 @@ import { isStaff, isAdmin } from '../cloud.js';
 import { listPeople, getPerson } from '../people.js';
 import { pendingSignups, dropSignup } from '../insurance.js';
 import * as co from '../callout.js';
-import { needsCover, GROUPS, dateRange, seat, signupErrors } from '../lib/callout.js';
-import { daysText, reviewGroups, extraDates, isActive } from '../lib/calloutView.js';
+import { caseOf, tripName, needsCover, GROUPS, dateRange, seat, signupErrors } from '../lib/callout.js';
+import { daysText, teamTexts, reviewGroups, extraDates, isActive } from '../lib/calloutView.js';
 import { cohortText, contactErrors, peopleRows, todayTW } from '../lib/roster.js';
 import { isClosed, isArchived } from '../lib/caseAccess.js';
 import { askSignature, askInsurance } from './insurance.js';
 import { errBox, showErrors, fld, card, busy } from './people.js';
-import { startPage, destroy, hashId, leads, calloutHref, chip, noticeChips, seatText, askReason, groupField, datesField, readPick, groupsOf } from './callout.js';
+import { startPage, destroy, hashId, leads, calloutHref, chip, noticeChips, tripNav, seatText, askReason, groupField, datesField, readPick, groupsOf } from './callout.js';
 
 const H1 = 'class="page-title"';
 const timeText = (iso) => (iso ? new Date(Date.parse(iso) + 8 * 3600000).toISOString().slice(5, 16).replace('T', ' ').replace('-', '/') : '');
@@ -22,14 +22,17 @@ export const render = (el, app) => startPage(el, '審核報名', (p) => open(p, 
 
 function open(p, app) {
   const id = hashId();
-  const c = app.cases.find((x) => x.id === id);
+  const caseId = caseOf(id);
+  const c = app.cases.find((x) => x.id === caseId);
   const back = `<a class="btn" href="${calloutHref(id)}">← 回召集</a>`;
   if (!leads(c)) return p.paint(`<h1 ${H1}>審核報名</h1>${card('<p>只有這個案件的帶隊官和幹部可以審核報名。</p>')}${back}`);
-  const d = { notice: undefined, list: null, contacts: [], error: null, roster: [], queue: [] };
+  const d = { notice: undefined, list: null, contacts: [], error: null, roster: [], queue: [], trips: [], team: [], served: [] };
   const closed = isClosed(c) && !isStaff();
   const archived = isArchived(c) && !isAdmin(); // 非搜救員的聯絡資料讀不到了
   const draw = () => p.alive() && p.paint(html());
   const contactOf = (pid) => d.contacts.find((x) => x.id === pid);
+  // 這個人核准的別梯：「第一梯：現場・12/26（六）」
+  const elsewhere = (pid) => teamTexts(d.team.find((x) => x.id === pid)?.trips, id);
   const cohortOf = (pid) => d.roster.find((x) => x.id === pid)?.cohort;
 
   function person(s, buttons) {
@@ -41,6 +44,7 @@ function open(p, app) {
     return `<li class="review"><p><b>${esc(s.name)}</b> ${cohortOf(s.id) === undefined ? '' : `<span class="muted small">${esc(cohortText(cohortOf(s.id)))}</span>`} ${KIND[s.kind] ? chip(KIND[s.kind]) : ''}</p>
       <dl class="kv"><dt>${s.status === 'approved' ? '已核准' : '出勤日期'}</dt><dd>${daysText(s.status === 'approved' ? s.approvedDates : s.dates)}</dd>
         ${extra.length ? `<dt>想增加</dt><dd><b>${daysText(extra)}</b> ${chip('等待審核', 'warn')}</dd>` : ''}
+        ${elsewhere(s.id).length ? `<dt>別梯已核准</dt><dd>${elsewhere(s.id).map(esc).join('<br>')}</dd>` : ''}
         <dt>報名時間</dt><dd>${timeText(s.at)}</dd>
         ${k ? `<dt>電話</dt><dd>${phone(k.phone)}</dd><dt>緊急聯絡人</dt><dd>${esc(k.emergency?.name || '')}${k.emergency?.relation ? `（${esc(k.emergency.relation)}）` : ''} ${phone(k.emergency?.phone || '')}</dd>` : `<dt>電話</dt><dd class="muted small">${s.kind === 'guest' && archived ? '結案滿 30 天，資料已封存，只有管理員看得到' : !d.contactsRead ? (d.contactsFailed ? '現在讀不到聯絡資料，連上網路後會再讀一次' : '讀取中…') : '還沒有聯絡資料。幹部打開這一頁就會補上'}</dd>`}
         ${expiry ? `<dt>到期日</dt><dd>${expiry}</dd>` : ''}${s.reason ? `<dt>${s.kind === 'guest' ? '加入原因' : '備註'}</dt><dd>${esc(s.reason)}</dd>` : ''}</dl>
@@ -56,7 +60,7 @@ function open(p, app) {
     if (!n || n.status === 'draft') return `${head}${card('<p>召集還沒有發送，還不能報名。</p>')}${back}`;
     const { groups, left } = reviewGroups(d.list, n);
     const live = ['open', 'ended'].includes(n.status);
-    return `${head}<p><b>${esc(n.title)}</b> ${noticeChips(n)}</p>
+    return `${head}<p><b>${esc(n.title)}</b> ${noticeChips(n)}</p>${tripNav(d.trips, id, 'signups')}
       ${n.status === 'cancelled' ? '<p class="banner plain">召集已取消，不能再核准或加人。</p>' : ''}
       ${closed ? '<p class="banner note">案件已結案。要核准、加人或移除，請找幹部處理。</p>' : ''}
       <p class="muted small" data-offline hidden>現在離線，連上網路才能審核。加入後勤，或有保險資料的隊員，可以先存在手機，連上網路後自動送出。</p>
@@ -243,10 +247,11 @@ function open(p, app) {
       return draw();
     }
     const pending = s.status === 'pending';
-    const stay = Object.keys(s.actual || {}).length > 0;
+    const others = elsewhere(s.id).length > 0;
+    const stay = Object.keys(d.served.find((x) => x.id === s.id)?.actual || {}).length > 0;
     const reason = await askReason({
-      title: pending ? `不採用 ${s.name} 的報名？` : `移除 ${s.name}？`, ok: pending ? '不採用' : '移除',
-      hint: s.kind === 'guest' ? '原因只留在這份名單。' : pending ? '會通知本人，原因本人看得到。' : stay ? '會通知本人，原因本人看得到。已經有出勤紀錄，所以仍看得到案情，出勤也會保留。' : '會通知本人，原因本人看得到。移除後就看不到案情。',
+      title: pending ? `不採用 ${s.name} 的報名？` : d.trips.length > 1 ? `把 ${s.name} 移出${tripName(d.notice)}？` : `移除 ${s.name}？`, ok: pending ? '不採用' : '移除',
+      hint: s.kind === 'guest' ? '原因只留在這份名單。' : pending ? '會通知本人，原因本人看得到。' : others ? '會通知本人，原因本人看得到。只移出這一梯，別梯還在，所以仍看得到案情。' : stay ? '會通知本人，原因本人看得到。已經有出勤紀錄，所以仍看得到案情，出勤也會保留。' : '會通知本人，原因本人看得到。移除後就看不到案情。',
     });
     if (!reason || !p.alive()) return;
     if (await p.run(document.getElementById(b.id), '處理中…', () => co.withdrawSignup(id, s.id, reason))) {
@@ -264,7 +269,7 @@ function open(p, app) {
     filling = false;
   };
   const loadQueue = async () => {
-    d.queue = (await pendingSignups().catch(() => [])).filter((x) => x.caseId === id && x.kind !== 'self');
+    d.queue = (await pendingSignups().catch(() => [])).filter((x) => x.trip === id && x.kind !== 'self');
     draw();
   };
   // 封存之後不能一次讀整份，改成名單到了再一個一個讀隊員的
@@ -273,7 +278,7 @@ function open(p, app) {
     if (!archived || asked || !d.list) return;
     asked = true;
     try {
-      got('contacts')(await co.contactsOf(id, d.list.filter((s) => s.kind !== 'guest').map((s) => s.id)), null);
+      got('contacts')(await co.contactsOf(caseId, d.list.filter((s) => s.kind !== 'guest').map((s) => s.id)), null);
     } catch (e) {
       asked = false;
       got('contacts')(null, e);
@@ -293,7 +298,15 @@ function open(p, app) {
   };
   p.keep(co.watchNotice(id, got('notice')));
   p.keep(co.watchSignups(id, got('list')));
-  if (!archived) p.keep(co.watchContacts(id, got('contacts')));
+  if (!archived) p.keep(co.watchContacts(caseId, got('contacts')));
+  // 只用來多顯示一點，讀不到就不顯示
+  const extra = (key) => (v) => {
+    d[key] = v || [];
+    draw();
+  };
+  p.keep(co.watchTrips(caseId, true, extra('trips')));
+  p.keep(co.watchTeam(caseId, extra('team')));
+  p.keep(co.watchServed(caseId, extra('served')));
   window.addEventListener('signup-outbox', loadQueue);
   window.addEventListener('online', readContacts);
   p.keep(() => {

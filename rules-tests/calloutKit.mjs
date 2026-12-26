@@ -106,26 +106,36 @@ export const tweak = (ops, changes) => ops.flatMap(([how, path, data, opt]) => {
   return changes[key] === null ? [] : [[how, path, { ...data, ...changes[key] }, opt]];
 });
 
+// 梯次編號：第一梯就是案件編號，之後是 c1.2、c1.3；報名的編號同樣是 p4、p4.2。第二梯以後另外寫 trip
+export const caseOf = (t) => t.split('.')[0];
+export const sid = (t, pid) => pid + t.slice(caseOf(t).length);
+const ids = (t) => ({ caseId: caseOf(t), ...(t === caseOf(t) ? {} : { trip: t }) });
+export const laterNotice = (by, t, x = {}) => noticeOf(by, { caseId: caseOf(t), batch: '第二梯', ...x });
+
 // ---------- 報名（Task 5 用 commitSensitive 整批送出） ----------
-export const signatureOps = (who, pid, { c = 'c1', seq = 1, dates = DATES, onBehalf = false } = {}) => [
-  ['set', `signatures/${c}_${pid}_${seq}`, { caseId: c, personId: pid, dates, consentVersion: 1, consentText: '同意內容全文', onBehalf, by: mail(who), at: now() }],
-  ['set', `signatureImages/${c}_${pid}_${seq}`, { caseId: c, image: 'data:image/png;base64,AAAA' }],
+export const signatureOps = (who, pid, { c = 'c1', t = c, seq = 1, dates = DATES, onBehalf = false } = {}) => [
+  ['set', `signatures/${t}_${pid}_${seq}`, { ...ids(t), personId: pid, dates, consentVersion: 1, consentText: '同意內容全文', onBehalf, by: mail(who), at: now() }],
+  ['set', `signatureImages/${t}_${pid}_${seq}`, { caseId: caseOf(t), image: 'data:image/png;base64,AAAA' }],
 ];
 export const signupDoc = (who, pid, x = {}) => ({
-  personId: pid, name: nameOf(pid), group: 'field', dates: DATES, approvedDates: [], signedDates: x.dates || DATES, status: 'pending', signSeq: 1, submitId: 's1', kind: 'self', actual: {}, at: now(), updatedAt: now(), by: mail(who), ...x,
+  personId: pid, name: nameOf(pid), group: 'field', dates: DATES, approvedDates: [], signedDates: x.dates || DATES, status: 'pending', signSeq: 1, submitId: 's1', kind: 'self', at: now(), updatedAt: now(), by: mail(who), ...x,
 });
+// 實際出勤，第一次核准時由帶隊官建一份空的
+export const servedDoc = (who, pid, actual = {}) => ({ name: nameOf(pid), actual, updatedAt: now(), by: mail(who) });
+// 已核准名單。trips 是各梯的組別與日期
+export const teamDoc = (pid, { group = 'field', dates = DATES, t = 'c1', others = {} } = {}) => ({ name: nameOf(pid), trips: { ...others, [t]: { group, dates } }, last: t });
 export const contactDoc = (pid) => ({ ...contactOf(), expiry: privOf(pid).expiry });
 // 第一次報名
-export const signup = (who, { c = 'c1', pid = pidOf(who), dates = DATES, group = 'field' } = {}) => [
-  ['set', `cases/${c}/signups/${pid}`, signupDoc(who, pid, { dates, group })],
-  ...signatureOps(who, pid, { c, dates }),
-  ['set', `cases/${c}/contacts/${pid}`, contactDoc(pid)],
-  ['set', `pushJobs/signup~${c}~${pid}~1`, { type: 'signup', caseId: c, personId: pid, status: 'pending', at: now(), by: mail(who) }],
+export const signup = (who, { c = 'c1', t = c, pid = pidOf(who), dates = DATES, group = 'field' } = {}) => [
+  ['set', `cases/${caseOf(t)}/signups/${sid(t, pid)}`, signupDoc(who, pid, { dates, group })],
+  ...signatureOps(who, pid, { t, dates }),
+  ['set', `cases/${caseOf(t)}/contacts/${pid}`, { ...contactDoc(pid), ...(t === c ? {} : { trip: t }) }],
+  ['set', `pushJobs/signup~${t}~${pid}~1`, { type: 'signup', ...ids(t), personId: pid, status: 'pending', at: now(), by: mail(who) }],
 ];
 // 帶隊官替別人加入。非搜救員（guest-…）另外帶聯絡資料與保險資料
-export const addOps = (who, pid, { c = 'c1', dates = DATES, x = {} } = {}) => [
-  ['set', `cases/${c}/signups/${pid}`, signupDoc(who, pid, { dates, kind: pid.startsWith('guest-') ? 'guest' : 'added', ...x })],
-  ...signatureOps(who, pid, { c, dates, onBehalf: true }),
+export const addOps = (who, pid, { c = 'c1', t = c, dates = DATES, x = {} } = {}) => [
+  ['set', `cases/${caseOf(t)}/signups/${sid(t, pid)}`, signupDoc(who, pid, { dates, kind: pid.startsWith('guest-') ? 'guest' : 'added', ...x })],
+  ...signatureOps(who, pid, { t, dates, onBehalf: true }),
 ];
 export const insuranceOps = (who, pid, { x = {}, mine = {}, filled = true } = {}) => [
   ['set', `insurance/${pid}`, insuranceOf(who, x)],
@@ -136,29 +146,33 @@ export const insuranceOps = (who, pid, { x = {}, mine = {}, filled = true } = {}
 // ---------- 核准、取消、移除（Task 6；要連線，用交易先讀召集的 rev） ----------
 const history = (who, id, kind = 'access') => ['set', `cases/c1/history/${id}`, { by: mail(who), byName: '甲', at: now(), kind, changes: [{ path: ['aclPeople'] }], routes: [] }];
 let seq = 0;
-export const approve = (who, pid, { dates = DATES, group = 'field', people = ACL.aclPeople, names = ACL.aclNames, rev = 2, was = null, sign = 1 } = {}) => {
+export const approve = (who, pid, { dates = DATES, group = 'field', people = ACL.aclPeople, names = ACL.aclNames, rev = 2, was = null, sign = 1, t = 'c1', others = {}, first = !was } = {}) => {
   const id = `h${++seq}`;
   const count = was ? (was === group ? {} : { [`approved.${was}`]: increment(-1), [`approved.${group}`]: increment(1) }) : { [`approved.${group}`]: increment(1) };
   return [
-    ['update', `cases/c1/signups/${pid}`, { status: 'approved', group, approvedDates: dates, updatedAt: now(), by: mail(who) }],
-    ['set', `cases/c1/team/${pid}`, { name: nameOf(pid), group, dates }],
+    ['update', `cases/c1/signups/${sid(t, pid)}`, { status: 'approved', group, approvedDates: dates, updatedAt: now(), by: mail(who) }],
+    ['set', `cases/c1/team/${pid}`, teamDoc(pid, { group, dates, t, others })],
+    ...(!first ? [] : [['set', `cases/c1/served/${pid}`, servedDoc(who, pid)]]),
     ['update', 'cases/c1', { aclPeople: [...new Set([...people, pid])], aclNames: { ...names, [pid]: nameOf(pid) }, lastRev: id }],
     history(who, id),
-    ['update', 'notices/c1', { ...count, last: pid, rev, updatedAt: now(), by: mail(who) }],
-    ['set', `pushJobs/result~c1~${pid}~${sign}~${rev}`, { type: 'result', caseId: 'c1', personId: pid, status: 'pending', at: now(), by: mail(who) }],
+    ['update', `notices/${t}`, { ...count, last: pid, rev, updatedAt: now(), by: mail(who) }],
+    ['set', `pushJobs/result~${t}~${pid}~${sign}~${rev}`, { type: 'result', ...ids(t), personId: pid, status: 'pending', at: now(), by: mail(who) }],
   ];
 };
 // 核准過的人離開：本人取消（cancelled）或帶隊官移除（removed）
-export const leave = (who, pid, { group = 'field', status = 'cancelled', people = [...ACL.aclPeople, pid], rev = 3, sign = 1 } = {}) => {
+export const leave = (who, pid, { group = 'field', status = 'cancelled', people = [...ACL.aclPeople, pid], rev = 3, sign = 1, t = 'c1', others = null } = {}) => {
   const id = `h${++seq}`;
   const type = status === 'cancelled' ? 'withdraw' : 'result';
   return [
-    ['update', `cases/c1/signups/${pid}`, { status, cancelReason: '臨時有事', updatedAt: now(), by: mail(who) }],
-    ['delete', `cases/c1/team/${pid}`],
-    ['update', 'cases/c1', { aclPeople: people.filter((p) => p !== pid), aclNames: ACL.aclNames, lastRev: id }],
-    history(who, id),
-    ['update', 'notices/c1', { [`approved.${group}`]: increment(-1), last: pid, rev, updatedAt: now(), by: mail(who) }],
-    ['set', `pushJobs/${type}~c1~${pid}~${type === 'withdraw' ? sign : `${sign}~${rev}`}`, { type, caseId: 'c1', personId: pid, status: 'pending', at: now(), by: mail(who) }],
+    ['update', `cases/c1/signups/${sid(t, pid)}`, { status, cancelReason: '臨時有事', updatedAt: now(), by: mail(who) }],
+    // others：還在別梯，只拿掉這一梯，案件權限不動
+    ...(others ? [['set', `cases/c1/team/${pid}`, { name: nameOf(pid), trips: others, last: t }]] : [
+      ['delete', `cases/c1/team/${pid}`],
+      ['update', 'cases/c1', { aclPeople: people.filter((p) => p !== pid), aclNames: ACL.aclNames, lastRev: id }],
+      history(who, id),
+    ]),
+    ['update', `notices/${t}`, { [`approved.${group}`]: increment(-1), last: pid, rev, updatedAt: now(), by: mail(who) }],
+    ['set', `pushJobs/${type}~${t}~${pid}~${type === 'withdraw' ? sign : `${sign}~${rev}`}`, { type, ...ids(t), personId: pid, status: 'pending', at: now(), by: mail(who) }],
   ];
 };
 
@@ -180,8 +194,9 @@ export const voidOp = (who, id) => ['update', `points/${id}`, { voidedAt: now(),
 
 // 直接放進資料庫的狀態：已核准的報名
 export const approvedDocs = (pid, { group = 'field', dates = DATES, actual = {}, people = [...ACL.aclPeople, pid] } = {}) => ({
-  [`cases/c1/signups/${pid}`]: signupDoc('fresh', pid, { group, dates, approvedDates: dates, status: 'approved', actual }),
-  [`cases/c1/team/${pid}`]: { name: nameOf(pid), group, dates },
+  [`cases/c1/signups/${pid}`]: signupDoc('fresh', pid, { group, dates, approvedDates: dates, status: 'approved' }),
+  [`cases/c1/team/${pid}`]: teamDoc(pid, { group, dates }),
+  [`cases/c1/served/${pid}`]: servedDoc('leader', pid, actual),
   [`cases/c1/contacts/${pid}`]: contactDoc(pid),
   'cases/c1': { id: 'c1', meta: { name: '示範山' }, report: '完整案情', ...ACL, aclPeople: [...new Set(people)] },
   'notices/c1': noticeOf('leader', { approved: { field: group === 'field' ? 1 : 0, support: group === 'support' ? 1 : 0, drone: 0 }, rev: 2 }),

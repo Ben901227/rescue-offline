@@ -264,7 +264,7 @@ test('非搜救員：帶隊官一次寫好報名、聯絡、保險與簽名；�
   await no('leader', tweak(guest('leader'), { contacts: { phone: '' } }));
   await no('fresh', guest('fresh'));
   await ok('leader', guest('leader'));
-  const ops = tweak(approve('leader', 'guest-1'), { team: { name: '虛構嚮導' } });
+  const ops = tweak(approve('leader', 'guest-1'), { team: { name: '虛構嚮導' }, served: { name: '虛構嚮導' } });
   await no('leader', ops); // 不能放進案件的權限名單
   await ok('leader', tweak(ops, { cases: null, history: null }));
 });
@@ -273,7 +273,7 @@ test('非搜救員：帶隊官一次寫好報名、聯絡、保險與簽名；�
 test('核准：報名、名單、案件權限、人數、修改歷史、通知同一批寫入，沒有超過讀取次數上限', async () => {
   await ok('fresh', signup('fresh'));
   await assertFails(getDoc(ref(k.as('fresh'), 'cases/c1'))); // 只報名還看不到案情
-  await assertFails(getDoc(ref(k.as('fresh'), 'cases/c1/team/p4')));
+  await assertFails(getDoc(ref(k.as('fresh'), 'cases/c1/team/p3')));
   await assertFails(getDocs(collection(k.as('fresh'), 'cases/c1/team')));
   await ok('leader', approve('leader', 'p4'));
   await assertSucceeds(getDoc(ref(k.as('fresh'), 'cases/c1')));
@@ -284,14 +284,17 @@ test('核准：報名、名單、案件權限、人數、修改歷史、通知�
 test('核准：少寫任何一項、人數或名單對不上，整批都不寫', async () => {
   await ok('fresh', signup('fresh'));
   for (const x of [{ team: null }, { cases: null, history: null }, { history: null }, { notices: null }]) await no('leader', tweak(approve('leader', 'p4'), x));
-  await no('leader', tweak(approve('leader', 'p4'), { team: { group: 'support' } }));
+  await no('leader', tweak(approve('leader', 'p4'), { team: { trips: { c1: { group: 'support', dates: DATES } } } }));
   await no('leader', tweak(approve('leader', 'p4'), { team: { name: '別人' } }));
-  await no('leader', tweak(approve('leader', 'p4'), { team: { dates: DATES.slice(0, 1) } }));
+  await no('leader', tweak(approve('leader', 'p4'), { team: { trips: { c1: { group: 'field', dates: DATES.slice(0, 1) } } } }));
+  await no('leader', tweak(approve('leader', 'p4'), { team: { trips: { c1: { group: 'field', dates: DATES }, 'c1.2': { group: 'field', dates: DATES } } } })); // 不能順便加別梯
+  await no('leader', tweak(approve('leader', 'p4'), { team: { trips: { xx: { group: 'field', dates: DATES } }, last: 'xx' } }));
   await no('leader', tweak(approve('leader', 'p4'), { team: { phone: '0900000000' } }));
   await no('leader', tweak(approve('leader', 'p4'), { notices: { 'approved.field': increment(2) } }));
-  await no('leader', tweak(approve('leader', 'p4'), { signups: { approvedDates: [day(9)] }, team: { dates: [day(9)] } }));
-  await no('leader', tweak(approve('leader', 'p4'), { signups: { approvedDates: [] }, team: { dates: [] } }));
-  await no('leader', tweak(approve('leader', 'p4'), { signups: { actual: { [DATES[0]]: 'field' } } }));
+  await no('leader', tweak(approve('leader', 'p4'), { signups: { approvedDates: [day(9)] }, team: { trips: { c1: { group: 'field', dates: [day(9)] } } } }));
+  await no('leader', tweak(approve('leader', 'p4'), { signups: { approvedDates: [] }, team: { trips: { c1: { group: 'field', dates: [] } } } }));
+  await no('leader', tweak(approve('leader', 'p4'), { served: { actual: { [DATES[0]]: 'field' } } }));
+  await no('leader', tweak(approve('leader', 'p4'), { served: { name: '別人' } }));
   await no('leader', tweak(approve('leader', 'p4'), { signups: { signedDates: [day(9)] } }));
   assert.equal((await k.read(S('p4'))).status, 'pending');
 });
@@ -372,7 +375,7 @@ test('本人取消：移出名單與案件、人數減一、附修改歷史；�
   await assertSucceeds(getDoc(ref(k.as('fresh'), 'cases/c1')));
   await ok('fresh', leave('fresh', 'p4'));
   await assertFails(getDoc(ref(k.as('fresh'), 'cases/c1')));
-  await assertFails(getDoc(ref(k.as('fresh'), 'cases/c1/team/p4')));
+  await assertFails(getDoc(ref(k.as('fresh'), 'cases/c1/team/p3')));
   assert.equal((await k.read('notices/c1')).approved.field, 0);
 });
 
@@ -432,7 +435,7 @@ test('移除：要填原因，而且一定要一起收回案件權限；已有�
 });
 
 test('team：只有核准的寫入能新增；參與的人看得到，其他人看不到', async () => {
-  await no('leader', [['set', 'cases/c1/team/p5', { name: nameOf('p5'), group: 'field', dates: DATES }]]);
+  await no('leader', [['set', 'cases/c1/team/p5', kit.teamDoc('p5')]]);
   await k.put(approvedDocs('p4'));
   for (const n of ['fresh', 'joined', 'recorder', 'leader', 'staff']) await assertSucceeds(getDocs(collection(k.as(n), 'cases/c1/team')));
   for (const n of ['other', 'lapsed', 'trainee', null]) await assertFails(getDocs(collection(k.as(n), 'cases/c1/team')));
@@ -449,7 +452,7 @@ test('結案後：報名與名單仍讀得到；帶隊官不能再加人進案�
 
 test('刪除案件時，管理員可以清掉報名、名單、聯絡資料、單價與補貼；其他人不行', async () => {
   await k.put({ ...approvedDocs('p4'), 'cases/c1/allowances/p4': { days: 1, amount: 700 } });
-  const all = ['signups/p4', 'team/p4', 'contacts/p4', 'allowances/p4', 'finance/rate'];
+  const all = ['signups/p4', 'team/p4', 'served/p4', 'contacts/p4', 'allowances/p4', 'finance/rate'];
   for (const n of ['staff', 'fresh', 'joined']) await no(n, all.map((p) => ['delete', `cases/c1/${p}`]));
   // 案件還在就不能刪報名：人數會對不上，那個人也不能再報名
   await no('admin', all.map((p) => ['delete', `cases/c1/${p}`]));
@@ -679,4 +682,137 @@ test('後勤：30 天、要全程參加，也不會超過規則的運算上限',
   await ok('fresh', [['update', S('p4'), { group: 'field', signedDates: long, signSeq: 2, updatedAt: now(), by: mail('fresh') }], ...signatureOps('fresh', 'p4', { seq: 2, dates: long })]);
   await ok('leader', approve('leader', 'p4', { dates: long, sign: 2 }));
   await ok('leader', tweak(addOps('leader', 'p6', { dates: long }), { signatures: null, signatureImages: null, signups: { signedDates: [], group: 'support' } }));
+});
+
+// ---------- 同一個案件分好幾梯 ----------
+const T2 = 'c1.2';
+const N2 = `notices/${T2}`;
+const at = Timestamp.fromMillis(Date.now() - 60000);
+const second = (x = {}) => ({ [N2]: kit.laterNotice('leader', T2, { updatedAt: at, ...x }) });
+
+test('分梯：帶隊官可以開第二梯；案件編號要對，第一梯要先發送過，演練要和第一梯一樣', async () => {
+  const add = (who, x = {}, id = T2) => [['set', `notices/${id}`, kit.laterNotice(who, id, x)]];
+  await no('fresh', add('fresh'));
+  await no('other', add('other')); // 別案的帶隊官
+  await no('other', add('other', { caseId: 'c2' })); // 冒充自己的案件
+  await no('leader', add('leader', { caseId: 'c2' }));
+  await no('leader', [['set', N2, noticeOf('leader')]]); // 沒寫是哪個案件
+  await no('leader', [['set', 'notices/c1', noticeOf('leader', { caseId: 'c1', rev: 2 })]].map(([h, p, d]) => [h, p, { ...d, caseId: 'c2' }]));
+  await no('staff', add('staff', { drill: true, audience: ['p5'] }));
+  await k.put({ 'notices/c1': noticeOf('leader', { status: 'draft', updatedAt: at }) });
+  await no('leader', add('leader'));
+  await ok('leader', add('leader', { status: 'draft' })); // 草稿可以先寫，發送時才檢查
+  await no('leader', [['update', N2, { status: 'open', rev: 2, updatedAt: now(), by: mail('leader') }]]);
+  for (const status of ['open', 'ended', 'cancelled']) {
+    await k.put({ 'notices/c1': noticeOf('leader', { status, updatedAt: at }), ...second({ status: 'draft' }) });
+    await ok('leader', [['update', N2, { status: 'open', rev: 2, updatedAt: now(), by: mail('leader') }]]);
+  }
+  await no('leader', [['update', N2, { caseId: 'c2', rev: 3, updatedAt: now(), by: mail('leader') }]]);
+  await k.seed((db) => updateDoc(ref(db, 'cases/c1'), { closedAtMs: Date.now() }));
+  await no('staff', add('staff', {}, 'c1.3'));
+});
+
+test('分梯：帶隊官查得到自己案件的每一梯（含草稿）；隊員看得到已發送的', async () => {
+  await k.put({ ...second({ status: 'draft' }), 'notices/c1.3': kit.laterNotice('leader', 'c1.3', { updatedAt: at }) });
+  const list = (n, c = 'c1') => getDocs(query(collection(k.as(n), 'notices'), where('caseId', '==', c)));
+  for (const n of ['leader', 'staff']) assert.deepEqual((await assertSucceeds(list(n))).docs.map((d) => d.id), ['c1.2', 'c1.3']);
+  for (const n of ['fresh', 'other', 'recorder']) await assertFails(list(n));
+  await assertFails(list('leader', 'c2'));
+  await assertFails(getDoc(ref(k.as('fresh'), N2)));
+  await assertSucceeds(getDoc(ref(k.as('fresh'), 'notices/c1.3')));
+  await assertSucceeds(getDoc(ref(k.as('leader'), 'notices/c1.9'))); // 還沒有的那一梯，建立前要先讀
+  await assertFails(getDoc(ref(k.as('fresh'), 'notices/c1.9')));
+});
+
+test('分梯：同一個人各梯分開報名、簽名、核准；人數各算各的', async () => {
+  await k.put({ ...approvedDocs('p4', { group: 'support' }), ...second() });
+  await no('fresh', tweak(signup('fresh', { t: T2 }), { signatures: null })); // 第一梯是後勤，這一梯到現場要簽名
+  await no('fresh', signup('fresh', { t: T2 }).map(([h, p, d]) => [h, p.replace('p4.2', 'p5.2'), d])); // 編號和人不符
+  await no('fresh', signup('fresh', { t: 'c1.3' })); // 沒有這一梯
+  await ok('fresh', signup('fresh', { t: T2 }));
+  for (const n of ['fresh', 'leader', 'recorder', 'insurer']) await assertSucceeds(getDoc(ref(k.as(n), S('p4.2'))));
+  await assertFails(getDoc(ref(k.as('other'), S('p4.2'))));
+  const others = { c1: { group: 'support', dates: DATES } };
+  const go = (x = {}) => approve('leader', 'p4', { t: T2, others, first: false, people: [...ACL.aclPeople, 'p4'], ...x });
+  await no('leader', go({ others: {} })); // 不能把第一梯洗掉
+  await no('leader', go({ others: { c1: { group: 'field', dates: DATES } } })); // 也不能順便改
+  await no('leader', tweak(go(), { notices: null }));
+  await no('leader', go().map(([h, p, d]) => [h, p === N2 ? 'notices/c1' : p, d])); // 人數要算在同一梯
+  await ok('leader', tweak(go(), { cases: null, history: null }));
+  assert.deepEqual([(await k.read(N2)).approved.field, (await k.read('notices/c1')).approved], [1, { field: 0, support: 1, drone: 0 }]);
+  assert.deepEqual(Object.keys((await k.read('cases/c1/team/p4')).trips), ['c1', T2]);
+});
+
+const both = (x = {}) => ({
+  ...approvedDocs('p4', x), ...second({ approved: { field: 1, support: 0, drone: 0 }, rev: 2 }),
+  [S('p4.2')]: signupDoc('fresh', 'p4', { approvedDates: DATES, status: 'approved' }),
+  'cases/c1/team/p4': kit.teamDoc('p4', { t: T2, others: { c1: { group: 'field', dates: DATES } } }),
+});
+test('分梯：離開其中一梯，另一梯和案件權限不受影響；最後一梯也離開才移出案件', async () => {
+  for (const [who, status] of [['fresh', 'cancelled'], ['leader', 'removed']]) {
+    await k.reset();
+    await k.put(both());
+    const left = { c1: { group: 'field', dates: DATES } };
+    await no(who, leave(who, 'p4', { status, t: T2 })); // 還有第一梯，名單不能整份刪掉
+    await no(who, leave(who, 'p4', { status, t: T2, others: { [T2]: { group: 'field', dates: DATES } } })); // 拿掉的要是離開的那一梯
+    await no(who, leave(who, 'p4', { status, t: T2, others: { c1: { group: 'field', dates: [DATES[0]] } } })); // 不能順便改別梯
+    await no('other', leave('other', 'p4', { status, t: T2, others: left }));
+    await ok(who, leave(who, 'p4', { status, t: T2, others: left }));
+    await assertSucceeds(getDoc(ref(k.as('fresh'), 'cases/c1')));
+    await no(who, tweak(leave(who, 'p4', { status }), { cases: null, history: null })); // 最後一梯，要一起移出案件
+    await ok(who, leave(who, 'p4', { status }));
+    await assertFails(getDoc(ref(k.as('fresh'), 'cases/c1')));
+    assert.deepEqual([(await k.read(N2)).approved.field, (await k.read('notices/c1')).approved.field], [0, 0]);
+  }
+});
+
+test('分梯：還在別梯時，不能自己單獨移出案件；聯絡資料憑任何一梯都能寫，但編號不能亂填', async () => {
+  await k.put(both());
+  await no('fresh', leave('fresh', 'p4').filter(([, p]) => /^cases.c1$|history/.test(p)));
+  const copy = (trip) => [['set', 'cases/c1/contacts/p4', { ...contactDoc('p4'), ...(trip ? { trip } : {}) }]];
+  await ok('fresh', copy());
+  await ok('fresh', copy(T2));
+  await no('fresh', copy('c1.9'));
+  await no('fresh', copy('c2'));
+  await no('fresh', [['delete', 'cases/c1/contacts/p4']]);
+});
+
+test('分梯：第二梯的每一欄都填滿、30 天、核准第三梯，都不會超過規則的運算上限', async () => {
+  const group = { need: 999, note: '說'.repeat(200) };
+  const full = {
+    title: '案'.repeat(60), area: '區'.repeat(60), meetPlace: '地'.repeat(100), mapUrl: `https://www.google.com.tw/maps/${'a'.repeat(460)}`, whole: true, batch: '梯'.repeat(20), info: '說'.repeat(300),
+    groups: { field: group, support: group, drone: group }, leaderNames: Array.from({ length: 20 }, (_, i) => `虛構${i}`), capDays: 30,
+  };
+  const drill = { drill: true, audience: Array.from({ length: 200 }, (_, i) => `p${i}`) };
+  for (const [who, x] of [['leader', {}], ['staff', drill], ['admin', drill]]) {
+    await k.reset();
+    await k.put({ 'notices/c1': noticeOf(who, { ...x, updatedAt: at }) });
+    await ok(who, [['set', N2, kit.laterNotice(who, T2, { ...full, ...x })]]);
+    await k.put(second({ status: 'draft' }));
+    await ok(who, [['update', N2, { ...full, ...x, status: 'open', rev: 2, updatedAt: now(), by: mail(who) }]]);
+    await ok(who, [['update', N2, { status: 'cancelled', cancelReason: '原'.repeat(200), rev: 3, updatedAt: now(), by: mail(who) }]]);
+  }
+  await k.reset();
+  const dates = Array.from({ length: 30 }, (_, i) => day(i + 2));
+  const T3 = 'c1.3';
+  await k.put({ ...both(), [`notices/${T3}`]: kit.laterNotice('leader', T3, { startDate: dates[0], endDate: dates[29], meetAt: `${dates[0]}T08:00`, whole: true, updatedAt: at }) });
+  await ok('fresh', signup('fresh', { t: T3, dates }));
+  const others = { c1: { group: 'field', dates: DATES }, [T2]: { group: 'field', dates: DATES } };
+  await ok('leader', tweak(approve('leader', 'p4', { t: T3, dates, others, first: false }), { cases: null, history: null }));
+  await ok('fresh', leave('fresh', 'p4', { t: T3, others }));
+  await ok('leader', addOps('leader', 'p5', { t: T3, dates }));
+  await ok('leader', approve('leader', 'p5', { t: T3, dates, rev: 4 }));
+});
+
+test('分梯：取消第二梯、改集合地點的通知用自己的編號', async () => {
+  await k.put(both());
+  const job = (type, id, x = {}) => ['set', `pushJobs/${id}`, { type, caseId: 'c1', trip: T2, status: 'pending', at: now(), by: mail('leader'), ...x }];
+  const move = ['update', N2, { meetPlace: '虛構登山口', rev: 3, updatedAt: now(), by: mail('leader') }];
+  await no('leader', [move, job('change', 'change~c1~3')]);
+  await no('leader', [move, job('change', `change~${T2}~3`, { caseId: 'c2' })]);
+  await no('leader', [job('call', `call~${T2}`, { trip: 'c2' })]);
+  await ok('leader', [move, job('change', `change~${T2}~3`)]);
+  await ok('leader', [job('call', `call~${T2}`)]);
+  await ok('leader', [['update', N2, { status: 'cancelled', cancelReason: '天候', rev: 4, updatedAt: now(), by: mail('leader') }], job('cancel', `cancel~${T2}`)]);
+  assert.equal((await k.read('notices/c1')).status, 'open');
 });

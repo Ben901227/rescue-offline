@@ -20,10 +20,10 @@ const no = (who, ops) => assertFails(k.run(who, ops));
 // 補貼照 ACTUAL 的組別
 const allowanceDoc = (who, dates, rev, x) => kit.allowanceDoc(who, dates, rev, x, ACTUAL);
 // 記錄實際出勤
-const log = (who, actual) => ['update', 'cases/c1/signups/p4', { actual, actualBy: mail(who), updatedAt: now() }];
+const log = (who, actual) => ['update', 'cases/c1/served/p4', { actual, actualBy: mail(who), updatedAt: now() }];
 
 test('實際出勤：記錄人、帶隊官、幹部能填，結案後也可以；本人和其他人不行', async () => {
-  const set = (n, x = {}) => [['update', 'cases/c1/signups/p4', { actual: { [DATES[0]]: 'support' }, actualBy: mail(n), updatedAt: now(), ...x }]];
+  const set = (n, x = {}) => [['update', 'cases/c1/served/p4', { actual: { [DATES[0]]: 'support' }, actualBy: mail(n), updatedAt: now(), ...x }]];
   for (const n of ['recorder', 'leader', 'staff']) await ok(n, set(n));
   for (const n of ['fresh', 'joined', 'other', 'trainee', null]) await no(n, set(n));
   for (const x of [{ actual: { [DATES[0]]: 'cook' } }, { actual: { 明天: 'field' } }, { actualBy: mail('staff') }, { approvedDates: [DATES[0]] }, { status: 'cancelled' }]) await no('recorder', set('recorder', x));
@@ -156,7 +156,7 @@ test('作廢：帶隊官只能作廢自己案件的任務積分', async () => {
 test('改天數：核定次數加一，作廢拿掉的那天並重算補貼，紀錄留下改之前的金額', async () => {
   await ok('leader', finalize('leader', 'p4', ACTUAL));
   const less = { [DATES[0]]: 'field' };
-  await ok('recorder', [['update', 'cases/c1/signups/p4', { actual: less, actualBy: mail('recorder'), updatedAt: now() }]]);
+  await ok('recorder', [['update', 'cases/c1/served/p4', { actual: less, actualBy: mail('recorder'), updatedAt: now() }]]);
   const was = { days: 2, dates: [DATES[0], DATES[2]], amount: 1000, by: mail('leader'), at: (await k.read('cases/c1/allowances/p4')).at };
   const again = (x) => [
     ['set', 'attendance/c1_p4', attendanceDoc('leader', 'p4', less, 2)],

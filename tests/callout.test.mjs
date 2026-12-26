@@ -231,3 +231,11 @@ test('後勤不用保險資料也不用簽名；換到別組時，沒簽過的�
   assert.equal(needsNewSignature(prev, ['2030-01-01', '2030-01-02'], 'support'), false);
   assert.equal(needsNewSignature({ ...prev, signedDates: ['2030-01-01'] }, ['2030-01-01'], 'field'), false); // 換去後勤前簽過的還能用
 });
+
+test('梯次編號：第一梯就是案件編號，報名的編號跟著梯次', async () => {
+  const { caseOf, tripNo, tripId, signupId, tripField, tripName } = await import('../js/lib/callout.js');
+  assert.deepEqual([tripId('c1', 1), tripId('c1', 3), caseOf('c1.3'), tripNo('c1'), tripNo('c1.12')], ['c1', 'c1.3', 'c1', 1, 12]);
+  assert.deepEqual([signupId('c1', 'p4'), signupId('c1.3', 'p4'), tripField('c1'), tripField('c1.3')], ['p4', 'p4.3', {}, { trip: 'c1.3' }]);
+  assert.deepEqual(['c1', 'c1.2', 'c1.3', 'c1.12', 'c1.22'].map((id) => tripName({ id })), ['第一梯', '第二梯', '第三梯', '第十二梯', '第二十二梯']);
+  assert.equal(tripName({ id: 'c1.2', batch: ' 支援梯 ' }), '支援梯');
+});

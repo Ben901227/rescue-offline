@@ -20,7 +20,7 @@ const day = (n) => todayTW(Date.now() + n * 86400000);
 const D = [day(1), day(2), day(3)];
 const IMG = 'data:image/png;base64,SIGNATURE';
 const contact = { phone: '0900000000', emergency: { name: '虛構親友', phone: '0900000001', relation: '' } };
-const FORM = { caseId: 'c1', personId: 'p1', group: 'field', dates: [D[1], D[0]], signature: IMG, kind: 'self' };
+const FORM = { trip: 'c1', personId: 'p1', group: 'field', dates: [D[1], D[0]], signature: IMG, kind: 'self' };
 const SIGNUP = 'cases/c1/signups/p1';
 
 const signIn = async (mail) => {
@@ -56,7 +56,7 @@ test('連線時直接送達：五份同一批，手機上不留簽名', async ()
   assert.equal(rest.commits.length, 1);
   const { at, updatedAt, submitId, ...rest1 } = remote.get(SIGNUP);
   assert.ok(at && updatedAt && submitId);
-  assert.deepEqual(rest1, { personId: 'p1', name: '王小明', group: 'field', dates: [D[0], D[1]], approvedDates: [], signedDates: [D[0], D[1]], status: 'pending', signSeq: 1, kind: 'self', actual: {}, by: ME });
+  assert.deepEqual(rest1, { personId: 'p1', name: '王小明', group: 'field', dates: [D[0], D[1]], approvedDates: [], signedDates: [D[0], D[1]], status: 'pending', signSeq: 1, kind: 'self', by: ME });
   assert.deepEqual({ ...remote.get('signatures/c1_p1_1'), at: 0 }, { caseId: 'c1', personId: 'p1', dates: [D[0], D[1]], consentVersion: CONSENT.version, consentText: CONSENT.insure, onBehalf: false, by: ME, at: 0 });
   assert.deepEqual(remote.get('signatureImages/c1_p1_1'), { caseId: 'c1', image: IMG });
   assert.deepEqual(remote.get('cases/c1/contacts/p1'), { ...contact, expiry: day(300), validFrom: '2025-01-01' });
@@ -69,7 +69,7 @@ test('離線送出先排隊；連線後送達，簽名馬上刪掉', async () =>
   offline();
   assert.equal(await ins.submitSignup(FORM), 'queued');
   const [p] = await ins.pendingSignups();
-  assert.equal(p.caseId, 'c1');
+  assert.equal(p.trip, 'c1');
   assert.ok(p.at);
   assert.equal(p.error, undefined);
   assert.doesNotMatch(JSON.stringify(p), /SIGNATURE/); // 畫面用的清單不帶簽名
@@ -193,7 +193,7 @@ test('第一次一定要有簽名；圖太大或不是圖片不收', async () =>
 });
 
 const existing = (x = {}) => {
-  remote.set(SIGNUP, { personId: 'p1', name: '王小明', group: 'field', dates: [D[0]], approvedDates: [], signedDates: [D[0]], status: 'pending', signSeq: 1, submitId: 'old', kind: 'self', actual: {}, at: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', by: ME, ...x });
+  remote.set(SIGNUP, { personId: 'p1', name: '王小明', group: 'field', dates: [D[0]], approvedDates: [], signedDates: [D[0]], status: 'pending', signSeq: 1, submitId: 'old', kind: 'self', at: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', by: ME, ...x });
   return remote.get(SIGNUP);
 };
 
@@ -221,11 +221,11 @@ test('核准過的日期和組別自己不能拿掉', async () => {
   await assert.rejects(ins.submitSignup({ ...FORM, group: 'support' }), /已核准/);
 });
 
-test('取消後重新報名：回到等待審核，出勤紀錄不動', async () => {
-  existing({ status: 'cancelled', cancelReason: '臨時有事', reason: '舊的原因', actual: { [D[0]]: 'field' } });
+test('取消後重新報名：回到等待審核', async () => {
+  existing({ status: 'cancelled', cancelReason: '臨時有事', reason: '舊的原因' });
   assert.equal(await ins.submitSignup(FORM), 'sent');
   const s = remote.get(SIGNUP);
-  assert.deepEqual([s.status, s.approvedDates, s.signSeq, s.cancelReason, s.reason, s.actual], ['pending', [], 2, undefined, undefined, { [D[0]]: 'field' }]);
+  assert.deepEqual([s.status, s.approvedDates, s.signSeq, s.cancelReason, s.reason], ['pending', [], 2, undefined, undefined]);
   assert.notEqual(s.at, '2026-01-01T00:00:00.000Z');
 });
 
@@ -296,7 +296,7 @@ test('伺服器一直不接受：試五次後說明，不會永遠顯示尚未�
   assert.doesNotMatch(await onPhone(), /SIGNATURE/);
 });
 
-const GUEST = { caseId: 'c1', personId: 'guest-1', name: '虛構志工', group: 'support', dates: [D[0]], signature: IMG, kind: 'guest', reason: '協助後勤', contact, insurance: { idNo: 'a100000001', birthday: '1990-01-01', beneficiary: '虛構受益人', beneficiaryId: 'B200000004' } };
+const GUEST = { trip: 'c1', personId: 'guest-1', name: '虛構志工', group: 'support', dates: [D[0]], signature: IMG, kind: 'guest', reason: '協助後勤', contact, insurance: { idNo: 'a100000001', birthday: '1990-01-01', beneficiary: '虛構受益人', beneficiaryId: 'B200000004' } };
 
 test('帶隊官加入隊員：代簽、寫原因；聯絡資料不由帶隊官抄', async () => {
   await signIn(LEAD);
@@ -383,7 +383,7 @@ const holdNext = () => {
 test('補送到一半登出：已經刪掉的不會寫回手機，下次登入也不會送', async () => {
   offline();
   await ins.submitSignup(FORM);
-  await ins.submitSignup({ ...FORM, caseId: 'c2' });
+  await ins.submitSignup({ ...FORM, trip: 'c2' });
   online();
   const go = holdNext();
   const run = ins.flushSignups();
@@ -517,7 +517,7 @@ test('後勤離線報名也會排隊；非搜救員做後勤不用保險，但�
   await ins.flushSignups();
   assert.equal(remote.get(SIGNUP).group, 'support');
   await signIn(LEAD);
-  const guest = { caseId: 'c1', personId: 'guest-1', group: 'support', dates: [D[0]], kind: 'guest', name: '虛構志工', reason: '協助煮食', contact };
+  const guest = { trip: 'c1', personId: 'guest-1', group: 'support', dates: [D[0]], kind: 'guest', name: '虛構志工', reason: '協助煮食', contact };
   offline();
   await assert.rejects(ins.submitSignup(guest), /聯絡資料/);
   assert.doesNotMatch(await onPhone(), /虛構親友/);

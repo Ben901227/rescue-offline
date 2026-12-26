@@ -210,7 +210,7 @@ async function drawList(p) {
     if (!alive()) return;
     if (!id) {
       root.innerHTML = `<h1 ${H1}>${title}</h1><p>選一個召集。打開後會看到每個人的身分證字號等資料，每次查看都會留下紀錄。</p>
-        <section class="card">${cases.length ? `<nav class="link-list" aria-label="召集">${cases.map((c) => `<a href="#/insured?id=${encodeURIComponent(c.id)}"><div><b>${esc(c.title)}</b><br><small class="muted">${esc(c.startDate)}～${esc(c.endDate)}・${STATUS[c.status]}</small></div><span aria-hidden="true">›</span></a>`).join('')}</nav>` : '<p class="muted">還沒有召集。</p>'}</section>${back}`;
+        <section class="card">${cases.length ? `<nav class="link-list" aria-label="召集">${cases.map((c) => `<a href="#/insured?id=${encodeURIComponent(c.id)}"><div><b>${esc(c.title)}</b>${c.batch ? ` ${esc(c.batch)}` : ''}<br><small class="muted">${esc(c.startDate)}～${esc(c.endDate)}・${STATUS[c.status]}</small></div><span aria-hidden="true">›</span></a>`).join('')}</nav>` : '<p class="muted">還沒有召集。</p>'}</section>${back}`;
       return;
     }
     const rows = await insuredList(id);
@@ -218,7 +218,7 @@ async function drawList(p) {
     const c = cases.find((x) => x.id === id);
     const bad = rows.filter((r) => !r.archived && (r.missing.length || !(r.image || r.signedAt))).length;
     root.innerHTML = `<h1 ${H1}>${title}</h1>
-      <section class="card"><h2>${esc(c?.title || '這次召集')}</h2><p>${c ? `${esc(c.startDate)}～${esc(c.endDate)}・` : ''}要投保的共 ${rows.length} 人${bad ? `，<b>${bad} 人資料或簽名不完整</b>` : ''}</p>
+      <section class="card"><h2>${esc([c?.title || '這次召集', c?.batch].filter(Boolean).join(' '))}</h2><p>${c ? `${esc(c.startDate)}～${esc(c.endDate)}・` : ''}要投保的共 ${rows.length} 人${bad ? `，<b>${bad} 人資料或簽名不完整</b>` : ''}</p>
         <p class="muted small" style="margin-top:4px">後勤不用投保，不會列在這裡。這次查看已經留下紀錄。離開這一頁，內容就會清掉。點一下內容可以單獨選取。</p></section>
       <div class="insured">${rows.map(rowHtml).join('') || card('<p>還沒有需要投保的人。</p>')}</div>${back}`;
     document.addEventListener('copy', oneOnly);

@@ -27,10 +27,10 @@ export const attendanceHref = (id) => `#/attendance?id=${encodeURIComponent(id)}
 // 案件頁要不要放「出勤」的入口。召集只用在已經切換成「只有參與的人看得到」的正式案件
 export const showAttendance = (c) => c?._sync?.source === 'cloud' && (c._sync.root || 'cases') === 'cases' && cloud.state.restricted && attendanceRights(c).record;
 
-// 要列出哪幾天：召集期間（只到今天）、任何人記過的、自己加的
+// 要列出哪幾天：第一梯的召集期間和每一梯核准的日子（只到今天）、任何人記過的、自己加的
 export function dayColumns(notice, rows, extra = [], today = todayTW()) {
   const period = notice.startDate && notice.endDate ? dateRange(notice.startDate, notice.endDate).filter((d) => d <= today) : [];
-  return [...new Set([...period, ...rows.flatMap((r) => [...Object.keys(r.actual), ...Object.keys(r.was)]), ...extra])].sort();
+  return [...new Set([...period, ...rows.flatMap((r) => [...Object.keys(r.plan).filter((d) => d <= today), ...Object.keys(r.actual), ...Object.keys(r.was)]), ...extra])].sort();
 }
 // 現在可不可以核定這個人
 export const ready = (r, v) => v.rights.lead && !v.notice.drill && !v.unread && !r.guest && r.recorded && !r.dirty && !r.pending && !r.pay?.error && ['open', 'changed', 'pay'].includes(r.state);
@@ -54,8 +54,10 @@ function payHtml(r, v) {
   if (r.pay.error) return `<p class="small">補貼：${esc(r.pay.error)}，請稍後再打開，或請幹部核定</p>`;
   return `<p>補貼 ${r.pay.days} 天 <b>${money(r.pay.amount)}</b> ${r.pay.final ? chip('已核定', 'ok') : chip('預估', 'muted')}</p>`;
 }
+// 核准的是後勤，卻記到現場或空拍。不在核准日子裡的，看他有沒有任何一天是要投保的組
+const unsure = (r) => Object.keys(r.plan).length > 0 && servedDays(r.actual).some(([d, g]) => needsCover(g) && !(r.plan[d] ? needsCover(r.plan[d]) : Object.values(r.plan).some(needsCover)));
 const headHtml = (r, v) => `<h2>${esc(r.name)} ${r.dirty ? chip('還沒儲存', 'warn') : r.pending ? chip('尚未送達', 'warn') : v.notice.drill && !r.guest && r.recorded ? chip('已記錄', 'ok') : chip(...STATE[r.state])}${r.status !== 'approved' ? ` ${chip('已離開', 'muted')}` : ''}</h2>
-  <p>${r.recorded || r.dirty ? '實際出勤' : '核准的日子'} <b>${r.days} 天</b>${r.days ? `（${byGroup(r.actual)}）` : ''}${r.guest || v.notice.drill ? '' : `・積分 <b>${r.points} 分</b>`}</p>${payHtml(r, v)}${r.missing?.length ? `<p class="small">核准的 ${r.missing.map(dayText).join('、')} 沒有記到場。有到的話，請補上</p>` : ''}${!needsCover(r.group) && Object.values(r.actual).some(needsCover) ? '<p class="small"><b>報名的是後勤，可能沒有投保。</b>請確認組別有沒有選錯</p>' : ''}`;
+  <p>${r.recorded || r.dirty ? '實際出勤' : '核准的日子'} <b>${r.days} 天</b>${r.days ? `（${byGroup(r.actual)}）` : ''}${r.guest || v.notice.drill ? '' : `・積分 <b>${r.points} 分</b>`}</p>${payHtml(r, v)}${r.missing?.length ? `<p class="small">核准的 ${r.missing.map(dayText).join('、')} 沒有記到場。有到的話，請補上</p>` : ''}${unsure(r) ? '<p class="small"><b>報名的是後勤，可能沒有投保。</b>請確認組別有沒有選錯</p>' : ''}`;
 const actHtml = (r, v) => `${unsaved(r) ? `<button type="button" class="btn ${v.rights.lead ? '' : 'primary'}" data-save>${r.recorded ? '儲存修改' : '確認出勤'}</button>` : ''}${ready(r, v) ? `<button type="button" class="btn primary" data-final data-net>${r.state === 'open' ? '核定' : '重新核定'}</button>` : ''}`;
 
 export function cardHtml(r, v) {

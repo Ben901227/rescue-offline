@@ -5,7 +5,7 @@ import { current } from './calloutFirebase.mjs';
 import { resetDb } from '../tests/fixtures/memoryDb.mjs';
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { open, mail, pidOf, nameOf, contactOf, contactDoc, signup, noticeOf, approvedDocs, signupDoc, ACL, DATES, ID1, ID2, MEMBERS } from './calloutKit.mjs';
+import { open, mail, pidOf, nameOf, contactOf, contactDoc, signup, noticeOf, approvedDocs, signupDoc, ACL, DATES, ID1, ID2, MEMBERS, laterNotice } from './calloutKit.mjs';
 
 const PROJECT = 'demo-callout-app';
 const { FIREBASE } = await import('../js/config.js');
@@ -75,7 +75,7 @@ test('核准、換組、改集合地點通知、核准與不同意新日期、�
   await t.run('fresh', signup('fresh'));
   be('leader');
   assert.deepEqual(await co.approveSignup('c1', 'p4', { group: 'field', dates: DATES.slice(0, 1) }), { over: false });
-  assert.deepEqual([(await theCase()).aclPeople, (await notice()).approved.field, (await t.read('cases/c1/team/p4')).dates], [[...ACL.aclPeople, 'p4'], 1, DATES.slice(0, 1)]);
+  assert.deepEqual([(await theCase()).aclPeople, (await notice()).approved.field, (await t.read('cases/c1/team/p4')).trips.c1.dates], [[...ACL.aclPeople, 'p4'], 1, DATES.slice(0, 1)]);
   assert.deepEqual(await co.updateNotice('c1', { ...N(), meetPlace: '虛構車站' }), { notified: true, rev: 3 });
   await co.approveSignup('c1', 'p4', { group: 'support', dates: DATES.slice(0, 1) });
   assert.deepEqual((await notice()).approved, { field: 0, support: 1, drone: 0 });
@@ -192,15 +192,15 @@ test('有出勤紀錄的人移除後，帶隊官仍能在參與的人收回檢�
 });
 
 test('管理員刪除案件：召集、報名與底下的資料都刪掉', async () => {
-  await t.put(approvedDocs('p4'));
+  await t.put({ ...approvedDocs('p4'), 'notices/c1.2': laterNotice('leader', 'c1.2'), 'cases/c1/signups/p4.2': signupDoc('fresh', 'p4') });
   be('admin');
   await cloud.deleteCase('c1', 'cases');
-  for (const p of ['cases/c1', 'notices/c1', 'cases/c1/signups/p4', 'cases/c1/team/p4', 'cases/c1/contacts/p4', 'cases/c1/finance/rate']) assert.equal(await t.read(p), undefined, p);
+  for (const p of ['cases/c1', 'notices/c1', 'cases/c1/signups/p4', 'cases/c1/team/p4', 'cases/c1/served/p4', 'cases/c1/contacts/p4', 'cases/c1/finance/rate', 'notices/c1.2', 'cases/c1/signups/p4.2']) assert.equal(await t.read(p), undefined, p);
 });
 
 test('案件刪除後用原本的編號還原：可以重新發送召集，以前簽過名的人也能再報名', async () => {
   const ins = await import('../js/insurance.js');
-  const mine = { caseId: 'c1', personId: 'p4', group: 'field', dates: DATES, signature: IMG, kind: 'self' };
+  const mine = { trip: 'c1', personId: 'p4', group: 'field', dates: DATES, signature: IMG, kind: 'self' };
   const before = await theCase();
   await clearNotice();
   for (const round of [1, 2, 3]) {
@@ -227,4 +227,61 @@ test('後勤：不用保險資料與簽名就能加入並核准；直接換到�
   await assert.rejects(co.approveSignup('c1', 'p5', { group: 'field', dates: DATES }), /保險/);
   await t.put({ 'insuranceStatus/p5': { filled: true, at: new Date() } });
   await assert.rejects(co.approveSignup('c1', 'p5', { group: 'field', dates: DATES }), /簽名/);
+});
+
+// 監聽先給手機上有的，再給雲端的：等到筆數對了
+const until = (n, watch, ...a) => new Promise((done) => {
+  const end = (v) => (clearTimeout(timer), done(v), setTimeout(() => off(), 0));
+  const timer = setTimeout(() => end('等不到'), 4000);
+  const off = watch(...a, (v, e) => (e || v?.length === n) && end(e ? e.code : v));
+});
+test('再開一梯：存草稿、發送、改補貼上限會寫回第一梯；第一梯還是草稿不能開', async () => {
+  be('leader');
+  const next = { ...N(), batch: '第二梯', category: 'official', capDays: 5 };
+  assert.equal(await co.saveNotice('c1.2', next, { base: null }), 1);
+  let n = await t.read('notices/c1.2');
+  const first = await notice();
+  assert.deepEqual([n.caseId, n.status, n.capDays, first.capDays, first.rev, first.status], ['c1', 'draft', 5, 5, 2, 'open']);
+  assert.equal(n.category, first.category); // 類別照第一梯
+  await assert.rejects(co.saveNotice('c1.2', { ...next, title: '別的' }, { base: null }), /別人剛存了/);
+  await co.sendCallout('c1.2');
+  assert.deepEqual([(await t.read('notices/c1.2')).status, (await t.read('pushJobs/call~c1.2')).trip], ['open', 'c1.2']);
+  await co.updateNotice('c1.2', { ...next, category: first.category, capDays: 2 });
+  assert.deepEqual([(await notice()).capDays, (await t.read('notices/c1.2')).capDays], [2, 2]);
+  await co.updateNotice('c1', { ...N(), capDays: 4 });
+  n = co.withShared(await t.read('notices/c1.2'), await notice());
+  assert.equal(n.capDays, 4);
+  await co.updateNotice('c1.2', { ...n, area: '另一區' }, { base: n }); // 只改地區，不會把第一梯的上限改回去
+  assert.equal((await notice()).capDays, 4);
+  assert.deepEqual((await until(2, co.watchTrips, 'c1', true)).map((x) => x.id), ['c1', 'c1.2']);
+  assert.deepEqual((await co.listTrips('c1')).map((x) => x.id), ['c1', 'c1.2']);
+  be('fresh');
+  assert.deepEqual((await until(2, co.watchTrips, 'c1', false)).map((x) => x.id), ['c1', 'c1.2']);
+  await t.put({ 'notices/c1': noticeOf('leader', { status: 'draft' }) });
+  be('leader');
+  await assert.rejects(co.saveNotice('c1.3', next), /第一梯還沒有發送/);
+});
+
+test('同一個人兩梯都核准：離開一梯仍看得到案件，兩梯都離開才移出；結案時每一梯都結束', async () => {
+  const T2 = 'c1.2';
+  await t.put({ [`notices/${T2}`]: laterNotice('leader', T2) });
+  await t.run('fresh', signup('fresh'));
+  await t.run('fresh', signup('fresh', { t: T2 }));
+  be('leader');
+  await co.approveSignup('c1', 'p4', { group: 'field', dates: DATES });
+  await co.approveSignup(T2, 'p4', { group: 'drone', dates: DATES.slice(1) });
+  assert.deepEqual((await t.read('cases/c1/team/p4')).trips, { c1: { group: 'field', dates: DATES }, [T2]: { group: 'drone', dates: DATES.slice(1) } });
+  assert.deepEqual([(await notice()).approved.field, (await t.read(`notices/${T2}`)).approved.drone], [1, 1]);
+  assert.deepEqual((await until(1, co.watchSignups, T2)).map((x) => [x.id, x.group]), [['p4', 'drone']]);
+  be('fresh');
+  await co.saveContact({ ...contactOf(), phone: '0911000222' });
+  assert.equal((await t.read('cases/c1/contacts/p4')).phone, '0911000222');
+  await co.cancelMySignup('c1', '第一梯不能去');
+  assert.deepEqual([(await theCase()).aclPeople.includes('p4'), Object.keys((await t.read('cases/c1/team/p4')).trips)], [true, [T2]]);
+  be('leader');
+  await co.withdrawSignup(T2, 'p4', '人數夠了');
+  assert.deepEqual([(await theCase()).aclPeople.includes('p4'), await t.read('cases/c1/team/p4'), (await t.read(`notices/${T2}`)).approved.drone], [false, undefined, 0]);
+  be('staff');
+  await cloud.closeCase('c1');
+  assert.deepEqual([(await notice()).status, (await t.read(`notices/${T2}`)).status], ['ended', 'ended']);
 });

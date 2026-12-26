@@ -4,6 +4,14 @@
 
 export const GROUPS = { field: '現場', support: '後勤', drone: '空拍' };
 
+// 一個案件可以召集好幾梯，每梯各自一份召集和報名。第一梯的編號就是案件編號，之後是「案件.2」「案件.3」；
+// 報名的編號同樣是「人員」「人員.2」。寫進簽名、待發通知時另外記案件編號。和 firestore.rules 的 caseOf、signupIn 相同
+export const caseOf = (trip) => trip.split('.')[0];
+export const tripNo = (trip) => Number(trip.split('.')[1] || 1);
+export const tripId = (caseId, no) => (no > 1 ? `${caseId}.${no}` : caseId);
+export const signupId = (trip, personId) => personId + trip.slice(caseOf(trip).length);
+export const tripField = (trip) => (tripNo(trip) > 1 ? { trip } : {});
+
 const CALLOUT_DAYS = 30; // 召集期間最多幾天
 const TEXT_LIMITS = { title: 60, area: 60, meetPlace: 100 };
 const NOTE_LIMIT = 200;
@@ -33,6 +41,9 @@ export function dateRange(startDate, endDate) {
 }
 
 export const dayText = (d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8))}（${'日一二三四五六'[new Date(`${d}T00:00:00Z`).getUTCDay()]}）`;
+// 梯次的名稱：帶隊官填的「第幾梯」，沒填就照順序
+export const tripName = (n) => oneLine(n.batch) || `第${zhNumber(tripNo(n.id))}梯`;
+const zhNumber = (n) => zhCount(n).replace('兩', '二');
 const zhCount = (n) => (n === 2 ? '兩' : `${n < 10 ? '' : n < 20 ? '十' : `${'二三'[Math.floor(n / 10) - 2]}十`}${['', ...'一二三四五六七八九'][n % 10]}`);
 // 幾天幾夜：「三天兩夜」，只有一天是「當天來回」
 export const tripText = (days) => (days === 1 ? '當天來回' : `${zhCount(days)}天${zhCount(days - 1)}夜`);

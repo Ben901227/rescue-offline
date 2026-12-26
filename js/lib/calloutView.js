@@ -1,5 +1,5 @@
 // 召集畫面的判斷與文字。純函式，測試在 tests/calloutView.test.mjs。規則見 firestore.rules，共用的判斷在 callout.js
-import { GROUPS, seat, shownStatus, dayText } from './callout.js';
+import { GROUPS, seat, shownStatus, dayText, caseOf, tripNo, tripId, tripName, dayIndex, dateRange } from './callout.js';
 
 export { dayText };
 
@@ -45,9 +45,26 @@ export function newNotice(c, today) {
   };
 }
 
+// 下一梯的編號：接在最後一梯（含草稿、已取消）後面
+export const nextTrip = (caseId, trips) => tripId(caseId, Math.max(0, ...trips.map((n) => tripNo(n.id))) + 1);
+// 再開一梯時先帶入的內容：照上一梯，日期接在上一梯結束的隔天（已經過了就從今天），天數相同，集合時間照樣是出發當天或前一天
+export function followNotice(prev, trip, today) {
+  const ymd = (i) => new Date(i * 86400000).toISOString().slice(0, 10);
+  const { title, area, meetPlace, mapUrl, category, capDays, groups, info, drill, audience, whole } = prev;
+  const from = Math.max(dayIndex(prev.endDate) + 1, dayIndex(today));
+  const meet = from + dayIndex(prev.meetAt.slice(0, 10)) - dayIndex(prev.startDate);
+  return {
+    title, area, meetPlace, mapUrl: mapUrl || '', category, capDays, groups, info: info || '', drill, audience, whole: !!whole, leaderNames: prev.leaderNames,
+    batch: tripName({ id: trip }), startDate: ymd(from), endDate: ymd(from + dateRange(prev.startDate, prev.endDate).length - 1), meetAt: `${ymd(meet)}${prev.meetAt.slice(10)}`,
+  };
+}
+// 名單上一個人的每一梯：「現場・12/26（六）」；不只一梯時前面加「第一梯」。skip：不列的那一梯
+export const teamTexts = (trips, skip = '') => Object.entries(trips || {}).filter(([t]) => t !== skip).sort(([a], [b]) => tripNo(a) - tripNo(b))
+  .map(([t, x], _, all) => `${all.length > 1 || skip || tripNo(t) > 1 ? `${tripName({ id: t })}：` : ''}${GROUPS[x.group] || ''}・${daysText(x.dates)}`);
+
 // 案件目錄要列哪些召集：過了結束日的不列；結束報名的只留給有報名的人看集合資訊；已結案的都不列。mine：編號 → 自己的報名
 export const boardNotices = (list, { today, closed = new Set(), mine = new Map() }) => (list || [])
-  .filter((n) => n.endDate >= today && !closed.has(n.id) && (n.status !== 'ended' || isActive(mine.get(n.id))))
+  .filter((n) => n.endDate >= today && !closed.has(caseOf(n.id)) && (n.status !== 'ended' || isActive(mine.get(n.id))))
   .sort((a, b) => (b.status === 'open') - (a.status === 'open'));
 
 // 核准之後本人又增加、還沒審的日期

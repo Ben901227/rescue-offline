@@ -1,9 +1,10 @@
 // 報名與簽名的送出（含離線待送）、保險資料的雲端讀寫。寫入格式見 firestore.rules，畫面見 js/views/insurance.js。
 // 保險個資與簽名一律走 js/sensitive.js：不進 Firestore 的離線資料庫，錯誤訊息與使用記錄也不能帶出內容。
 //
-// 待送的報名存在 kv，一個案件的一個人只有一筆，新的蓋掉舊的：
-//   { uid, caseId, personId, …報名內容, signature, submitId, replaced, base, at, tries }   還沒送達
-//   { uid, caseId, personId, name, kind, at, error }                                      沒有送出，簽名已經刪掉
+// 召集與報名每梯一份，trip 是梯次編號（js/lib/callout.js 的 caseOf）。
+// 待送的報名存在 kv，一梯的一個人只有一筆，新的蓋掉舊的：
+//   { uid, trip, personId, …報名內容, signature, submitId, replaced, base, at, tries }   還沒送達
+//   { uid, trip, personId, name, kind, at, error }                                      沒有送出，簽名已經刪掉
 // 帶身分證字號的（當場代填保險資料）不能存在手機，所以不排隊，一定要連線才能送。
 import { auth, fs, state, onChange, beforeSignOut, isStaff, isAdmin, isInsurer } from './cloud.js';
 import { kv, db as local } from './db.js';
@@ -13,7 +14,7 @@ import { fail, fresh, myPid, ref, sendOps, audit } from './people.js';
 import { unlink } from './bind.js';
 import { pokeBackend } from './backend.js';
 import { todayTW } from './lib/roster.js';
-import { needsCover, GROUPS, signupErrors, needsNewSignature } from './lib/callout.js';
+import { caseOf, signupId, tripField, tripNo, needsCover, GROUPS, signupErrors, needsNewSignature } from './lib/callout.js';
 import { CONSENT, normId, last4, insuranceErrors, missingFields } from './lib/insurance.js';
 import { readSensitive, commitSensitive } from './sensitive.js';
 import { collection, query, where, getDocFromServer, getDocsFromServer } from '../vendor/firebase/firebase.js';
@@ -113,33 +114,47 @@ const needInsurer = () => {
   if (!isInsurer()) throw fail('只有保險承辦人可以看投保名單。');
   if (!navigator.onLine) throw fail('要連上網路才能看投保名單。', 'offline');
 };
-// 可以選的召集，新的在前：[{ id, title, startDate, endDate, status }]
+// 可以選的召集，新的在前：[{ id, title, batch, startDate, endDate, status }]
 export async function insuredCases() {
   needInsurer();
   const pid = await myPid();
   const snap = await fresh(() => getDocsFromServer(query(collection(fs, 'notices'), where('audience', 'array-contains-any', ['all', ...(pid ? [pid] : [])]), where('status', 'in', ['open', 'cancelled', 'ended']))));
-  return snap.docs.map((d) => ({ id: d.id, title: d.data().title, startDate: d.data().startDate, endDate: d.data().endDate, status: d.data().status }))
+  return snap.docs.map((d) => ({ id: d.id, title: d.data().title, batch: d.data().batch || '', startDate: d.data().startDate, endDate: d.data().endDate, status: d.data().status }))
     .sort((a, b) => b.startDate.localeCompare(a.startDate));
 }
 
-// 一個案件要投保的人：八個欄位、出勤日期、簽名。後勤、取消和移除的不列（實際去了現場或空拍的還是要列）；核准的在前。
+// 記到現場或空拍的日子。出勤一個案件一份，這裡只留這一梯期間內的；不在任何一梯期間內的，每一梯都列，不要漏掉
+async function coveredDays(trip) {
+  const caseId = caseOf(trip);
+  const [served, later, first] = await Promise.all([
+    fresh(() => getDocsFromServer(collection(fs, 'cases', caseId, 'served'))),
+    fresh(() => getDocsFromServer(query(collection(fs, 'notices'), where('caseId', '==', caseId), where('status', 'in', ['open', 'cancelled', 'ended'])))),
+    fresh(() => getDocFromServer(ref('notices', caseId))),
+  ]);
+  const notices = [...(first.exists() ? [first] : []), ...later.docs];
+  const inside = (n, d) => !!n && n.data().startDate <= d && d <= n.data().endDate;
+  const own = notices.find((n) => n.id === trip);
+  const by = new Map(served.docs.map((d) => [d.id, d.data().actual || {}]));
+  return (pid) => Object.entries(by.get(pid) || {}).filter(([d, g]) => needsCover(g) && (inside(own, d) || !notices.some((n) => inside(n, d)))).map(([d]) => d).sort();
+}
+// 一梯要投保的人：八個欄位、出勤日期、簽名。後勤、取消和移除的不列（實際去了現場或空拍的還是要列）；核准的在前。
 // 先寫查看紀錄，寫不進去就不讀。內容只交給畫面，不存在手機
-const coveredDays = (s) => Object.keys(s.actual || {}).filter((d) => needsCover(s.actual[d])).sort();
-export async function insuredList(caseId) {
+export async function insuredList(trip) {
+  const caseId = caseOf(trip);
   needInsurer();
   const uid = me();
-  await sendOps([audit('insurance.view', caseId, {})], '查看投保名單').catch((e) => {
+  await sendOps([audit('insurance.view', trip, {})], '查看投保名單').catch((e) => {
     throw e.code === 'permission-denied' ? fail('沒辦法留下查看紀錄，所以不能顯示名單。請告訴管理員。', e.code) : e;
   });
-  const snap = await fresh(() => getDocsFromServer(collection(fs, 'cases', caseId, 'signups')));
-  const people = snap.docs.map((d) => ({ ...d.data(), id: d.id })).filter((s) => (active(s) && needsCover(s.group)) || coveredDays(s).length)
+  const [snap, daysOf] = await Promise.all([fresh(() => getDocsFromServer(collection(fs, 'cases', caseId, 'signups'))), coveredDays(trip)]);
+  const people = snap.docs.filter((d) => d.id === signupId(trip, d.data().personId)).map((d) => ({ ...d.data(), id: d.data().personId })).filter((s) => (active(s) && needsCover(s.group)) || daysOf(s.id).length)
     .sort((a, b) => (b.status === 'approved') - (a.status === 'approved') || a.name.localeCompare(b.name, 'zh-Hant'));
   // 有任何一份讀不到就整份不顯示，不要看起來像沒填
   const read = (path) => readSensitive(path, { uid }).catch((e) => { throw explain(e); });
   const rows = [];
   for (let i = 0; i < people.length; i += 5) {
     rows.push(...(await Promise.all(people.slice(i, i + 5).map(async (s) => {
-      const id = `${caseId}_${s.id}_${s.signSeq}`;
+      const id = `${trip}_${s.id}_${s.signSeq}`;
       // 非搜救員的資料在結案 30 天後封存，只有管理員讀得到
       let archived = false;
       const own = (path) => (s.kind !== 'guest' ? read(path) : readSensitive(path, { uid }).catch((e) => {
@@ -151,7 +166,7 @@ export async function insuredList(caseId) {
       // 帶隊官加入的隊員，聯絡資料可能還沒抄過來；幹部可以直接看人員檔
       const contact = copied || (s.kind !== 'guest' && isStaff() ? await read(`peoplePrivate/${s.id}`) : null);
       const row = {
-        personId: s.id, name: s.name, kind: s.kind, status: s.status, dates: !needsCover(s.group) ? coveredDays(s) : s.approvedDates?.length ? s.approvedDates : s.dates,
+        personId: s.id, name: s.name, kind: s.kind, status: s.status, dates: !needsCover(s.group) ? daysOf(s.id) : s.approvedDates?.length ? s.approvedDates : s.dates,
         phone: contact?.phone || '', emergency: contact?.emergency || {}, idNo: full?.idNo || '', birthday: full?.birthday || '', beneficiary: full?.beneficiary || '', beneficiaryId: full?.beneficiaryId || '',
         signedAt: signature?.at || null, image: image?.image || null,
       };
@@ -173,7 +188,7 @@ export async function leaveTeam(pid) {
 
 // ---------- 待送的報名 ----------
 const BOX = 'signupOutbox:';
-const boxKey = (x) => `${BOX}${x.caseId}~${x.personId}`;
+const boxKey = (x) => `${BOX}${x.trip}~${x.personId}`;
 const MAX_TRIES = 5; // 伺服器明確拒絕幾次就不再試
 const KEEP_DAYS = 30; // 別的帳號留下、一直沒有回來送的，最多留幾天
 const IMAGE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
@@ -188,15 +203,15 @@ async function boxItems() {
 const ownItems = (items, uid = me()) => items.filter((x) => uid && x.uid === uid);
 const putBox = (item) => kv.set(boxKey(item), item);
 
-// 自己還沒送達的報名：[{ caseId, personId, name, kind, at, error? }]。有 error 的是沒有送出，不會再試。不含簽名。
+// 自己還沒送達的報名：[{ trip, personId, name, kind, at, error? }]。有 error 的是沒有送出，不會再試。不含簽名。
 // 有變動時 window 會收到 'signup-outbox'
 export const pendingSignups = async () =>
-  ownItems(await boxItems()).map(({ caseId, personId, name, kind, group, dates, at, error }) => ({ caseId, personId, name, kind, group, dates, at, ...(error ? { error } : {}) }));
+  ownItems(await boxItems()).map(({ trip, personId, name, kind, group, dates, at, error }) => ({ trip, personId, name, kind, group, dates, at, ...(error ? { error } : {}) }));
 
 // 不送了，或看過「沒有送出」的原因
-export async function dropSignup(caseId, personId) {
+export async function dropSignup(trip, personId) {
   return oneAtATime(async () => {
-    const item = await kv.get(boxKey({ caseId, personId }));
+    const item = await kv.get(boxKey({ trip, personId }));
     if (!item || item.uid !== me()) return;
     await kv.del(boxKey(item));
     changedBox();
@@ -221,9 +236,10 @@ const mayAddPeople = async (caseId, read) => isStaff() || (await read(`cases/${c
 // 組出要整批寫入的內容。先讀雲端最新的報名：submitId 相同就是上次已經送到，回傳 null
 // skip：案件刪除後從備份還原時，舊的簽名還在，要跳過幾個用過的號碼
 async function buildSignup(item, skip = 0) {
-  const { uid, caseId, personId: pid, kind } = item;
+  const { uid, trip, personId: pid, kind } = item;
+  const caseId = caseOf(trip);
   const read = (path) => readSensitive(path, { uid });
-  const path = `cases/${caseId}/signups/${pid}`;
+  const path = `cases/${caseId}/signups/${signupId(trip, pid)}`;
   const cur = await read(path);
   if (cur?.submitId === item.submitId) return null;
   const known = item.replaced.includes(cur?.submitId); // 是自己前一次送的，只是當時沒收到回覆
@@ -238,7 +254,7 @@ async function buildSignup(item, skip = 0) {
   const priv = self || (kind === 'added' && isStaff()) ? await read(`peoplePrivate/${pid}`) : null;
   if (self && state.role && !(isStaff() || (priv?.expiry && todayTW() <= priv.expiry))) throw refuse('效期已過，不能自行報名，請聯絡帶隊官');
   const [notice, person, status] = await Promise.all([
-    read(`notices/${caseId}`), kind === 'guest' ? { name: item.name } : read(`people/${pid}`), item.insurance ? { filled: true } : read(`insuranceStatus/${pid}`),
+    read(`notices/${trip}`), kind === 'guest' ? { name: item.name } : read(`people/${pid}`), item.insurance ? { filled: true } : read(`insuranceStatus/${pid}`),
   ]);
   if (!notice) throw refuse('找不到這次召集，請重新打開召集頁。');
   if (!person?.name) throw refuse('名冊上找不到這個人');
@@ -260,45 +276,45 @@ async function buildSignup(item, skip = 0) {
   if (skip && cur) throw refuse('這筆報名在別的地方已經改過，沒有送出。請重新打開召集頁確認。');
   const seq = (cur?.signSeq || 0) + (renew ? 1 : 0) + skip;
   const signed = renew ? { signSeq: seq, signedDates: sign ? dates : [] } : {};
-  const id = `${caseId}_${pid}_${seq}`;
+  const id = `${trip}_${pid}_${seq}`;
   const writes = [
     again
       ? { path, set: { group, dates, submitId: item.submitId, by, ...signed }, serverTime: ['updatedAt'] }
       : {
           path, serverTime: ['at', 'updatedAt'], create: !cur,
-          set: { personId: pid, name: person.name, group, dates, approvedDates: [], ...signed, status: 'pending', submitId: item.submitId, kind, by, ...(cur ? {} : { actual: {} }), ...(!self && item.reason ? { reason: item.reason } : {}) },
+          set: { personId: pid, name: person.name, group, dates, approvedDates: [], ...signed, status: 'pending', submitId: item.submitId, kind, by, ...(!self && item.reason ? { reason: item.reason } : {}) },
           remove: cur ? ['cancelReason', ...(self || !item.reason ? ['reason'] : [])] : [],
         },
   ];
   if (sign) {
     writes.push(
-      { path: `signatures/${id}`, create: true, serverTime: ['at'], set: { caseId, personId: pid, dates, consentVersion: item.consentVersion, consentText: item.consentText, onBehalf: !self, by } },
+      { path: `signatures/${id}`, create: true, serverTime: ['at'], set: { caseId, ...tripField(trip), personId: pid, dates, consentVersion: item.consentVersion, consentText: item.consentText, onBehalf: !self, by } },
       { path: `signatureImages/${id}`, create: true, set: { caseId, image: item.signature } },
     );
   }
   if (renew && self) {
-    writes.push({ path: `pushJobs/signup~${caseId}~${pid}~${seq}`, create: true, serverTime: ['at'], set: { type: 'signup', caseId, personId: pid, status: 'pending', by } });
+    writes.push({ path: `pushJobs/signup~${trip}~${pid}~${seq}`, create: true, serverTime: ['at'], set: { type: 'signup', caseId, ...tripField(trip), personId: pid, status: 'pending', by } });
   }
   if (priv && (!again || cur.kind !== 'self')) {
     // 帶隊官加入的人可能還沒有聯絡資料，本人改日期時補上。要和人員檔完全相同，沒有的欄位不寫。重新報名時拿掉以前抄過、現在沒有的
     const copied = ['phone', 'emergency', 'expiry', 'validFrom'];
-    writes.push({ path: `cases/${caseId}/contacts/${pid}`, set: Object.fromEntries(copied.filter((k) => priv[k] !== undefined).map((k) => [k, priv[k]])), remove: copied.filter((k) => priv[k] === undefined) });
+    writes.push({ path: `cases/${caseId}/contacts/${pid}`, set: { ...Object.fromEntries(copied.filter((k) => priv[k] !== undefined).map((k) => [k, priv[k]])), ...tripField(trip) }, remove: [...copied.filter((k) => priv[k] === undefined), ...(tripNo(trip) > 1 ? [] : ['trip'])] });
   }
-  if (kind === 'guest') writes.push({ path: `cases/${caseId}/contacts/${pid}`, set: { phone: item.contact.phone, emergency: item.contact.emergency } });
-  if (item.insurance) writes.push(...insuranceWrites(pid, item.insurance, { extra: { caseId } }));
+  if (kind === 'guest') writes.push({ path: `cases/${caseId}/contacts/${pid}`, set: { phone: item.contact.phone, emergency: item.contact.emergency, ...tripField(trip) } });
+  if (item.insurance) writes.push(...insuranceWrites(pid, item.insurance, { extra: { caseId, ...tripField(trip) } }));
   return writes;
 }
 
 // 送一次。回傳 'sent'；連不上或結果不明丟出 SensitiveError；再試也沒用的丟出 refused
 async function deliver(item, skip = 0) {
-  const { uid, caseId, personId } = item;
+  const { uid, trip, personId } = item;
   try {
     const writes = await buildSignup(item, skip);
     if (writes) await commitSensitive(writes, { uid });
   } catch (e) {
     if (e.kind === 'unknown' || e.kind === 'exists') {
       // 讀回來確認。確認不了就維持「不確定」，之後補送時會再比對一次
-      const cur = await readSensitive(`cases/${caseId}/signups/${personId}`, { uid }).catch(() => null);
+      const cur = await readSensitive(`cases/${caseOf(trip)}/signups/${signupId(trip, personId)}`, { uid }).catch(() => null);
       if (cur?.submitId === item.submitId) return 'sent';
       if (e.kind === 'exists' && !cur && skip < 20) return deliver(item, skip + 1);
     }
@@ -330,7 +346,7 @@ async function settle(item) {
       return e;
     }
     const error = e.code === 'refused' ? e.message : REFUSED;
-    await replaceBox(item, { uid: item.uid, caseId: item.caseId, personId: item.personId, name: item.name, kind: item.kind, group: item.group, dates: item.dates, at: item.at, error });
+    await replaceBox(item, { uid: item.uid, trip: item.trip, personId: item.personId, name: item.name, kind: item.kind, group: item.group, dates: item.dates, at: item.at, error });
     log.warn('報名', '報名沒有送出', e.code === 'refused' ? '不符合條件' : e.message);
     return refuse(error);
   }
@@ -339,12 +355,12 @@ async function settle(item) {
 // 帶身分證字號或非搜救員聯絡資料的不排隊，只在這次開 App 期間記得送過什麼，再按一次時才認得出上次其實有送到
 const unsure = new Map(); // boxKey → { submitId, form }，form 用來判斷內容有沒有改
 
-// 送出報名。回傳 'sent' 已送達、'queued' 還在手機上（連線後自動送）；不符合條件就丟錯，手機上不留。
+// 送出報名到某一梯（trip）。回傳 'sent' 已送達、'queued' 還在手機上（連線後自動送）；不符合條件就丟錯，手機上不留。
 //   signature  簽名圖（data URL）；後勤、只減少日期時不用
 //   kind       'self' 本人；'added' 帶隊官加入隊員；'guest' 非搜救員（personId 用 guest- 開頭，另外帶 name、contact，不是後勤還要 insurance）
 //   prev       畫面上看到的這個人目前的報名（沒有就是 null）。有傳的話，排隊期間被別人改過就不會蓋掉
 //   insurance  當場代填的保險資料 { idNo, birthday, beneficiary, beneficiaryId }。有帶就一定要連線，不會存在手機
-export function submitSignup({ caseId, personId, group, dates, signature = null, kind = 'self', reason = '', name = '', contact = null, insurance = null, prev }) {
+export function submitSignup({ trip, personId, group, dates, signature = null, kind = 'self', reason = '', name = '', contact = null, insurance = null, prev }) {
   return oneAtATime(async () => {
     const uid = me();
     if (!uid) throw fail('請先登入');
@@ -357,10 +373,10 @@ export function submitSignup({ caseId, personId, group, dates, signature = null,
     if (insurance && first(insuranceErrors(insurance, todayTW()))) throw fail(first(insuranceErrors(insurance, todayTW())));
     if (kind === 'guest' && cover && !insurance) throw fail('請先填保險資料');
 
-    const old = await kv.get(boxKey({ caseId, personId }));
+    const old = await kv.get(boxKey({ trip, personId }));
     const before = old?.uid === uid ? old : null;
     const item = {
-      uid, caseId, personId, group, dates: list, signature, kind, reason, name, submitId: crypto.randomUUID(), at: new Date().toISOString(),
+      uid, trip, personId, group, dates: list, signature, kind, reason, name, submitId: crypto.randomUUID(), at: new Date().toISOString(),
       consentVersion: CONSENT.version, consentText: CONSENT.insure, replaced: before?.submitId ? [...before.replaced, before.submitId] : [],
       ...(prev === undefined ? {} : { base: prev && { submitId: prev.submitId, status: prev.status, group: prev.group, dates: prev.dates } }),
     };
@@ -419,8 +435,8 @@ export function flushSignups() {
     for (const x of all) if (x.uid !== me() && x.at < old) await kv.del(boxKey(x));
     if (!navigator.onLine || !state.role) return;
     let changed = false;
-    for (const { caseId, personId } of ownItems(all)) {
-      const item = await kv.get(boxKey({ caseId, personId })); // 前一筆送出期間可能已經登出或改過
+    for (const { trip, personId } of ownItems(all)) {
+      const item = await kv.get(boxKey({ trip, personId })); // 前一筆送出期間可能已經登出或改過
       if (!item || item.error || item.uid !== me()) continue;
       const result = await settle(item);
       if (result === 'sent' || result.code === 'refused') changed = true;
