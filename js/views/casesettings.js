@@ -7,6 +7,7 @@ import { validateCase } from '../lib/caseSchema.js';
 import { saveAndUpload, caps } from '../cloud.js';
 import { showAccess, accessHref, readOnlyBanner } from './caseaccess.js';
 import { showAttendance, attendanceHref } from './attendance.js';
+import { canUseLine, linechatHref } from './linechat.js';
 import { hasHistory, historyHref } from './history.js';
 import { ringsOf, parseRings } from '../lib/mapLabels.js';
 
@@ -47,6 +48,9 @@ export async function render(el, app) {
   const history = hasHistory(c)
     ? `<section class="card"><h2>修改歷史</h2><div class="link-list"><a href="${historyHref(c)}">誰在什麼時候改了什麼${can.restore ? '，也可以還原' : ''}<span aria-hidden="true">›</span></a></div></section>`
     : '';
+  const line = canUseLine(c)
+    ? `<section class="card"><h2>LINE 整理</h2><div class="link-list"><a href="${linechatHref(c)}">遮蔽群組對話的個資，整理成每日紀錄<span aria-hidden="true">›</span></a></div></section>`
+    : '';
   if (!can.edit) {
     el.innerHTML = `<div class="stack">
       <h1 style="font-size:1.3rem">案件設定</h1>
@@ -76,6 +80,7 @@ export async function render(el, app) {
       </section>
       ${people}
       ${attend}
+      ${line}
       ${history}
       <section class="card" id="ringCard">
         <h2>IPP 距離圈</h2>
