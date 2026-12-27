@@ -1,5 +1,5 @@
 // 改了任何 App 檔案就執行 npm run bump（自動加版號、更新雜湊）。手機下次連線時會更新快取。
-const VERSION = 'v0.1.2';
+const VERSION = 'v0.1.3';
 // 還能用的最低版本：比它舊的手機連上網路時會被擋住，要先更新（v0.1.1 起的 App 才看得懂）。
 // 平常不用動。只有舊版會弄壞資料、或讀不懂新格式時才調高，而且不能高於 VERSION。
 const MIN_APP = 'v0.1.0';
@@ -158,7 +158,7 @@ const SHELL = [
 const HASHES = {
   './': '7c5ba8e861d66d50',
   'index.html': '7c5ba8e861d66d50',
-  'guide.html': '9619f6e3537efdba',
+  'guide.html': 'dfdccd842f6122d7',
   'manifest.webmanifest': '226050f8eb992580',
   'css/app.css': 'ea0cc2016e602714',
   'js/boot.js': '214e5945dff582ca',
@@ -170,7 +170,7 @@ const HASHES = {
   'js/geo.js': '8747a487943fd124',
   'js/markers.js': '47697f15a7bc6778',
   'js/tiles.js': 'ca85275788e2e470',
-  'js/version.js': '5cfcc38dfc43d82f',
+  'js/version.js': '380538a3c08cb186',
   'js/update.js': 'c73ad596291facc4',
   'js/updateUi.js': '7b61391792a92d1b',
   'js/lib/minVersion.js': '4e3f72ac2060bebf',
@@ -244,8 +244,8 @@ const HASHES = {
   'js/handshakeTileWorker.js': 'ba0bd54a9a18b159',
   'js/lib/handshakeOrder.js': 'b3ee4e6359de2d8b',
   'js/lib/handshakeTile.js': '4707bbad6079ebc2',
-  'js/tour.js': '86612d88823d6d4e',
-  'js/lib/tours.js': '24cecd1ed0e21d52',
+  'js/tour.js': 'fde85c8dcc1c3043',
+  'js/lib/tours.js': 'ecd0d0f0104dffb9',
   'js/lib/viewshed.js': '99717fd3a78688d7',
   'js/lib/terrarium.js': 'a8672524fae38160',
   'js/lib/mask.js': '1cfb75f8757426ad',
@@ -274,7 +274,7 @@ const HASHES = {
   'js/views/editor.js': '144076ce0d9a00a8',
   'js/views/report.js': 'd191de1897061bf7',
   'js/views/backup.js': 'bed6dce518db685a',
-  'js/views/people.js': 'fcc32d92374ca4aa',
+  'js/views/people.js': 'e9ef8e99b15fbd37',
   'js/views/bind.js': '04fbdccdb5cf3509',
   'js/caseBackup.js': 'a8531c97f150be70',
   'js/lib/caseBackup.js': '00e5c36eae725e5f',

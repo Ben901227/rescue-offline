@@ -333,7 +333,7 @@ export const person = {
         </section>
         ${mine ? contactForm(priv) : priv ? contactHtml(priv) : ''}
         ${isAdmin() && p ? `<section class="card"><h2>管理員</h2><div class="btn-row"><button type="button" class="btn" id="pEdit" data-net>修改姓名、期別</button><button type="button" class="btn" id="pReset" data-net>調整效期</button>${mine ? '' : '<button type="button" class="btn danger" id="pLeave" data-net>辦理離隊</button>'}</div></section>` : ''}
-        <section class="card"><h2>積分紀錄${points?.length ? ` <span class="chip muted">${points.length}</span>` : ''}</h2>${pointsHtml(points)}</section>
+        <section class="card" data-tour="points"><h2>積分紀錄${points?.length ? ` <span class="chip muted">${points.length}</span>` : ''}</h2>${pointsHtml(points)}</section>
         <section class="card" id="pAtt"></section>
         ${back}`;
       refresh();

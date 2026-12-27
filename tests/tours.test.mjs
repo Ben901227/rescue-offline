@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { TOURS, GROUPS, OPEN_ACTIONS, CLEANUPS, NEEDS, menuGroups, tourById, blockedReason, pageName } from '../js/lib/tours.js';
 
 const guide = readFileSync(new URL('../guide.html', import.meta.url), 'utf8');
 
-test('教學目錄第 3 到 16 節和召集、出勤都有導覽，順序和目錄一樣，代號不重複', () => {
-  assert.deepEqual(TOURS.map((t) => t.guide), ['s3', 's4', 's5', 's6', 's7', 's8', 's9', 's10', 's11', 's12', 's13', 's14', 's15', 's16', 's22', 's23', 's25']);
+test('教學目錄第 3 到 27 節都有導覽，順序和目錄一樣，代號不重複', () => {
+  assert.deepEqual(TOURS.map((t) => t.guide), Array.from({ length: 25 }, (_, i) => `s${i + 3}`));
   assert.equal(new Set(TOURS.map((t) => t.id)).size, TOURS.length);
   for (const t of TOURS) assert.ok(GROUPS.includes(t.group), t.id);
 });
@@ -21,7 +21,7 @@ test('每段都有標題、說明、至少 3 步，每步都有標題和說明',
 
 test('第一步一定先切到這段導覽的頁面', () => {
   for (const t of TOURS) assert.equal(t.steps[0].page, t.page, t.id);
-  for (const t of TOURS) assert.ok(['summary', 'map', 'gps', 'tasks', 'list', 'cases', 'admin', 'report', 'backup', 'callout', 'attendance'].includes(pageName(t.page)), t.id);
+  for (const t of TOURS) assert.ok(['summary', 'map', 'gps', 'tasks', 'list', 'cases', 'admin', 'report', 'backup', 'callout', 'attendance', 'settings', 'activity', 'access', 'history', 'insurance', 'linechat', 'family'].includes(pageName(t.page)), t.id);
 });
 
 test('對應的教學章節存在，而且有「在 App 裡帶我看一次」按鈕', () => {
@@ -60,7 +60,7 @@ test('menuGroups：只列目前可以用的，照目錄分組', () => {
   const staff = ids({ hasCase: true, signedIn: true, role: 'staff' });
   assert.ok(staff.includes('export') && staff.includes('backup') && !staff.includes('members'));
   // 管理員、有案件：全部
-  assert.equal(ids({ hasCase: true, signedIn: true, role: 'admin', leads: true, records: true }).length, TOURS.length);
+  assert.equal(ids({ hasCase: true, signedIn: true, role: 'admin', leads: true, records: true, history: true, push: true }).length, TOURS.length);
   // 召集與出勤：一般隊員只有報名；記錄人多出勤；學員都沒有
   const callouts = (ctx) => ids({ hasCase: true, signedIn: true, ...ctx }).filter((x) => ['join', 'callout', 'attendance'].includes(x));
   assert.deepEqual(callouts({ role: 'member' }), ['join']);
@@ -71,6 +71,37 @@ test('menuGroups：只列目前可以用的，照目錄分組', () => {
   assert.ok(!ids({ hasCase: true, signedIn: true, role: 'trainee' }).includes('practice'));
   // 分組順序照目錄，沒有導覽的分組不列
   assert.deepEqual(menuGroups({ hasCase: true, signedIn: true, role: 'admin' }).map((g) => g.group), GROUPS);
+});
+
+test('新功能的導覽：只列給用得到的人', () => {
+  const NEW = ['points', 'activity', 'participants', 'history', 'insurance', 'push', 'linechat', 'family'];
+  const ids = (ctx) => menuGroups({ hasCase: true, signedIn: true, ...ctx }).flatMap((g) => g.tours.map((t) => t.id)).filter((x) => NEW.includes(x));
+  assert.deepEqual(ids({ role: 'member' }), ['points', 'insurance']);
+  assert.deepEqual(ids({ role: 'member', history: true, push: true }), ['points', 'history', 'insurance', 'push']);
+  assert.deepEqual(ids({ role: 'member', leads: true, history: true, push: true }), ['points', 'participants', 'history', 'insurance', 'push', 'linechat', 'family']);
+  assert.deepEqual(ids({ role: 'staff', leads: true, history: true, push: true }), NEW);
+  assert.deepEqual(ids({ role: 'trainee' }), []);
+  assert.deepEqual(ids({ signedIn: false }), []);
+});
+
+test('手機通知還沒啟用時不能開始，並說明原因', () => {
+  assert.match(blockedReason(tourById('push'), { signedIn: true, role: 'member', push: false }), /還沒啟用/);
+  assert.equal(blockedReason(tourById('push'), { signedIn: true, role: 'member', push: true }), null);
+  assert.match(blockedReason(tourById('history'), { hasCase: true, signedIn: true, role: 'member' }), /修改歷史/);
+});
+
+// 畫面改了編號、導覽沒跟著改時，步驟會默默跳過或框不到東西
+test('導覽要框的編號和屬性，畫面的程式裡都還在', () => {
+  const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
+  const files = ['../js/', '../js/views/'].flatMap((dir) => readdirSync(new URL(dir, import.meta.url)).filter((f) => f.endsWith('.js')).map((f) => dir + f));
+  const views = [...files, '../index.html'].map(read).join('\n');
+  for (const t of TOURS) {
+    for (const { el = '', title } of t.steps) {
+      for (const [, id] of el.matchAll(/#([A-Za-z][\w-]*)/g)) assert.ok(views.includes(`id="${id}"`) || views.includes(`id = '${id}'`), `${t.id}「${title}」：#${id}`);
+      for (const [, name] of el.matchAll(/\[(data-[\w-]+)/g)) assert.ok(views.includes(name), `${t.id}「${title}」：${name}`);
+      for (const [, value] of el.matchAll(/\[data-tour="([\w-]+)"/g)) assert.ok(views.includes(`data-tour="${value}"`), `${t.id}「${title}」：${value}`);
+    }
+  }
 });
 
 test('pageName 去掉參數', () => {

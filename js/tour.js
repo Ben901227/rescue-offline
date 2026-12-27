@@ -5,6 +5,8 @@ import { driver } from '../vendor/driver/driver.js.mjs';
 import { tourById, menuGroups, blockedReason, pageName } from './lib/tours.js';
 import { showCallout } from './views/callout.js';
 import { showAttendance } from './views/attendance.js';
+import { hasHistory } from './views/history.js';
+import { pushOffered } from './push.js';
 import { sheet, closeSheet, toast, esc } from './ui.js';
 import * as cloud from './cloud.js';
 import * as log from './log.js';
@@ -37,7 +39,7 @@ async function waitFor(sel, ms = 3000) {
   }
 }
 
-const context = (app) => ({ hasCase: !!app.current && !cloud.shutOut(app.current), signedIn: !!cloud.state.user, role: cloud.state.role, leads: showCallout(app.current), records: showAttendance(app.current) });
+const context = (app) => ({ hasCase: !!app.current && !cloud.shutOut(app.current), signedIn: !!cloud.state.user, role: cloud.state.role, leads: showCallout(app.current), records: showAttendance(app.current), history: hasHistory(app.current) && !!cloud.state.role && cloud.caps(app.current).read, push: pushOffered() });
 
 // ---- 導覽幫忙打開／收回的東西（重複呼叫也沒關係）----
 const routeOn = () => visible(document.getElementById('routeBar'));
