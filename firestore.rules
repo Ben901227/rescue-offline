@@ -156,15 +156,23 @@ service cloud.firestore {
         && request.resource.data.changedAt == request.time;
     }
 
-    // 操作紀錄（改名冊、調整效期、作廢、結算、匯出）：只能新增，只有管理員看得到
+    // 操作紀錄（改名冊、調整效期、作廢、結算、匯出）：只能新增，只有管理員看得到。
+    // 例外：投保名單的匯出紀錄，保險承辦人也看得到，才知道上次匯出後名單有沒有變
     match /audit/{id} {
       // 保險承辦人不一定是幹部，只能留下「查看了哪個召集的投保名單」這一種
       function viewsInsured(d) {
         return isInsurer() && d.action == 'insurance.view' && d.detail == {}
           && exists(/databases/$(database)/documents/notices/$(d.target));
       }
-      allow read: if isAdmin();
-      allow create: if (isStaff() || viewsInsured(request.resource.data))
+      // 匯出投保名單：只有保險承辦人能寫（幹部也不行），內容只能是人數和 8 碼記號，不放個資
+      function exportsInsured(d) {
+        return isInsurer() && d.detail.keys().hasOnly(['count', 'mark']) && d.detail.keys().hasAll(['count', 'mark'])
+          && d.detail.count is int && d.detail.count > 0 && d.detail.count < 1000
+          && d.detail.mark is string && d.detail.mark.matches('^[0-9a-f]{8}$')
+          && exists(/databases/$(database)/documents/notices/$(d.target));
+      }
+      allow read: if isAdmin() || (isInsurer() && resource.data.action == 'insurance.export');
+      allow create: if (request.resource.data.action == 'insurance.export' ? exportsInsured(request.resource.data) : isStaff() || viewsInsured(request.resource.data))
         && request.resource.data.keys().hasOnly(['at', 'by', 'action', 'target', 'detail'])
         && request.resource.data.by == myEmail()
         && request.resource.data.at == request.time

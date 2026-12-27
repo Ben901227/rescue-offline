@@ -1,30 +1,30 @@
 // 保險：我的保險資料（#/insurance）、投保名單（#/insured，只有保險承辦人），以及召集報名用的簽名與代填面板。
 // 這裡的內容都是個資：要連線才看得到，不存在手機，離開頁面就清掉，錯誤訊息也不能帶出內容。
-import { esc, toast, sheet, closeSheet, confirmBox, fmtTime } from '../ui.js';
+import { esc, toast, sheet, closeSheet, confirmBox, fmtTime, downloadFile } from '../ui.js';
 import { icon } from '../icons.js';
 import * as cloud from '../cloud.js';
 import { getPerson, myPid } from '../people.js';
-import { getMyInsurance, saveInsurance, deleteMyInsurance, formErrors, insuredCases, insuredList } from '../insurance.js';
+import { getMyInsurance, saveInsurance, deleteMyInsurance, formErrors, insuredCases, insuredList, lastExport, exportInsured } from '../insurance.js';
 import { CONSENT, missingFields } from '../lib/insurance.js';
-import { GROUPS } from '../lib/callout.js';
+import { FIELDS, valuesOf as shownOf, isSigned, exportRows, exportName, incomplete, leftOut, toCheck, changedSince } from '../lib/insuredExport.js';
+import { GROUPS, tripName } from '../lib/callout.js';
 import { todayTW } from '../lib/roster.js';
 import { openSignaturePad } from '../signaturePad.js';
 import { page, leave, busy, errBox, showErrors, fld, card } from './people.js';
 
 const H1 = 'class="page-title"';
 const params = () => new URLSearchParams(location.hash.split('?')[1] || '');
-const FIELDS = { name: '姓名', idNo: '身分證字號', birthday: '出生年月日', phone: '聯絡電話', emergencyName: '緊急聯絡人姓名', emergencyPhone: '緊急聯絡人電話', beneficiary: '保險受益人姓名', beneficiaryId: '受益人身分證字號' };
 const consentHtml = (text) => `<div class="consent">${esc(text)}</div>`;
 const dateText = (list) => list.map((d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8))}`).join('、');
 
 // 沒登入、學員、還在確認身分、離線：畫說明，回傳 false。這些頁面離線時什麼都不顯示
-function ready(root, title) {
+function ready(root, title, offline = '保險資料不會存在手機，要連上網路才看得到。') {
   const { state } = cloud;
   let msg = '';
   if (!state.user) msg = '<p>登入後才能看保險資料。</p><a class="btn" href="#/cases">去登入</a>';
   else if (!state.role) msg = `<p>${state.status === 'denied' ? '這個帳號不在成員名單內。' : '確認權限中…'}</p>`;
   else if (cloud.isTrainee()) msg = '<p>學員帳號沒有保險資料。</p>';
-  else if (!navigator.onLine) msg = '<p>保險資料不會存在手機，要連上網路才看得到。</p>';
+  else if (!navigator.onLine) msg = `<p>${offline}</p>`;
   if (msg) root.innerHTML = `<h1 ${H1}>${title}</h1>${card(msg)}`;
   return !msg;
 }
@@ -42,7 +42,11 @@ function start(el, draw) {
   const again = () => base.alive() && run();
   window.addEventListener('offline', again);
   window.addEventListener('online', again);
-  const wipe = () => base.root.replaceChildren(); // 關掉分頁或被瀏覽器暫存時也清掉
+  // 關掉分頁或被瀏覽器暫存時也清掉
+  const wipe = () => {
+    closeSheet();
+    base.root.replaceChildren();
+  };
   window.addEventListener('pagehide', wipe);
   window.addEventListener('pageshow', again);
   stop = () => {
@@ -198,7 +202,8 @@ async function drawList(p) {
   const { root, alive } = p;
   const id = params().get('id');
   const title = '投保名單';
-  if (!ready(root, title)) return;
+  closeSheet(); // 斷線重畫時，匯出面板上的名單也要一起清掉
+  if (!ready(root, title, '目前離線，不能看投保名單，也不能匯出 Excel。名單不會存在手機，而且每次查看和匯出都要先在雲端留下紀錄。連上網路後會自動顯示。')) return;
   if (!cloud.isInsurer()) {
     root.innerHTML = `<h1 ${H1}>${title}</h1>${card('<p>只有保險承辦人可以看投保名單。</p>')}`;
     return;
@@ -213,23 +218,96 @@ async function drawList(p) {
         <section class="card">${cases.length ? `<nav class="link-list" aria-label="召集">${cases.map((c) => `<a href="#/insured?id=${encodeURIComponent(c.id)}"><div><b>${esc(c.title)}</b>${c.batch ? ` ${esc(c.batch)}` : ''}<br><small class="muted">${esc(c.startDate)}～${esc(c.endDate)}・${STATUS[c.status]}</small></div><span aria-hidden="true">›</span></a>`).join('')}</nav>` : '<p class="muted">還沒有召集。</p>'}</section>${back}`;
       return;
     }
-    const rows = await insuredList(id);
-    if (!alive() || !navigator.onLine) return;
-    const c = cases.find((x) => x.id === id);
-    const bad = rows.filter((r) => !r.archived && (r.missing.length || !(r.image || r.signedAt))).length;
-    root.innerHTML = `<h1 ${H1}>${title}</h1>
-      <section class="card"><h2>${esc([c?.title || '這次召集', c?.batch].filter(Boolean).join(' '))}</h2><p>${c ? `${esc(c.startDate)}～${esc(c.endDate)}・` : ''}要投保的共 ${rows.length} 人${bad ? `，<b>${bad} 人資料或簽名不完整</b>` : ''}</p>
-        <p class="muted small" style="margin-top:4px">後勤不用投保，不會列在這裡。這次查看已經留下紀錄。離開這一頁，內容就會清掉。點一下內容可以單獨選取。</p></section>
+    let c = cases.find((x) => x.id === id);
+    // 讀名單和上次匯出的紀錄。後者讀不到不影響看名單，只要說明
+    const load = () => Promise.all([insuredList(id), lastExport(id).catch(() => undefined)]);
+    const show = ([rows, last]) => {
+      const bad = rows.filter((r) => !r.archived && (r.missing.length || !isSigned(r))).length;
+      const count = exportRows(rows).length;
+      root.innerHTML = `<h1 ${H1}>${title}</h1>
+      <section class="card"><h2>${esc(nameOf(c))}</h2><p>${c ? `${esc(c.startDate)}～${esc(c.endDate)}・` : ''}要投保的共 ${rows.length} 人${bad ? `，<b>${bad} 人資料或簽名不完整</b>` : ''}</p>
+        <p class="muted small" style="margin-top:4px">後勤不用投保，不會列在這裡。這次查看已經留下紀錄。離開這一頁，內容就會清掉。點一下內容可以單獨選取。</p>${stateHtml(c)}</section>
+      <section class="card"><h2>匯出 Excel</h2>${lastHtml(last, rows)}
+        <button type="button" class="btn primary" id="insExport" style="width:100%;margin-top:12px"${count ? ' data-net' : ' disabled aria-describedby="insNone"'}>${icon('download', { size: 18 })}匯出 Excel（${count} 人）</button>
+        ${count ? '' : '<p class="small" id="insNone" style="margin-top:8px">還沒有已核准、需要投保的人，所以不能匯出。</p>'}</section>
       <div class="insured">${rows.map(rowHtml).join('') || card('<p>還沒有需要投保的人。</p>')}</div>${back}`;
+      root.querySelector('#insExport').onclick = exportNow;
+      p.refresh();
+    };
+    // 按下去先重讀一次，畫面開著的這段時間可能有人剛核准或取消，召集也可能剛取消
+    const exportNow = async (e) => {
+      let got;
+      try {
+        got = await busy(e.currentTarget, '讀取最新名單…', async () => {
+          const now = await insuredCases();
+          const next = await load();
+          c = now.find((x) => x.id === id);
+          return next;
+        });
+      } catch (err) {
+        if (alive()) toast(`沒有匯出：${err.message}`, 8000);
+        return;
+      }
+      if (!alive() || !navigator.onLine) return;
+      show(got);
+      root.querySelector('#insExport').focus({ preventScroll: true });
+      if (!exportRows(got[0]).length) return toast('已核准的人都不在名單上了，沒有匯出', 8000);
+      if (!(await askExport(id, c, got[0]))) return;
+      toast('已下載。用完請刪除檔案');
+      const last = await lastExport(id).catch(() => undefined);
+      if (alive() && navigator.onLine) show([got[0], last]);
+    };
+    const got = await load();
+    if (!alive() || !navigator.onLine) return;
+    show(got);
     document.addEventListener('copy', oneOnly);
   } catch (e) {
     if (alive()) root.innerHTML = `<h1 ${H1}>${title}</h1>${errBox(e)}${back}`;
   }
 }
+const nameOf = (c) => (c ? `${c.title} ${tripName(c)}` : '這次召集');
+// 已取消或演練的召集不要投保，先提醒
+const stateHtml = (c) => (c?.status === 'cancelled' || c?.drill ? `<p class="banner note" role="status" style="margin-top:10px"><b>${c.status === 'cancelled' ? '這次召集已取消' : '這是演練'}，請先確認要不要投保。</b></p>` : '');
+// 上次匯出的時間，和之後名單有沒有變。last：null 沒匯出過，undefined 讀不到
+function lastHtml(last, rows) {
+  if (last === undefined) return '<p class="banner note" role="status">讀不到上次匯出的紀錄，沒辦法比對名單有沒有變。</p>';
+  if (!last) return '<p>這一梯還沒有匯出過。</p>';
+  const changed = changedSince(last, rows);
+  return `<p>上次匯出：${esc(fmtTime(new Date(last.at)))}，${last.count} 人<br><span class="muted small" style="overflow-wrap:anywhere">${esc(last.by)}</span></p>
+    ${changed ? `<p class="banner note" role="status" style="margin-top:8px"><span><b>名單在上次匯出後有變動。</b>${esc(changed)}。請重新匯出。</span></p>` : '<p class="muted small" style="margin-top:4px">之後人員、組別和日期沒有變動。號碼或受益人改過，這裡看不出來。</p>'}
+    <p class="muted small" style="margin-top:4px">當時沒有拿到檔案的話，請再匯出一次。</p>`;
+}
+// 匯出前的確認：檔案有個資、誰不完整、誰不在檔案裡。下載了回傳 true，取消是 null
+function askExport(trip, c, rows) {
+  const people = (list, text) => `<ul class="ins-people">${list.map((x) => `<li><b>${esc(x.name)}</b>：${esc(text(x))}</li>`).join('')}</ul>`;
+  const bad = incomplete(rows);
+  const out = leftOut(rows);
+  const check = toCheck(rows);
+  return panel((open, finish) => {
+    const s = open(`<h2>匯出投保名單</h2><p>${esc(nameOf(c))}，共 ${exportRows(rows).length} 人</p>${stateHtml(c)}
+      ${bad.length ? `<h3 style="margin-top:14px">${bad.length} 人不完整</h3><p class="small">會列在檔案裡，缺的欄位是空白。</p>${people(bad, (x) => x.problems.join('、'))}` : ''}
+      ${check.length ? `<h3 style="margin-top:14px">${check.length} 人的日期或組別要確認</h3>${people(check, (x) => x.problems.join('；'))}` : ''}
+      ${out.length ? `<h3 style="margin-top:14px">${out.length} 人不在檔案裡</h3>${people(out, (x) => x.reason)}` : ''}
+      <p class="banner note" style="margin-top:14px"><span><b>檔案裡有身分證字號、生日等個人資料。</b>只能交給保險公司投保，不要傳給別人，用完請刪除。這次匯出會留下紀錄。</span></p>
+      <div class="form-msg" aria-live="polite"></div>
+      <div class="btn-row" style="margin-top:14px"><button type="button" class="btn primary" id="exGo">${bad.length || check.length || stateHtml(c) ? '仍要下載 Excel' : '下載 Excel'}</button><button type="button" class="btn" data-cancel>取消</button></div>`);
+    s.querySelector('#exGo').onclick = async (e) => {
+      const msg = s.querySelector('.form-msg');
+      msg.innerHTML = '';
+      try {
+        const file = await busy(e.currentTarget, '準備中…', () => exportInsured(trip, rows));
+        if (!s.isConnected) return toast('已離開匯出畫面，沒有下載檔案。需要的話請再匯出一次。', 8000);
+        downloadFile(exportName({ id: trip, title: c?.title, batch: c?.batch }, todayTW()), file, file.type);
+        finish(true);
+      } catch (err) {
+        if (s.isConnected) msg.innerHTML = errBox(err);
+        else toast(`沒有匯出：${err.message}`, 8000);
+      }
+    };
+  });
+}
 function rowHtml(r) {
-  const value = {
-    idNo: r.idNo, birthday: r.birthday, phone: r.phone, emergencyName: r.emergency.name, emergencyPhone: r.emergency.phone, beneficiary: r.beneficiary, beneficiaryId: r.beneficiaryId,
-  };
+  const { name, ...value } = shownOf(r);
   return `<article class="card"><h2><span class="one">${esc(r.name)}</span> <span class="chip ${r.status === 'approved' ? 'ok' : 'muted'}">${r.status === 'approved' ? '已核准' : r.status === 'pending' ? '等待審核' : '已離開'}</span>${r.kind === 'guest' ? ' <span class="chip muted">非搜救員</span>' : ''}</h2>
     <dl class="kv"><dt>出勤日期</dt><dd><span class="one">${esc(dateText(r.dates))}</span></dd>
       ${r.archived ? '<dt>保險資料</dt><dd>已封存，只有管理員看得到</dd>' : Object.entries(value).map(([k, v]) => `<dt>${FIELDS[k]}</dt><dd>${r.missing.includes(k) ? '<span class="chip err">沒有資料</span>' : `<span class="one">${esc(v)}</span>`}</dd>`).join('')}</dl>

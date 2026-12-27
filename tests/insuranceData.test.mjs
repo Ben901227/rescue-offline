@@ -6,6 +6,7 @@ import { remote, signInAs, rules } from './fixtures/fakeFirebase.mjs';
 import './fixtures/peopleFirebase.mjs';
 import { rest, resetRest } from './fixtures/restFirestore.mjs';
 import { db, resetDb } from './fixtures/memoryDb.mjs';
+import { changedSince } from '../js/lib/insuredExport.js';
 
 const cloud = await import('../js/cloud.js');
 const ins = await import('../js/insurance.js');
@@ -181,4 +182,56 @@ test('投保名單：實際到現場的日子在他沒報名的那一梯，列�
   assert.deepEqual([await of('c1'), await of('c1.2')], [[], [['2030-01-03']]]);
   remote.set('cases/c1/signups/p5', { ...s, personId: 'p5', status: 'removed' }); // 兩梯都報過：只列在那一天所屬的梯次
   assert.deepEqual([await of('c1'), await of('c1.2')], [[['2030-01-03']], []]);
+});
+
+test('匯出：先留下紀錄（人數，沒有個資），內容和名單一致；讀得到上次匯出，之後有變動看得出來', async () => {
+  await listed();
+  remote.set('cases/c1/signups/p5', { personId: 'p5', name: '虛構後勤', group: 'support', status: 'approved', dates: ['2030-01-01'], approvedDates: ['2030-01-01'], signSeq: 1, kind: 'self' });
+  remote.set('cases/c1/served/p5', { name: '虛構後勤', actual: { '2030-01-01': 'drone' } });
+  await signIn(BOSS);
+  assert.equal(await ins.lastExport('c1'), null);
+  const rows = await ins.insuredList('c1');
+  assert.deepEqual(rows.find((r) => r.personId === 'p5').groups, ['drone']);
+  const file = await ins.exportInsured('c1', rows);
+  const text = await file.text();
+  for (const s of ['A100000001', 'B200000004', '0900000001', '王小明', '虛構後勤', '空拍', '2030-01-01']) assert.ok(text.includes(s), s);
+  assert.ok(!text.includes('陳阿山')); // 還沒核准
+  const last = await ins.lastExport('c1');
+  assert.deepEqual([last.by, last.count], [BOSS, 2]);
+  assert.equal(changedSince(last, await ins.insuredList('c1')), '');
+  assert.equal(await ins.lastExport('c1.2'), null); // 每一梯分開
+  const saved = remote.ids('audit').map((id) => remote.get(`audit/${id}`)).find((a) => a.action === 'insurance.export');
+  assert.doesNotMatch(JSON.stringify(saved), new RegExp(`${SECRET.source}|王小明|0900000|SIGNATURE`, 'i'));
+  assert.doesNotMatch(await onPhone(), new RegExp(`${SECRET.source}|王小明|0900000|SIGNATURE`, 'i'));
+  remote.set('cases/c1/signups/p3', { ...remote.get('cases/c1/signups/p3'), status: 'approved', approvedDates: ['2030-01-01'] });
+  assert.match(changedSince(last, await ins.insuredList('c1')), /3 人.*多 1 人/);
+});
+
+test('不給檔案：紀錄寫不進去、離線、不是承辦人、沒有已核准的人', async () => {
+  await listed();
+  await signIn(BOSS);
+  const rows = await ins.insuredList('c1');
+  const before = remote.ids('audit').length;
+  await assert.rejects(ins.exportInsured('c1', rows.filter((r) => r.status !== 'approved')), fails(/沒有已核准/));
+  rules.write = (path) => !path.startsWith('audit/');
+  await assert.rejects(ins.exportInsured('c1', rows), fails(/匯出紀錄.*沒有產生檔案/));
+  rules.write = null;
+  navigator.onLine = false;
+  await assert.rejects(ins.exportInsured('c1', rows), fails(/離線/));
+  navigator.onLine = true;
+  await signIn(ME);
+  await assert.rejects(ins.exportInsured('c1', rows), fails(/承辦人/));
+  await assert.rejects(ins.lastExport('c1'), fails(/承辦人/));
+  assert.equal(remote.ids('audit').length, before);
+});
+
+test('名單帶出要確認的日期：核准後加報的、核准以外的出勤；召集帶出已取消和演練', async () => {
+  await listed(); // 王小明核准 1/1，另外報了 1/2
+  remote.set('cases/c1/served/p1', { name: '王小明', actual: { '2030-01-01': 'field', '2030-01-02': 'drone' } });
+  remote.set('notices/c1', { title: '示範山', status: 'cancelled', drill: true, audience: ['all'], startDate: '2030-01-01', endDate: '2030-01-03' });
+  await signIn(BOSS);
+  const r = (await ins.insuredList('c1'))[0];
+  assert.deepEqual([r.dates, r.waiting, r.served], [['2030-01-01'], ['2030-01-02'], [['2030-01-01', 'field'], ['2030-01-02', 'drone']]]);
+  const [c] = await ins.insuredCases();
+  assert.deepEqual([c.status, c.drill], ['cancelled', true]);
 });

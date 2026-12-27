@@ -10,12 +10,14 @@ import { auth, fs, state, onChange, beforeSignOut, isStaff, isAdmin, isInsurer }
 import { kv, db as local } from './db.js';
 import * as log from './log.js';
 import { HELD } from './config.js';
-import { fail, fresh, myPid, ref, sendOps, audit } from './people.js';
+import { fail, fresh, iso, myPid, ref, sendOps, audit } from './people.js';
 import { unlink } from './bind.js';
 import { pokeBackend } from './backend.js';
 import { todayTW } from './lib/roster.js';
 import { caseOf, signupId, tripField, tripNo, needsCover, GROUPS, signupErrors, needsNewSignature } from './lib/callout.js';
 import { CONSENT, normId, last4, insuranceErrors, missingFields } from './lib/insurance.js';
+import { exportSheet, exportDetail, exportRows } from './lib/insuredExport.js';
+import { buildXlsx } from './lib/xlsx.js';
 import { readSensitive, commitSensitive } from './sensitive.js';
 import { collection, query, where, getDocFromServer, getDocsFromServer } from '../vendor/firebase/firebase.js';
 
@@ -114,17 +116,17 @@ const needInsurer = () => {
   if (!isInsurer()) throw fail('只有保險承辦人可以看投保名單。');
   if (!navigator.onLine) throw fail('要連上網路才能看投保名單。', 'offline');
 };
-// 可以選的召集，新的在前：[{ id, title, batch, startDate, endDate, status }]
+// 可以選的召集，新的在前：[{ id, title, batch, startDate, endDate, status, drill }]
 export async function insuredCases() {
   needInsurer();
   const pid = await myPid();
   const snap = await fresh(() => getDocsFromServer(query(collection(fs, 'notices'), where('audience', 'array-contains-any', ['all', ...(pid ? [pid] : [])]), where('status', 'in', ['open', 'cancelled', 'ended']))));
-  return snap.docs.map((d) => ({ id: d.id, title: d.data().title, batch: d.data().batch || '', startDate: d.data().startDate, endDate: d.data().endDate, status: d.data().status }))
+  return snap.docs.map((d) => ({ id: d.id, title: d.data().title, batch: d.data().batch || '', startDate: d.data().startDate, endDate: d.data().endDate, status: d.data().status, drill: !!d.data().drill }))
     .sort((a, b) => b.startDate.localeCompare(a.startDate));
 }
 
 // 記到現場或空拍的日子。出勤一個案件一份，這裡只留這一梯期間內的；不在他報過的任何一梯期間內的，每一梯都列，不要漏掉。
-// joined：這個人報過哪幾梯
+// joined：這個人報過哪幾梯。回傳 [[日期, 組別]…]
 async function coveredDays(trip) {
   const caseId = caseOf(trip);
   const [served, later, first] = await Promise.all([
@@ -136,7 +138,7 @@ async function coveredDays(trip) {
   const inside = (n, d) => !!n && n.data().startDate <= d && d <= n.data().endDate;
   const own = notices.find((n) => n.id === trip);
   const by = new Map(served.docs.map((d) => [d.id, d.data().actual || {}]));
-  return (pid, joined) => Object.entries(by.get(pid) || {}).filter(([d, g]) => needsCover(g) && (inside(own, d) || !notices.some((n) => joined.has(n.id) && inside(n, d)))).map(([d]) => d).sort();
+  return (pid, joined) => Object.entries(by.get(pid) || {}).filter(([d, g]) => needsCover(g) && (inside(own, d) || !notices.some((n) => joined.has(n.id) && inside(n, d)))).sort(([a], [b]) => a.localeCompare(b));
 }
 // 一梯要投保的人：八個欄位、出勤日期、簽名。後勤、取消和移除的不列（實際去了現場或空拍的還是要列）；核准的在前。
 // 先寫查看紀錄，寫不進去就不讀。內容只交給畫面，不存在手機
@@ -169,7 +171,9 @@ export async function insuredList(trip) {
       // 帶隊官加入的隊員，聯絡資料可能還沒抄過來；幹部可以直接看人員檔
       const contact = copied || (s.kind !== 'guest' && isStaff() ? await read(`peoplePrivate/${s.id}`) : null);
       const row = {
-        personId: s.id, name: s.name, kind: s.kind, status: s.status, dates: !needsCover(s.group) ? daysOf(s.id) : s.approvedDates?.length ? s.approvedDates : s.dates,
+        personId: s.id, name: s.name, kind: s.kind, status: s.status, groups: needsCover(s.group) ? [s.group] : [...new Set(daysOf(s.id).map(([, g]) => g))],
+        dates: !needsCover(s.group) ? daysOf(s.id).map(([d]) => d) : s.approvedDates?.length ? s.approvedDates : s.dates,
+        served: daysOf(s.id), waiting: s.status === 'approved' && needsCover(s.group) ? s.dates.filter((d) => s.approvedDates?.length && !s.approvedDates.includes(d)) : [],
         phone: contact?.phone || '', emergency: contact?.emergency || {}, idNo: full?.idNo || '', birthday: full?.birthday || '', beneficiary: full?.beneficiary || '', beneficiaryId: full?.beneficiaryId || '',
         signedAt: signature?.at || null, image: image?.image || null,
       };
@@ -177,6 +181,29 @@ export async function insuredList(trip) {
     }))));
   }
   return rows;
+}
+
+// 這一梯上次匯出：{ at, by, count, mark }，沒有匯出過是 null
+export async function lastExport(trip) {
+  needInsurer();
+  const snap = await fresh(() => getDocsFromServer(query(collection(fs, 'audit'), where('action', '==', 'insurance.export'), where('target', '==', trip))));
+  const list = snap.docs.map((d) => ({ at: iso(d.data().at), by: d.data().by, count: d.data().detail.count, mark: d.data().detail.mark }));
+  return list.sort((a, b) => b.at.localeCompare(a.at))[0] || null;
+}
+// 把 insuredList 的結果做成 Excel（Blob）。先寫匯出紀錄（只有人數和記號，沒有個資），寫不進去就不產生檔案。
+// 檔案只交給畫面下載，不存在手機的離線資料
+export async function exportInsured(trip, rows) {
+  if (!isInsurer()) throw fail('只有保險承辦人可以匯出投保名單。');
+  if (!navigator.onLine) throw fail('目前離線，不能匯出：每次匯出都要先在雲端留下紀錄。請連上網路再試。', 'offline');
+  if (!exportRows(rows).length) throw fail('還沒有已核准、需要投保的人，沒有東西可以匯出。');
+  await sendOps([audit('insurance.export', trip, exportDetail(rows))], '匯出投保名單').catch((e) => {
+    const why = {
+      'permission-denied': '沒辦法留下匯出紀錄，所以沒有產生檔案。請告訴管理員。',
+      timeout: '訊號太弱，沒有產生檔案。請到訊號好的地方再匯出一次。之後可能會多一筆這次的匯出紀錄，不用理會。',
+    }[e.code];
+    throw why ? fail(why, e.code) : e;
+  });
+  return buildXlsx([exportSheet(rows)]);
 }
 
 // ---------- 離隊（管理員） ----------

@@ -1,7 +1,8 @@
 // 保險資料的規則：完整資料只有保險承辦人讀得到，三份資料要一起寫而且相符。npm run test:rules
+import assert from 'node:assert/strict';
 import { test, before, after, beforeEach } from 'node:test';
 import { assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
-import { getDoc, getDocs, setDoc, deleteDoc, collection, Timestamp } from 'firebase/firestore';
+import { getDoc, getDocs, setDoc, deleteDoc, collection, query, where, Timestamp } from 'firebase/firestore';
 import * as kit from './calloutKit.mjs';
 const { ref, mail, tweak, insuranceOps, addOps, contactOf, now, ID1, ID2 } = kit;
 
@@ -98,4 +99,22 @@ test('audit：保險承辦人只能留下「查看投保名單」，內容固定
   await no('insurer', view('insurer')); // 不能改
   await no('insurer', [['delete', 'audit/v1']]);
   await assertFails(getDoc(ref(k.as('insurer'), 'audit/v1')));
+});
+
+test('audit：匯出投保名單只有保險承辦人能寫，內容只有人數和記號；承辦人只讀得到這一種', async () => {
+  const put = (n, id, x = {}) => [['set', `audit/${id}`, { action: 'insurance.export', target: 'c1', detail: { count: 3, mark: '0a1b2c3d' }, by: mail(n), at: kit.now(), ...x }]];
+  for (const n of ['admin', 'staff', 'fresh', 'leader', 'lapsed', 'trainee', null]) await no(n, put(n, 'e1'));
+  const bad = [{}, 'x', { count: 3 }, { count: 0, mark: '0a1b2c3d' }, { count: '3', mark: '0a1b2c3d' }, { count: 3, mark: '王小明' }, { count: 3, mark: '0a1b2c3d', names: ['x'] }];
+  for (const x of [...bad.map((detail) => ({ detail })), { target: 'c9' }, { by: mail('staff') }, { at: new Date(0) }, { extra: 1 }]) await no('insurer', put('insurer', 'e1', x));
+  await ok('insurer', put('insurer', 'e1'));
+  await no('insurer', put('insurer', 'e1')); // 不能改
+  await no('insurer', [['delete', 'audit/e1']]);
+  const list = (n, ...w) => getDocs(query(collection(k.as(n), 'audit'), ...w));
+  const mine = [where('action', '==', 'insurance.export'), where('target', '==', 'c1')];
+  for (const n of ['insurer', 'owner', 'admin']) assert.equal((await list(n, ...mine)).size, 1);
+  for (const n of ['staff', 'leader', 'fresh', 'trainee', null]) await assertFails(list(n, ...mine));
+  await ok('insurer', [['set', 'audit/v2', { action: 'insurance.view', target: 'c1', detail: {}, by: mail('insurer'), at: kit.now() }]]);
+  await assertFails(list('insurer')); // 其他紀錄仍然看不到
+  await assertFails(list('insurer', where('target', '==', 'c1')));
+  await assertFails(getDoc(ref(k.as('insurer'), 'audit/v2')));
 });
