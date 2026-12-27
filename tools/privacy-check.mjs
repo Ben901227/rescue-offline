@@ -37,8 +37,10 @@ export function isTaiwanId(id) {
 // 全形轉半形、各種橫線統一，換個寫法也抓得到
 const plain = (text) => text.normalize('NFKC').replace(/[\u2010-\u2015\u2212]/g, '-');
 const ID = /(?<![A-Za-z0-9])[A-Za-z][1289A-Da-d]\d{8}(?![A-Za-z0-9])/g;
-// 前後是十六進位字元或小數時不算（檔案雜湊、座標）
-const PHONE = /(?<![0-9a-f])(?<!\d\.)(?:\+?886[-. ]{0,2}(?:\(0\)|0)?|\(?0)[-. ]?9[-. ]?\d{2}[-. )]{0,2}(?:\d{3}[-. ]?\d{3}|\d{2}[-. ]?\d{2}[-. ]?\d{2})(?![0-9a-f])/g;
+// 座標的小數（整數部分是 0 或兩位以上）不算；「1.」可能是清單編號，要查
+const PHONE = /(?<!\d)(?<!(?:\d\d|(?<!\d)0)\.)(?:\+?886[-. ]{0,2}(?:\(0\)|0)?|\(?0)[-. ]?9[-. ]?\d{2}[-. )]{0,2}(?:\d{3}[-. ]?\d{3}|\d{2}[-. ]?\d{2}[-. ]?\d{2})(?!\d)/g;
+// 檔案雜湊：16 個字以上的十六進位，而且有字母。只有一兩個字母緊接號碼時不能當成雜湊
+const HASH = /(?<![0-9A-Za-z])(?=[0-9]*[a-f])[0-9a-f]{16,}(?![0-9A-Za-z])/g;
 const EMAIL = /[\w.%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
 
 export function checkText(raw, words = []) {
@@ -47,7 +49,7 @@ export function checkText(raw, words = []) {
   if (raw.includes('\0')) found.add('無法檢查的二進位內容');
   const text = plain(raw);
   for (const [id] of text.matchAll(ID)) if (isTaiwanId(id)) found.add('身分證或居留證號');
-  for (const [phone] of text.matchAll(PHONE)) {
+  for (const [phone] of text.replace(HASH, ' ').matchAll(PHONE)) {
     if (!OK_PHONE.has(phone.replace(/\D/g, '').replace(/^(8860?|0)/, '0'))) found.add('手機號碼');
   }
   for (const [email] of text.matchAll(EMAIL)) if (!OK_EMAIL.test(email)) found.add('email');
