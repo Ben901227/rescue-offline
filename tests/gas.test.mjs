@@ -29,8 +29,8 @@ test('程式裡沒有帳號、專案代號或金鑰', () => {
   assert.throws(() => loadGas({ fetch: empty, project: '' }).ctx.runPending(), /PROJECT_ID/);
 });
 
-test('只要求發通知、讀寫資料庫、連網、定時執行的權限', () => {
-  assert.deepEqual(manifest.oauthScopes.map((s) => s.split('/').pop()).sort(), ['datastore', 'firebase.messaging', 'script.external_request', 'script.scriptapp']);
+test('只要求發通知、讀寫資料庫、唯讀表單、連網、定時執行的權限', () => {
+  assert.deepEqual(manifest.oauthScopes.map((s) => s.split('/').pop()).sort(), ['datastore', 'firebase.messaging', 'forms.body.readonly', 'forms.responses.readonly', 'script.external_request', 'script.scriptapp']);
   assert.deepEqual(manifest.webapp, { executeAs: 'USER_DEPLOYING', access: 'ANYONE_ANONYMOUS' });
   assert.equal(manifest.timeZone, 'Asia/Taipei');
 });

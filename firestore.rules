@@ -49,7 +49,8 @@ service cloud.firestore {
 
     // 全隊共用的設定。access 決定案件開不開放，登入就要讀得到；其他文件（例如補貼單價）只有幹部以上
     match /settings/{id} {
-      allow get: if isStaff() || (id == 'access' && signedIn());
+      // familyForm 是家屬表單的網址（後端寫的，沒有案件資訊），帶隊官要用它組連結
+      allow get: if isStaff() || (id == 'access' && signedIn()) || (id == 'familyForm' && isMember());
       allow list: if isStaff();
       allow create, update: if isAdmin()
         && (id != 'access' || request.resource.data.get('cases', 'open') in ['open', 'restricted'])
@@ -821,6 +822,35 @@ service cloud.firestore {
         && getAfter(/databases/$(database)/documents/signatures/$(id)).data.at == request.time
         && getAfter(/databases/$(database)/documents/signatures/$(id)).data.caseId == request.resource.data.caseId;
       allow delete: if isAdmin() && (!exists(caseDoc(resource.data.caseId)) || get(caseDoc(resource.data.caseId)).data.get('closedAtMs', null) != null);
+    }
+
+    // ---------- 家屬表單 ----------
+    // 案件代號，文件編號就是代號（隨機 24 碼）。後端用它把 Google 表單的回覆對到案件。
+    // 只能新增與停用：停用後不能恢復，也不能改給別的案件。結案後不能新增
+    match /familyLinks/{code} {
+      function openCase(c) { let d = get(caseDoc(c)).data; return d.get('closedAtMs', null) == null && d.meta.get('status', '') != '結案'; }
+      allow read: if leads(resource.data.caseId);
+      allow create: if isMember() && code.matches('^[a-kmnp-z2-9]{24}$')
+        && request.resource.data.keys().hasOnly(['caseId', 'active', 'at', 'by'])
+        && request.resource.data.active == true && request.resource.data.by == myEmail() && request.resource.data.at == request.time
+        && text(request.resource.data.caseId, 1, 200) && leads(request.resource.data.caseId) && openCase(request.resource.data.caseId);
+      allow update: if isMember() && leads(resource.data.caseId) && resource.data.active == true
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active', 'offAt', 'offBy'])
+        && request.resource.data.active == false && request.resource.data.offBy == myEmail() && request.resource.data.offAt == request.time;
+      allow delete: if isAdmin();
+    }
+    // 家屬填的內容，等帶隊官或幹部確認。只有後端能新增；App 只能標記採用或不採用，內容誰都不能改。
+    // 結案滿 30 天只剩管理員讀得到，和非搜救員的聯絡資料一樣。刪除只能跟著案件
+    match /cases/{caseId}/intake/{id} {
+      function marked(d) {
+        return d.diff(resource.data).affectedKeys().hasOnly(['status', 'picked', 'reviewedBy', 'reviewedAt'])
+          && d.reviewedBy == myEmail() && d.reviewedAt == request.time && d.picked is list
+          && (d.status == 'adopted' ? d.picked.size() > 0 && d.picked.size() <= 30
+            : d.status == 'rejected' && d.picked.size() == 0 && resource.data.status != 'adopted');
+      }
+      allow read: if isMember() && (isAdmin() || (leads(caseId) && !archived(caseId)));
+      allow update: if isMember() && mayAddPeople(caseId) && marked(request.resource.data);
+      allow delete: if isAdmin() && !existsAfter(caseDoc(caseId));
     }
 
     // ---------- 推播 ----------

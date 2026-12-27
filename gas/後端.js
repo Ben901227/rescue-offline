@@ -1,4 +1,4 @@
-// 開隊流程的後端（Google Apps Script）：Gmail 自動綁定、積分與效期重算；通知與每日工作在 gas/推播.js。
+// 開隊流程的後端（Google Apps Script）：Gmail 自動綁定、積分與效期重算；通知與每日工作在 gas/推播.js，家屬表單在 gas/家屬表單.js。
 // 判斷都用和 App 共用的純函式（decideBind、settle、pushText），這裡只負責讀寫。先用 scripts/build-gas.mjs 合成再部署。
 //
 // 網址是公開的，誰都能呼叫，所以呼叫的內容一律不看，只會檢查一次待處理的工作；每 5 分鐘也會自己檢查。
@@ -12,7 +12,7 @@
 const TRIGGER = 'runPending';
 // Apps Script 一次最多 6 分鐘，留時間收尾，沒做完的下次做。依序是每一項最晚做到第幾分鐘，前面的先停，後面才不會一直輪不到
 const MINUTE = 60 * 1000;
-const STOP = { push: 1.5 * MINUTE, settle: 2.5 * MINUTE, bind: 4 * MINUTE, contacts: 4.3 * MINUTE, daily: 4.7 * MINUTE, rest: 5 * MINUTE };
+const STOP = { push: 1.5 * MINUTE, settle: 2.5 * MINUTE, bind: 4 * MINUTE, contacts: 4.3 * MINUTE, form: 4.5 * MINUTE, daily: 4.7 * MINUTE, rest: 5 * MINUTE };
 const OVERLAP_MS = 2 * 60 * 1000; // 伺服器時間較早的寫入可能較晚才看得到，每次往回多看 2 分鐘
 const MAX_TRIES = 3;
 
@@ -22,6 +22,7 @@ const MAX_TRIES = 3;
 function setup() {
   get_(['settings/backend']);
   checkPush_();
+  checkForm_();
   teardown();
   ScriptApp.newTrigger(TRIGGER).timeBased().everyMinutes(5).create();
   console.log('連得到資料庫、可以發通知，已建立每 5 分鐘一次的定時執行');
@@ -58,6 +59,7 @@ function runPending() {
       ['重算積分', settleChanged_, STOP.settle],
       ['綁定', bindPending_, STOP.bind],
       ['補聯絡資料', (r, stopAt) => fillContacts_(r, stopAt), STOP.contacts],
+      ['家屬表單', importFamily_, STOP.form],
       ['每日工作', dailyJobs_, STOP.daily],
       ['發通知', sendPending_, STOP.rest],
     ].forEach(([title, work, ms]) => {
