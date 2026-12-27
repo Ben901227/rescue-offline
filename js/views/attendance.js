@@ -4,7 +4,7 @@
 import { esc, toast, confirmBox, servedConflictBox } from '../ui.js';
 import { icon } from '../icons.js';
 import * as cloud from '../cloud.js';
-import { loadAttendance, attendanceRights, setActual, finalizeAttendance, listAttendance, copyRate, getAllowanceRate, setAllowanceRate, whenSent, flushServed, clashOf, resolveServed, dropServed } from '../attendance.js';
+import { loadAttendance, attendanceRights, setActual, finalizeAttendance, listAttendance, copyRate, getAllowanceRate, setAllowanceRate, whenSent, flushServed, clashOf, resolveServed, dropServed, stuckServed } from '../attendance.js';
 import { servedDays, attendanceDays } from '../lib/attendance.js';
 import { needsCover, GROUPS, dateRange } from '../lib/callout.js';
 import { RATES } from '../lib/points.js';
@@ -42,6 +42,8 @@ export function overlay(r, edits = {}) {
   const days = attendanceDays(actual);
   return { ...r, actual, days, points: r.guest ? 0 : days * RATES.mission, missing: r.missing?.filter((d) => !actual[d]), dirty: true };
 }
+// 沒存進去的（failed）不算在「全部」：畫面帶的是核准的日子，一起按會蓋掉他原本記的
+const inAll = (r) => unsaved(r) && !r.failed;
 const unsaved = (r) => !r.clash && (r.dirty || !r.recorded);
 const dayGroups = (a) => Object.keys(a).sort().map((d) => `${dayText(d)}${a[d] ? GROUPS[a[d]] : '沒到'}`).join('、') || '都沒到';
 // 選要留哪一份時，兩邊各記了什麼
@@ -79,7 +81,7 @@ export function cardHtml(r, v) {
 
 export function summaryHtml(rows, v) {
   const members = rows.filter((r) => !r.guest);
-  const save = rows.filter(unsaved).length;
+  const save = rows.filter(inAll).length;
   const final = rows.filter((r) => ready(r, v)).length;
   const paid = v.rights.lead && v.money && v.rate && !v.notice.drill ? members.filter((r) => !r.dirty && r.pay && !r.pay.error) : null;
   const guess = paid?.filter((r) => !r.pay.final).length;
@@ -88,6 +90,42 @@ export function summaryHtml(rows, v) {
     <p>${rows.length} 人，已記錄 ${rows.filter((r) => r.recorded).length} 人${v.notice.drill ? '' : `，已核定 ${members.filter((r) => r.state === 'final' && !r.dirty).length} 人`}</p>
     ${paid?.length ? `<p style="margin-top:4px">補貼合計 <b>${money(paid.reduce((n, r) => n + r.pay.amount, 0))}</b>${guess ? `（其中 ${guess} 人是預估）` : ''}${out ? `。另外 ${out} 人還沒儲存或算不出來，沒有算進去` : ''}</p>` : ''}
     ${save || final ? `<div class="btn-row" style="margin-top:12px">${save ? `<button type="button" class="btn" id="attSaveAll">確認全部出勤（${save} 人）</button>` : ''}${final ? `<button type="button" class="btn primary" id="attFinalAll" data-net>核定全部（${final} 人）</button>` : ''}</div>` : ''}`;
+}
+
+// ---------- 案件目錄上的提醒 ----------
+// 停在手機上的出勤：別人也記過的要去選，雲端不收的寫出原因和內容。open 是還打得開的案件；打不開的只能看內容，轉告別人補記
+export function stuckHtml(list, open) {
+  if (!list.length) return '';
+  const pick = new Map(); // 案件 → 要選的人
+  for (const x of list) if (x.clash && open.has(x.caseId)) pick.set(x.caseId, [...(pick.get(x.caseId) || []), x]);
+  const read = list.filter((x) => !(x.clash && open.has(x.caseId)));
+  const who = (x) => esc(x.name || '一位隊員');
+  const title = (x) => esc(x.title || '案件');
+  return `<div class="card lost-card" role="alert"><h2>有出勤還沒存進去</h2>
+    ${[...pick.values()].map((g) => `<p><b>${title(g[0])}</b>：${g.map(who).join('、')}<br>別人也記過，內容和你的不一樣。</p><a class="btn primary" style="width:100%;margin:8px 0 12px" href="${esc(attendanceHref(g[0].caseId))}">選擇要留哪一份</a>`).join('')}
+    ${read.length ? `<ul>${read.map((x) => `<li><b>${title(x)}</b>：${who(x)}<br>${esc(x.error || '別人也記過，內容和你的不一樣。你現在打不開這個案件，所以不能選。')}<br><span class="small">你記的是：${dayGroups(x.mine)}</span></li>`).join('')}</ul>
+    <p class="small">需要的話，請先記下來，告訴帶隊官或幹部。</p>
+    <button type="button" class="btn" style="width:100%;margin-top:10px" data-stuck-ok>知道了，從手機刪除</button>` : ''}</div>`;
+}
+// 畫在 root 裡的 [data-stuck]；待送的有變動就重畫，離開頁面就停
+export function showStuck(root, app) {
+  const box = root.querySelector('[data-stuck]');
+  let turn = 0;
+  const draw = async () => {
+    if (turn && !box.isConnected) return window.removeEventListener('served-outbox', draw);
+    const mine = ++turn;
+    const list = cloud.inPractice() ? [] : await stuckServed().catch(() => []);
+    if (mine !== turn) return;
+    const open = new Set(app.cases.filter((c) => !cloud.shutOut(c) && attendanceRights(c).record).map((c) => c.id));
+    box.innerHTML = stuckHtml(list, open);
+    box.hidden = !list.length;
+    const ok = box.querySelector('[data-stuck-ok]');
+    if (ok) ok.onclick = () => busy(ok, '刪除中…', async () => {
+      for (const x of list) if (!(x.clash && open.has(x.caseId))) await dropServed(x.caseId, x.pid);
+    });
+  };
+  window.addEventListener('served-outbox', draw);
+  draw();
 }
 
 // ---------- 整頁 ----------
@@ -256,7 +294,7 @@ export async function render(el, app) {
       const saved = await Promise.all(rows.map(async (r) => {
         delete errors[r.id];
         try {
-          const how = await setActual(id, r.id, r.actual, { was: r.was, recorded: r.recorded });
+          const how = await setActual(id, r.id, r.actual, { was: r.was, recorded: r.recorded, title: v.notice.title, name: r.name });
           if (how === 'queued') queued++;
           delete draft[r.id];
           if (how === 'conflict') return void clash.push(r);
@@ -311,7 +349,7 @@ export async function render(el, app) {
     if (b.matches('[data-clash]')) return choose(b, r);
     if (b.matches('[data-drop]')) return delete errors[r.id], run(b, '清除中…', () => dropServed(id, r.id));
     if (b.id === 'attSaveAll') {
-      const todo = list().filter(unsaved);
+      const todo = list().filter(inAll);
       if (await confirmBox(`把這 ${todo.length} 人的出勤都記成畫面上的日子？還沒記過的人，會照核准的日子記。`, { ok: '確認出勤' }) && alive()) await save(b, todo);
       return;
     }

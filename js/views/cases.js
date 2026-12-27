@@ -4,6 +4,7 @@ import { cachedTileCount } from '../tiles.js';
 import { ALL_LOADED, isLoaded } from '../lib/liveCase.js';
 import { cloudCardHtml, bindCloudCard, canCreate, lostCardHtml, bindLostCard } from '../cloud.js';
 import { bindCard } from './bind.js';
+import { showStuck } from './attendance.js';
 import { showCallouts } from './callout.js';
 
 // 同步頁：登入、雲端同步狀態、新增案件、離線準備。案件列表在「案件目錄」（directory.js）。
@@ -36,6 +37,7 @@ export async function render(el, app) {
       <p><a href="#/list">← 回案件目錄</a></p>
       <h1 style="font-size:1.3rem">同步與登入</h1>
       ${lostCardHtml()}
+      <section data-stuck hidden aria-label="還沒存進去的出勤"></section>
       <section class="stack" data-callouts hidden aria-label="召集"></section>
       <section class="card" id="syncCard">${cloudCardHtml()}</section>
       <section class="card accent" id="bindCard" hidden></section>
@@ -56,6 +58,7 @@ export async function render(el, app) {
     </div>`;
 
   bindLostCard(el);
+  showStuck(el, app);
   showCallouts(el, app.cases);
   bindCloudCard(el.querySelector('#syncCard'), () => render(el, app));
   stopBind();

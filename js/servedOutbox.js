@@ -12,7 +12,7 @@ import { doc, runTransaction, getDocFromServer, FieldPath, deleteField, serverTi
 const BOX = 'servedOutbox:';
 const WAIT = 15000;
 const KEEP_DAYS = 30; // 別的帳號留下、一直沒有回來送的，最多留幾天
-const DENIED = '沒有權限，沒有存進去。請重新打開這一頁再試。';
+const DENIED = '沒有權限，沒有存進去。要補記的話，請告訴帶隊官或幹部。';
 const GONE = '找不到這個人的出勤，沒有存進去。';
 const me = () => auth.currentUser?.uid || null;
 const keyOf = ({ uid, caseId, pid }) => `${BOX}${uid}~${caseId}~${pid}`;
@@ -26,6 +26,7 @@ const changed = () => window.dispatchEvent(new Event('served-outbox'));
 //   first：記的時候還沒有人記過。整份都要一樣才算相同；all 是整份 { 日期: 組別 }
 //   days：改了哪幾天 { 日期: { from: 原本的, to: 改成的 } }，沒到是 null。first 時不用
 //   tried：送過，可能已經送達；past：之前送過的舊內容（first 是整份，否則是 { 日期: 組別或 null }）。雲端是這些內容就是自己寫的，不算衝突
+//   title、name：案名和姓名，沒存進去時要讓人看得懂是誰（那時可能已經打不開這個案件）
 //   clash：{ actual } 和別人記的衝突，當時雲端的內容；error：雲端不收的原因，不會再試
 async function items(uid = me()) {
   const out = [];
@@ -35,6 +36,10 @@ async function items(uid = me()) {
 const itemOf = (caseId, pid) => kv.get(keyOf({ uid: me(), caseId, pid }));
 // 自己還沒送達的（包括還沒選的），不含雲端不收的
 export const pendingServed = async () => (me() ? (await items()).filter((x) => !x.error) : []);
+
+// 停在手機上、不會自己送出的：要使用者選（clash），或雲端不收（error）。mine 是自己記的
+export const stuckServed = async () => (me() ? await items() : []).filter((x) => x.error || x.clash)
+  .map((x) => ({ caseId: x.caseId, pid: x.pid, title: x.title || '', name: x.name || '', clash: !x.error, error: x.error || null, mine: x.first ? x.all : target(x) }));
 
 const target = (x) => Object.fromEntries(Object.entries(x.days).map(([d, v]) => [d, v.to]));
 // 把待送的疊到雲端讀到的那一份上，畫面才看得到自己記的。served 是 { actual, actualBy, … }
@@ -66,12 +71,8 @@ function compare(x, cloud) {
   return clash.length ? { clash } : { write: Object.fromEntries(todo.map((d) => [d, want[d]])) };
 }
 
-// 手機上還是同一筆才改（next 是 null 就刪掉）。回傳有沒有改
-async function replace(x, next) {
-  if ((await kv.get(keyOf(x)))?.id !== x.id || me() !== x.uid) return false;
-  await (next ? kv.set(keyOf(x), next) : kv.del(keyOf(x)));
-  return true;
-}
+// 手機上還是同一筆才改（next 是 null 就刪掉）。回傳有沒有改。比對和寫入要在同一個交易裡，不然會蓋掉剛好同時存進來的
+const replace = (x, next) => local.update('kv', keyOf(x), (now) => (now?.id === x.id && me() === x.uid ? next : undefined));
 const refused = ({ clash, ...x }, error) => ({ ...x, error });
 
 // 送一筆：'sent'、'queued'（沒送到，留著再試）、'conflict'，或雲端不收的原因 { error }（手機上的由呼叫的人處理）
@@ -107,7 +108,7 @@ async function settle(x) {
   }
 }
 
-// 同一個人的一次送一筆；不同人互不等待，訊號差時才不會一個等完才輪到下一個。存進手機不用排隊
+// 同一個人的一次送一筆；不同人互不等待，訊號差時才不會一個等完才輪到下一個。存進手機不用等
 const lines = new Map();
 function inLine(key, fn) {
   const run = (lines.get(key) || Promise.resolve()).then(fn);
@@ -115,24 +116,18 @@ function inLine(key, fn) {
   lines.set(key, quiet);
   return run;
 }
-let storing = Promise.resolve();
-function store(fn) {
-  const run = storing.then(fn);
-  storing = run.catch(() => {});
-  return run;
-}
 
-// next：整份 { 日期: 組別 }；old：畫面打開時的整份（已經疊上待送的）；recorded：之前已經記錄過
-export async function saveServed(caseId, pid, next, old, recorded) {
+// next：整份 { 日期: 組別 }；old：畫面打開時的整份（已經疊上待送的）；recorded：之前已經記錄過；who：{ title: 案名, name: 姓名 }
+export async function saveServed(caseId, pid, next, old, recorded, who = {}) {
   const uid = me();
   if (!uid) throw fail('請先登入');
   let before;
-  // 先存起來：送到一半 App 被關掉也不會不見。回傳要送的那一筆，不用送就直接是結果
-  const x = await store(async () => {
-    const found = await itemOf(caseId, pid);
+  let x; // 要送的那一筆；不用送就直接是結果
+  // 先存起來：送到一半 App 被關掉也不會不見
+  await local.update('kv', keyOf({ uid, caseId, pid }), (found) => {
     before = found?.error ? null : found;
     const moved = diff(old, next);
-    if (!moved.length && recorded) return before?.clash ? 'conflict' : before ? 'queued' : 'sent';
+    if (!moved.length && recorded) return void (x = before?.clash ? 'conflict' : before ? 'queued' : 'sent');
     const first = before ? before.first : !recorded;
     const past = before?.tried ? [...before.past, before.first ? before.all : target(before)] : before?.past || [];
     const days = { ...before?.days };
@@ -140,10 +135,10 @@ export async function saveServed(caseId, pid, next, old, recorded) {
       days[d] = { from: days[d] ? days[d].from : old[d] || null, to: next[d] || null };
       if (days[d].from === days[d].to && !past.length) delete days[d]; // 改回原本的，等於沒有改
     }
-    const item = { id: crypto.randomUUID(), uid, by: email(), caseId, pid, first, all: first ? next : null, days, past, at: new Date().toISOString() };
-    if (!first && !Object.keys(days).length) return await kv.del(keyOf(item)), 'sent';
-    await kv.set(keyOf(item), item);
-    return item;
+    x = { id: crypto.randomUUID(), uid, by: email(), caseId, pid, title: who.title || found?.title || '', name: who.name || found?.name || '', first, all: first ? next : null, days, past, at: new Date().toISOString() };
+    if (first || Object.keys(days).length) return x;
+    x = 'sent';
+    return null;
   });
   const how = typeof x === 'string' ? x : await inLine(keyOf(x), () => settle(x));
   // 之前離線記的還沒送達：不能跟著無聲消失，留著寫出原因
@@ -161,7 +156,8 @@ async function flush() {
   const old = new Date(Date.now() - KEEP_DAYS * 86400000).toISOString();
   for (const x of await items(null)) if ((x.uid !== me() || x.error) && x.at < old) await kv.del(keyOf(x));
   if (!navigator.onLine || !state.role) return;
-  const results = await Promise.all((await pendingServed()).filter((x) => !x.clash).map(({ caseId, pid, uid }) => inLine(keyOf({ uid, caseId, pid }), async () => {
+  const todo = (await pendingServed()).filter((x) => !x.clash);
+  const results = await Promise.all(todo.map(({ caseId, pid, uid }) => inLine(keyOf({ uid, caseId, pid }), async () => {
     const x = await itemOf(caseId, pid); // 等待期間可能已經送達、換成新的或登出
     if (!x || x.error || x.clash) return 'queued';
     const how = await settle(x);
@@ -170,12 +166,14 @@ async function flush() {
     if (how === 'sent') getDocFromServer(doc(fs, 'cases', caseId, 'served', pid)).catch(() => {});
     return how;
   })));
-  const error = results.find((r) => r.error)?.error;
   if (results.every((r) => r === 'queued')) return;
   changed();
-  if (location.hash.startsWith('#/attendance')) return; // 就在出勤頁：卡片上已經寫了
-  if (results.includes('conflict')) toast('離線記的出勤，別人也記過，還沒存進去。請打開「出勤」選擇要留哪一份', 8000);
-  else if (error) toast(`離線記的出勤：${error}`, 8000);
+  // 就在那個案件的出勤頁：卡片上已經寫了。其他的提示一次，案件目錄上的提醒會留到處理完
+  const [tab, query] = location.hash.split('?');
+  const here = tab === '#/attendance' ? new URLSearchParams(query).get('id') : null;
+  const stuck = todo.filter((x, i) => (results[i] === 'conflict' || results[i].error) && x.caseId !== here);
+  const names = [...new Set(stuck.map((x) => x.title).filter(Boolean))].map((t) => `「${t}」`).join('');
+  if (stuck.length) toast(`${names}離線記的出勤還沒存進去。請到「案件」頁查看`, 8000);
 }
 
 const clashView = (x) => {
@@ -192,7 +190,11 @@ export const clashOf = (caseId, pid) => inLine(keyOf({ uid: me(), caseId, pid })
   const x = await itemOf(caseId, pid);
   if (!x?.clash) return null;
   const how = await settle(x);
-  if (how.error) await replace(x, refused(x, how.error));
+  if (how.error) {
+    await replace(x, refused(x, how.error));
+    changed();
+    throw fail(how.error, 'refused');
+  }
   const now = await itemOf(caseId, pid);
   if (now?.clash) return clashView(now);
   changed();
@@ -214,16 +216,20 @@ export const resolveServed = (caseId, pid, keep) => inLine(keyOf({ uid: me(), ca
   const next = { ...rest, id: crypto.randomUUID(), first: false, all: null, days, past: [], tried: false };
   const send = Object.keys(days).length > 0;
   let how = 'sent';
-  if ((await replace(x, send ? next : null)) && send) how = await settle(next);
+  // 另一個視窗剛換過內容：這次選的沒有用到，照手機上現在的那一筆
+  if (!(await replace(x, send ? next : null))) {
+    const now = await itemOf(caseId, pid);
+    how = now?.clash ? 'conflict' : now ? 'queued' : 'sent';
+  } else if (send) how = await settle(next);
   if (how.error) await replace(next, refused(next, how.error));
   changed();
   if (how.error) throw fail(how.error, 'refused');
   return how;
 });
-// 看過「沒有存進去」的原因
+// 看過「沒有存進去」的原因，或已經打不開那個案件、不能選了
 export async function dropServed(caseId, pid) {
   const x = await itemOf(caseId, pid);
-  if (x?.error) await replace(x, null);
+  if ((x?.error || x?.clash) && (await replace(x, null))) changed();
 }
 
 // 使用者自己登出、被移出成員名單：一起刪（畫面會先說明，js/views/settings.js）。選錯帳號而登出（wipe 是 false）時留著

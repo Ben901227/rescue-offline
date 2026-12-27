@@ -10,6 +10,7 @@ import { hasPeople } from '../lib/caseAccess.js';
 import { hasHistory, historyHref } from './history.js';
 import { showAccess, accessHref } from './caseaccess.js';
 import { showCallout, calloutHref, showCallouts } from './callout.js';
+import { showStuck } from './attendance.js';
 import { coverPhoto, photoImg, releaseUrls } from '../photos.js';
 
 const FILTERS = [
@@ -76,6 +77,7 @@ export async function render(el, app) {
   root.innerHTML = `
     <h1 style="font-size:1.3rem">案件目錄</h1>
     ${lostCardHtml()}
+    <section data-stuck hidden aria-label="還沒存進去的出勤"></section>
     <section class="stack" data-callouts hidden aria-label="召集"></section>
     <input type="search" id="dirSearch" placeholder="搜尋案件名稱、地點、失聯者" value="${esc(keyword)}" aria-label="搜尋案件">
     <div class="seg" role="group" aria-label="依狀態篩選">${FILTERS.map(([k, label]) => `<button type="button" class="btn small" data-filter="${k}" aria-pressed="${k === filter}">${label}</button>`).join('')}</div>
@@ -85,6 +87,7 @@ export async function render(el, app) {
     <div class="btn-row">${canCreate() ? `<a class="btn" href="#/edit">${icon('plus', { size: 18 })}新增案件</a>` : ''}<a class="btn" href="#/cases">${icon('cloud', { size: 18 })}同步與登入</a></div>`;
 
   bindLostCard(root);
+  showStuck(root, app);
   showCallouts(root, app.cases);
   const list = root.querySelector('#dirList');
   const pick = root.querySelector('#dirNoPeople');

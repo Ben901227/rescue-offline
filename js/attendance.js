@@ -14,7 +14,7 @@ import { RATES } from './lib/points.js';
 import { servedDays, attendanceDays, pointChanges, isGuest } from './lib/attendance.js';
 import { calcAllowance } from './lib/allowance.js';
 import { needsCover } from './lib/callout.js';
-import { saveServed, servedItems, withPending, pendingServed } from './servedOutbox.js';
+import { saveServed, servedItems, withPending, pendingServed, stuckServed } from './servedOutbox.js';
 import { collection, doc, query, where, getDoc, getDocs, getDocsFromServer, getDocFromServer, waitForPendingWrites } from '../vendor/firebase/firebase.js';
 
 const TRIES = 3; // 結果不明或同時有人在寫時，重讀再算幾次
@@ -153,8 +153,8 @@ export async function listAttendance(pid = null) {
 // 這支手機排隊中的寫入都有結果之後
 export const whenSent = () => waitForPendingWrites(fs).catch(() => {});
 
-// 這支手機還有沒有沒送達的寫入（離線記的出勤、案件修改）。登出會清掉，所以登出前要先問
-export const hasUnsent = async () => !!(await pendingServed()).length || (await soon(whenSent().then(() => 'none'), 800)) !== 'none';
+// 這支手機還有沒有沒送達的寫入（離線記的出勤，包括沒存進去的；案件修改）。登出會清掉，所以登出前要先問
+export const hasUnsent = async () => !!(await pendingServed()).length || !!(await stuckServed()).length || (await soon(whenSent().then(() => 'none'), 800)) !== 'none';
 
 // 幾秒內讀不到就算了，是 null
 const soon = (p, ms = 4000) => {
@@ -166,9 +166,10 @@ const soon = (p, ms = 4000) => {
 // 記錄人、帶隊官。actual 是 { 日期: 組別 }，都沒到就是 {}。離線可以先記，連上網路會自動送出（js/servedOutbox.js）。
 //   was：畫面打開時的內容。只送有改的那幾天，別人同時改的其他天才不會被蓋掉；沒給就用手機上的
 //   recorded：之前已經記錄過。都沒有改就不寫
+//   title、name：案名和姓名，沒存進去時提醒用
 // 回傳 'sent' 已送達、'queued' 還在手機上等、'conflict' 別人也記過或改過同一天，要用 clashOf、resolveServed 請使用者選
-export { flushServed, pendingServed, clashOf, resolveServed, dropServed } from './servedOutbox.js';
-export async function setActual(caseId, pid, actual, { was, recorded = false } = {}) {
+export { flushServed, pendingServed, stuckServed, clashOf, resolveServed, dropServed } from './servedOutbox.js';
+export async function setActual(caseId, pid, actual, { was, recorded = false, title, name } = {}) {
   const days = servedDays(actual);
   if (days.some(([d]) => d > todayTW())) throw fail('還沒到的日子不能記錄出勤');
   if (!was) {
@@ -178,7 +179,7 @@ export async function setActual(caseId, pid, actual, { was, recorded = false } =
     was = now.actual || {};
     recorded = !!now.actualBy;
   }
-  return saveServed(caseId, pid, Object.fromEntries(days), Object.fromEntries(servedDays(was)), recorded);
+  return saveServed(caseId, pid, Object.fromEntries(days), Object.fromEntries(servedDays(was)), recorded, { title, name });
 }
 
 // ---------- 核定 ----------

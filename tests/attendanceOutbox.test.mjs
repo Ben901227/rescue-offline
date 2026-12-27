@@ -289,7 +289,8 @@ test('有衝突的後來被雲端拒絕：寫出原因和記了什麼，之後�
 
 test('送到一半 App 被關掉、其實有送達：再打開改，不會說是別人記的', async () => {
   txn.afterCommit = () => new Promise(() => {}); // 之後就沒有回音，像 App 被關掉
-  att.setActual('c1', 'p1', on('field', D1), { was: {} });
+  const closed = await import('../js/servedOutbox.js?closed'); // 另一份，後面的測試才不用等它逾時
+  closed.saveServed('c1', 'p1', on('field', D1), {}, false);
   await wait();
   txn.afterCommit = null;
   const again = await import('../js/servedOutbox.js?restart');
@@ -316,4 +317,116 @@ test('登入還沒恢復時不清理：自己放很久的不能當成別人的�
   cloud.auth.currentUser = null;
   await att.flushServed();
   assert.equal(await waiting(), 1);
+});
+
+test('補送時剛好又存一次：不管差多少，新的都不會不見，也不會說成和別人衝突', async () => {
+  for (let k = 0; k < 60; k++) {
+    resetDb();
+    served({});
+    offline();
+    await att.setActual('c1', 'p1', on('field', D1), { was: {} });
+    navigator.onLine = true;
+    const flush = att.flushServed();
+    for (let i = 0; i < k; i++) await Promise.resolve();
+    const how = await att.setActual('c1', 'p1', on('support', D1, D2), { was: on('field', D1), recorded: true });
+    await flush;
+    await att.flushServed();
+    assert.deepEqual([now().actual, await waiting()], [on('support', D1, D2), 0], `第 ${k} 種時間差，回傳 ${how}`);
+  }
+});
+
+test('在別的案件的出勤頁，也會提示哪個案件沒存進去；就在那個案件時不提示', async () => {
+  const { document, location } = globalThis;
+  const box = {};
+  const get = document.getElementById;
+  document.getElementById = (id) => (id === 'toast' ? box : get(id));
+  const old = location.hash;
+  for (const [hash, shown] of [['#/attendance?id=c2', true], ['#/summary', true], ['#/attendance?id=c1', false]]) {
+    for (const denied of [false, true]) {
+      resetDb();
+      served({});
+      rules.write = null;
+      offline();
+      await att.setActual('c1', 'p1', on('field', D1), { was: {}, title: '示範山', name: '虛構p1' });
+      if (denied) rules.write = (path) => !path.includes('served');
+      else served(on('support', D1), OTHER);
+      location.hash = hash;
+      box.textContent = '';
+      await online();
+      assert.equal(/示範山/.test(box.textContent), shown, `${hash} ${denied}`);
+    }
+  }
+  location.hash = old || '';
+  document.getElementById = get;
+});
+
+test('沒存進去的留著案名、姓名和日期，登出前會提醒，看過才刪', async () => {
+  offline();
+  await att.setActual('c1', 'p1', on('field', D1, D2), { was: {}, title: '示範山', name: '虛構p1' });
+  assert.deepEqual(await att.stuckServed(), []);
+  rules.write = (path) => !path.includes('served');
+  await online();
+  const [x, ...rest] = await att.stuckServed();
+  assert.deepEqual([rest.length, x.title, x.name, x.clash, x.mine], [0, '示範山', '虛構p1', false, on('field', D1, D2)]);
+  assert.match(x.error, /沒有權限/);
+  assert.equal(await att.hasUnsent(), true);
+  await att.dropServed('c1', 'p1');
+  assert.deepEqual([await att.stuckServed(), await att.hasUnsent()], [[], false]);
+});
+
+test('打開選擇時被雲端拒絕：說出原因，不說已經不用選了', async () => {
+  offline();
+  await att.setActual('c1', 'p1', on('field', D1), { was: {} });
+  served(on('support', D1), OTHER);
+  await online();
+  rules.write = rules.read = (x) => !(x.path || x).includes('served');
+  await assert.rejects(att.clashOf('c1', 'p1'), /沒有權限/);
+});
+
+test('選的時候另一個視窗換過內容：不說已儲存', async () => {
+  offline();
+  await att.setActual('c1', 'p1', on('field', D1), { was: {} });
+  served(on('support', D1), OTHER);
+  await online();
+  const key = (await db.keys('kv')).find((k) => String(k).startsWith('servedOutbox:'));
+  const real = db.update;
+  db.update = async (name, k, fn) => {
+    db.update = real;
+    const { clash, ...x } = await kv.get(key);
+    await kv.set(key, { ...x, id: 'other-window', all: on('drone', D1) });
+    return real(name, k, fn);
+  };
+  try {
+    assert.equal(await att.resolveServed('c1', 'p1', 'mine'), 'queued');
+  } finally {
+    db.update = real;
+  }
+  assert.deepEqual((await kv.get(key)).all, on('drone', D1));
+});
+
+test('沒存進去的人不算在「確認全部出勤」，免得用核准的日子蓋掉他記的', async () => {
+  const { summaryHtml } = await import('../js/views/attendance.js');
+  offline();
+  await att.setActual('c1', 'p1', on('support', D1, D2), { was: {} });
+  rules.write = (path) => !path.includes('served');
+  await online();
+  const v = { rights: { lead: true }, notice: { title: '示範山' }, money: null };
+  assert.doesNotMatch(summaryHtml([await row()], v), /attSaveAll/);
+  await att.dropServed('c1', 'p1');
+  assert.match(summaryHtml([await row()], v), /attSaveAll/);
+});
+
+test('提醒卡片：衝突的可以去選，沒存進去的寫出人和日子；打不開的案件也看得到自己記的', async () => {
+  const { stuckHtml } = await import('../js/views/attendance.js');
+  const x = { caseId: 'c1', pid: 'p1', title: '示範山<b>', name: '虛構p1', mine: on('field', D1), clash: false, error: '沒有權限' };
+  let html = stuckHtml([x], new Set());
+  assert.match(html, /示範山&lt;b&gt;/);
+  assert.match(html, /虛構p1[\s\S]*沒有權限[\s\S]*11\/1（日）現場/);
+  assert.match(html, /data-stuck-ok/);
+  html = stuckHtml([{ ...x, clash: true, error: null }], new Set(['c1']));
+  assert.match(html, /#\/attendance\?id=c1/);
+  assert.doesNotMatch(html, /data-stuck-ok/);
+  html = stuckHtml([{ ...x, clash: true, error: null }], new Set());
+  assert.match(html, /11\/1（日）現場[\s\S]*data-stuck-ok/);
+  assert.equal(stuckHtml([], new Set()), '');
 });
