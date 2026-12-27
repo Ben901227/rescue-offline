@@ -44,6 +44,8 @@ async function openPage(extra) {
   remote.set(PATH, encode(demo(extra)));
   await signInAs(ME);
   await settle();
+  // CI 剛啟動時比較慢，固定等 0.1 秒不一定夠，等到案件真的同步下來
+  for (let i = 0; i < 50 && !(await local()); i++) await settle();
   calls.length = 0;
   return local();
 }

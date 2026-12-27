@@ -1,0 +1,16 @@
+#!/bin/sh
+# 擋下直接推 main、刪除 main，以及含個資的 commit。由 npm run hooks 安裝到 .git/hooks/rescue-offline-pre-push
+refs=$(cat)
+# 本機 ref 可能含空白，所以遠端 ref 從後面數
+if printf '%s\n' "$refs" | awk 'NF >= 4 && $(NF-1) == "refs/heads/main" { found = 1 } END { exit !found }'; then
+  echo "已擋下：不能直接推送 main，請推功能分支再開 PR。" >&2
+  exit 1
+fi
+# 優先用目前分支的版本；舊分支沒有時用安裝時留下的那份
+check=tools/privacy-check.mjs
+[ -f "$check" ] || check="$(dirname "$0")/rescue-offline-privacy-check.mjs"
+if [ ! -f "$check" ]; then
+  echo "已擋下：找不到個資檢查程式，請在最新的 main 執行 npm run hooks。" >&2
+  exit 1
+fi
+printf '%s\n' "$refs" | node "$check" --hook "$1"
