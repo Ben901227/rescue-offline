@@ -5,7 +5,7 @@ import { current } from './calloutFirebase.mjs';
 import { resetDb } from '../tests/fixtures/memoryDb.mjs';
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { open, mail, pidOf, nameOf, contactOf, contactDoc, signup, noticeOf, approvedDocs, signupDoc, ACL, DATES, ID1, ID2, MEMBERS, laterNotice } from './calloutKit.mjs';
+import { open, mail, day, pidOf, nameOf, contactOf, contactDoc, signup, noticeOf, approvedDocs, signupDoc, ACL, DATES, ID1, ID2, MEMBERS, laterNotice } from './calloutKit.mjs';
 
 const PROJECT = 'demo-callout-app';
 const { FIREBASE } = await import('../js/config.js');
@@ -302,4 +302,36 @@ test('有出勤時被移除，之後更正成沒有出勤：再報第二梯又�
   be('fresh');
   await co.cancelMySignup('c1.2', '臨時有事');
   assert.deepEqual([await t.read('cases/c1/team/p4'), (await theCase()).aclPeople.includes('p4'), await sees()], [undefined, false, false]);
+});
+
+test('後勤申請換到現場：核准、不同意、選回後勤，都通過規則', async () => {
+  const start = async () => {
+    await t.reset();
+    await t.put(approvedDocs('p4', { group: 'support' }));
+    await t.put({ 'cases/c1/signups/p4': signupDoc('fresh', 'p4', { group: 'support', wantGroup: 'field', status: 'approved', approvedDates: DATES, signSeq: 2 }) });
+    be('leader');
+  };
+  await start();
+  await co.approveSignup('c1', 'p4', { group: 'field', dates: DATES.slice(0, 2), seen: await s('p4') });
+  assert.deepEqual([(await notice()).approved, (await s('p4')).group, (await s('p4')).wantGroup], [{ field: 1, support: 0, drone: 0 }, 'field', undefined]);
+  for (const act of [() => co.declineDates('c1', 'p4'), () => co.approveSignup('c1', 'p4', { group: 'support', dates: DATES })]) {
+    await start();
+    await act();
+    assert.deepEqual([(await notice()).approved, (await s('p4')).group, (await s('p4')).wantGroup], [{ field: 0, support: 1, drone: 0 }, 'support', undefined]);
+  }
+});
+
+test('兩個人記同一份出勤：後送的要先選，選了哪一份都通過規則', async () => {
+  const { setActual, resolveServed } = await import('../js/attendance.js');
+  const served = async () => (({ actual, actualBy }) => [actual, actualBy])(await t.read('cases/c1/served/p4'));
+  for (const [keep, want] of [['mine', [{ [day(-1)]: 'field' }, mail('recorder')]], ['theirs', [{ [day(-2)]: 'field' }, mail('leader')]]]) {
+    await t.reset();
+    await t.put(approvedDocs('p4', { actual: {} }));
+    be('leader');
+    assert.equal(await setActual('c1', 'p4', { [day(-2)]: 'field' }, { was: {} }), 'sent');
+    be('recorder');
+    assert.equal(await setActual('c1', 'p4', { [day(-1)]: 'field' }, { was: {} }), 'conflict');
+    assert.equal(await resolveServed('c1', 'p4', keep), 'sent');
+    assert.deepEqual(await served(), want, keep);
+  }
 });

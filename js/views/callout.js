@@ -6,8 +6,8 @@ import { state as cloud, caps, isStaff, isTrainee, email, inPractice, onChange, 
 import { getPerson, listPeople } from '../people.js';
 import { isInsured, submitSignup, pendingSignups, dropSignup } from '../insurance.js';
 import * as co from '../callout.js';
-import { caseOf, tripNo, tripName, needsCover, GROUPS, isMapUrl, mapUrlOf, noticeErrors, signupErrors, needsNewSignature, canSelfCancel, seat, shownStatus, lineText, dateRange, periodText } from '../lib/callout.js';
-import { dayText, daysText, meetText, leakErrors, newNotice, nextTrip, followNotice, leaderNames, subjectNames, joinBlock, signupState, isActive, boardNotices } from '../lib/calloutView.js';
+import { caseOf, isTripId, tripNo, tripName, needsCover, wantedGroup, GROUPS, isMapUrl, mapUrlOf, noticeErrors, signupErrors, needsNewSignature, canSelfCancel, seat, shownStatus, lineText, dateRange, periodText } from '../lib/callout.js';
+import { dayText, daysText, meetText, leakErrors, newNotice, nextTrip, followNotice, withBatch, leaderNames, subjectNames, joinBlock, signupState, isActive, hasRequest, canSwap, boardNotices } from '../lib/calloutView.js';
 import { isClosed } from '../lib/caseAccess.js';
 import { CATEGORIES, cohortText, peopleRows, todayTW } from '../lib/roster.js';
 import { askSignature } from './insurance.js';
@@ -42,6 +42,7 @@ export function destroy() {
   stop = () => {};
   leave();
 }
+const NO_TRIP = '<p><b>找不到這個召集</b></p><p class="small">網址可能不完整。請從案件目錄打開，或重新點 LINE 群組裡的報名連結。</p><a class="btn" href="#/list">← 回案件目錄</a>';
 const account = () => [cloud.user?.email, cloud.role, cloud.status, cloud.personId, cloud.restricted, cloud.authKnown].join('|');
 // 開始一頁。open(p) 在確認身分之後執行，帳號有變動時重來；用 p.keep(停止的函式) 登記監聽，p.paint(html) 更新畫面
 export function startPage(el, title, open, app = null) {
@@ -50,6 +51,7 @@ export function startPage(el, title, open, app = null) {
   let subs = [];
   let last = null;
   let turn = 0;
+  const id = hashId();
   const p = {
     ...base,
     working: false, // 等雲端回應時不重畫，免得按鈕又能按
@@ -95,6 +97,7 @@ export function startPage(el, title, open, app = null) {
       base.root.querySelector('#coLogin')?.addEventListener('click', login);
       return;
     }
+    if (!isTripId(id)) return p.paint(`<h1 ${H1}>${title}</h1>${card(NO_TRIP)}`);
     open({ ...p, alive: () => mine === turn && base.alive(), again, get working() { return p.working; } });
   };
   let who = account();
@@ -104,7 +107,6 @@ export function startPage(el, title, open, app = null) {
     again();
   });
   // 案件比畫面晚到（剛登入、別人改了帶隊官或結案）：能不能管這個案件有變時重來
-  const id = hashId();
   const access = () => {
     const c = app?.cases.find((x) => x.id === caseOf(id));
     return [showCallout(c), leads(c), isClosed(c)].join('|');
@@ -281,8 +283,10 @@ function openDetail(p, app) {
       ${d.queued ? `<div class="btn-row" style="margin-top:12px"><button type="button" class="btn" data-act="drop">${d.queued.error ? '知道了' : '不送了'}</button></div>` : ''}` : '';
     if (d.queued) return box(status);
     if (isActive(s) && !editing) {
-      const canEdit = open && !(n.whole && s.status === 'approved' && s.dates.length === dateRange(n.startDate, n.endDate).length); // 全程都報了就沒有日期可以加
-      return box(`${status}<div class="btn-row" style="margin-top:12px">${canEdit ? `<button type="button" class="btn" id="coEdit" data-act="edit">${s.status === 'approved' ? '增加日期' : n.whole ? '改組別' : '改組別或日期'}</button>` : ''}
+      const swap = open && canSwap(s, n);
+      const more = open && s.dates.length < dateRange(n.startDate, n.endDate).length; // 全程都報了就沒有日期可以加
+      const canEdit = open && (s.status !== 'approved' || swap || more || !n.whole);
+      return box(`${status}<div class="btn-row" style="margin-top:12px">${canEdit ? `<button type="button" class="btn" id="coEdit" data-act="edit">${s.status === 'approved' ? (!swap ? '增加日期' : more ? '換組別或增加日期' : '換組別') : n.whole ? '改組別' : '改組別或日期'}</button>` : ''}
         ${canQuit ? '<button type="button" class="btn danger" id="coQuit" data-act="quit" data-net>取消我的報名</button>' : ''}</div>
         ${canQuit || n?.status === 'cancelled' ? '' : '<p class="muted small" style="margin-top:8px">第一個出勤日已經到了，要取消請聯絡帶隊官。</p>'}`);
     }
@@ -290,13 +294,13 @@ function openDetail(p, app) {
     if (d.mine === undefined && pid && !why) return box('<p class="muted">讀取中…</p>');
     if (why) return n.status === 'cancelled' && !st ? '' : box(`${status}<p${st ? ' style="margin-top:10px"' : ''}>${esc(why.text)}</p>${why.href ? `<a class="btn primary" style="margin-top:12px" href="${why.href === '#/insurance' ? `#/insurance?back=${encodeURIComponent(calloutHref(id))}` : why.href}">${esc(why.link)}</a>` : ''}`);
     const approved = s?.status === 'approved' ? s.approvedDates : [];
-    const now = picking || (isActive(s) ? s : { group: groupsOf(n).length === 1 ? groupsOf(n)[0].g : '', dates: [] });
+    const now = picking || (isActive(s) ? { group: wantedGroup(s), dates: s.dates } : { group: groupsOf(n).length === 1 ? groupsOf(n)[0].g : '', dates: [] });
     const dates = dateRange(n.startDate, n.endDate).filter((x) => n.whole || x >= todayTW() || now.dates.includes(x));
     if (!dates.length) return box(`${status}<p>召集期間已經過了，不能報名。</p>`);
     return box(`${isActive(s) ? '' : status}<form id="coForm" novalidate>
-      ${groupField(groupsOf(n, now.group), now.group, { label: '1. 選組別', fixed: approved.length > 0 })}
+      ${groupField([...new Map([...groupsOf(n, now.group), ...(isActive(s) ? groupsOf(n, s.group) : [])].map((x) => [x.g, x])).values()], now.group, { label: '1. 選組別', fixed: approved.length > 0 && !canSwap(s, n) })}${canSwap(s, n) ? '<p class="small">換組要帶隊官核准，核准前仍是後勤。</p>' : ''}
       ${n.whole ? wholeField(n, dates) : datesField(dates, [...new Set([...now.dates, ...approved])], { label: '2. 選可以出勤的日期', locked: approved, hint: '可以只選其中幾天' })}
-      <p class="small" style="margin-top:14px"><span id="coStep" role="status">${lastStep(now.group).text}</span><br>名額已滿也可以報名，會列為候補。${d.insured === null && !navigator.onLine ? '現在離線，報名會先留在手機，連上網路後自動送出。' : ''}</p>
+      <p class="small" style="margin-top:14px"><span id="coStep" role="status">${lastStep(now.group).text}</span><br>${approved.length ? '' : '名額已滿也可以報名，會列為候補。'}${d.insured === null && !navigator.onLine ? '現在離線，報名會先留在手機，連上網路後自動送出。' : ''}</p>
       <div class="form-msg" aria-live="polite">${d.failed ? errBox(d.failed) : ''}</div>
       <div class="btn-row" style="margin-top:12px"><button type="submit" class="btn primary" id="coSend">${lastStep(now.group).go}</button>${isActive(s) ? '<button type="button" class="btn" data-act="unedit">不改了</button>' : ''}</div></form>`, isActive(s) ? '修改報名' : '我要報名');
   }
@@ -330,7 +334,7 @@ function openDetail(p, app) {
   const watchWaiting = () => {
     if (counting || !leader() || !d.notice || d.notice.status === 'draft') return;
     counting = co.watchSignups(id, (list) => {
-      d.waiting = (list || []).filter((s) => s.status === 'pending').length;
+      d.waiting = (list || []).filter((s) => s.status === 'pending' || hasRequest(s)).length;
       draw();
     });
     p.keep(counting);
@@ -404,7 +408,7 @@ function openDetail(p, app) {
     });
     if (ok) {
       picking = null;
-      toast(result === 'queued' ? '還沒送達：報名先留在這支手機，連上網路後打開 App 會自動送出' : prev?.status === 'approved' ? '已送出。原本核准的日期不變，新日期等帶隊官審核' : '報名已送達，等帶隊官審核', 6000);
+      toast(result === 'queued' ? '還沒送達：報名先留在這支手機，連上網路後打開 App 會自動送出' : prev?.status === 'approved' ? (group !== prev.group ? `已送出，等帶隊官審核。核准前仍是${GROUPS[prev.group]}` : dates.some((x) => !prev.approvedDates.includes(x)) ? '已送出。原本核准的日期不變，新日期等帶隊官審核' : '已儲存，維持原本核准的內容') : '報名已送達，等帶隊官審核', 6000);
       await loadQueue();
     } else {
       await loadQueue();
@@ -419,7 +423,7 @@ function openDetail(p, app) {
     if (act === 'copy') return copyText(lineText(n, shareUrl(id)));
     if (act === 'share') return shareText(lineText(n, shareUrl(id)));
     if (act === 'edit' || act === 'unedit') {
-      picking = act === 'edit' ? { who: email(), id, editing: true, group: d.mine.group, dates: d.mine.dates } : null;
+      picking = act === 'edit' ? { who: email(), id, editing: true, group: wantedGroup(d.mine), dates: d.mine.dates } : null;
       draw();
       return p.root.querySelector(act === 'edit' ? '#coMine input:not(:disabled)' : '#coEdit')?.focus();
     }
@@ -444,6 +448,8 @@ function openDetail(p, app) {
 }
 
 // ---------- 帶隊官填寫與發送（#/notice） ----------
+const lateText = (r) => `剛才的修改已經存好，${r.notified ? '會通知已核准的人' : '這次修改不會發通知'}。`;
+const NOT_SAVED = '剛才的修改沒有存進去，也沒有發通知。';
 const unsaved = new Map(); // 填到一半離開的內容，每一梯一份：梯次編號 → { who, values, base, cap }
 export const editor = {
   render: (el, app) => startPage(el, '召集內容', (p) => openEditor(p, app), app),
@@ -459,6 +465,10 @@ async function openEditor(p, app) {
     return p.paint(`${title}${card(`<p>${c && c._sync?.source !== 'cloud' ? '這個案件只在這支手機，上傳到雲端後才能召集。' : '只有這個案件的帶隊官和幹部可以發送召集。'}</p><a class="btn" href="#/list">回案件目錄</a>`)}`);
   }
   p.paint(`${title}<p class="muted" role="status">讀取中…</p>`);
+  // 上次按了儲存、還不知道結果就離開：先問清楚，自己存的才不會說成別人改的
+  const late = unsaved.get(id)?.who === email() ? await co.updateResult(id, { wait: 3000 }).catch(() => 'unsure') : null;
+  if (!p.alive()) return;
+  if (late?.notified) sentChange.set(id, late.rev);
   const [[own, error], trips] = await Promise.all([new Promise((done) => {
     let off = null;
     off = co.watchNotice(id, (...got) => (done(got), off?.()));
@@ -472,21 +482,23 @@ async function openEditor(p, app) {
   const several = later || trips?.length > 1;
   if (notice?.status === 'cancelled') return p.paint(`${title}${card(`<p>這次召集已經取消，不能再改。</p><a class="btn" href="${calloutHref(id)}">看召集</a>`)}`);
   if ((notice?.status === 'draft' ? notice : notice ? null : main)?.drill && !isStaff()) return p.paint(`${title}${card(`<p><b>這是幹部準備的演練，還沒有發送。</b></p><p class="small">只有幹部能改和發送演練。要發正式召集，請先和幹部確認。</p><a class="btn" href="${calloutHref(later && !notice ? caseId : id)}">← 回召集</a>`)}`);
-  const kept = unsaved.get(id)?.who === email() ? unsaved.get(id) : null;
+  const mine = unsaved.get(id)?.who === email() ? unsaved.get(id) : null;
+  const kept = late?.saved && notice && co.sameNotice(mine.values, notice) ? null : mine; // 已經存好了
   unsaved.delete(id);
   const sent = !!notice && notice.status !== 'draft';
   let base = kept && !notice ? kept.base : notice;
   let cap = kept?.cap ?? main?.capDays; // 打開時第一梯的補貼上限，用來分辨是不是這次改的
-  const changed = kept && (kept.base?.rev ?? null) !== (notice?.rev ?? null); // 填到一半時，別人存了別的內容
+  const changed = kept && (late?.saved ? late.rev : kept.base?.rev ?? null) !== (notice?.rev ?? null); // 填到一半時，別人存了別的內容
   const names = leaderNames(c);
-  const v = { ...(kept?.values || notice || (later ? followNotice(co.withShared(trips.filter((n) => n.status !== 'draft').at(-1), main), id, todayTW()) : newNotice(c, todayTW()))), leaderNames: names.length ? names : notice?.leaderNames || [] };
+  const v = { ...(kept?.values || (notice && withBatch(notice)) || (later ? followNotice(co.withShared(trips.filter((n) => n.status !== 'draft').at(-1), main), id, todayTW()) : newNotice(c, todayTW()))), leaderNames: names.length ? names : notice?.leaderNames || [] };
   const audience = new Set(v.drill ? v.audience : []);
   let dirty = !!kept;
   const closed = isClosed(c);
   const text = (key, max) => `<input type="text" id="f-${key}" maxlength="${max}" value="${esc(v[key] || '')}" autocomplete="off">`;
   p.paint(`${title}<p class="muted">${esc(c.meta.name)}${notice ? ` ${noticeChips(notice)}` : ''}</p>
     ${later && !notice ? `<p class="banner plain" role="note"><span><b>再開一梯：${tripName({ id })}</b><br>已經先帶入上一梯的內容，請改好日期、集合時間和各組人數。報過上一梯的人，這一梯也要另外報名。</span></p>` : ''}
-    ${kept ? '<p class="banner note" role="status">上次填到一半、還沒儲存的內容還在。</p>' : ''}
+    ${late?.saved ? `<p class="banner plain" role="status">${lateText(late)}</p>` : ''}
+    ${kept ? `<p class="banner note" role="status">${late?.saved === false ? NOT_SAVED : ''}上次填到一半、還沒儲存的內容還在。</p>` : ''}
     ${changed ? '<div class="banner note" role="alert"><span><b>別人也改過這次召集。</b>下面是你填的，儲存後會蓋掉對方改的。<br><button type="button" class="btn" id="noTheirs" style="margin-top:8px">改用對方的內容</button></span></div>' : ''}
     ${!sent && !cloud.restricted ? `<p class="banner note" role="note">${esc(co.NOT_RESTRICTED)}</p>` : ''}
     ${!sent && closed ? '<p class="banner note" role="note">案件已結案，不能發送召集。</p>' : ''}
@@ -494,7 +506,7 @@ async function openEditor(p, app) {
     <form id="noForm" class="stack" novalidate>
       <section class="card"><h2>任務</h2>
         ${fld('title', '案名', text('title', 60), '隊員會看到這個名稱，不要寫失蹤者的姓名')}
-        ${fld('batch', later ? '第幾梯' : '第幾梯（可不填）', text('batch', 20), later ? `不填就是「${tripName({ id })}」` : '例如「第一梯」。之後要再開一梯，請在召集頁按「再開一梯」')}
+        ${fld('batch', later ? '第幾梯' : '第幾梯（可不填）', text('batch', 20), v.batch === tripName({ id }) && !sent ? '已自動填好，可以改' : later ? `不填就是「${tripName({ id })}」` : '例如「第一梯」')}
         ${fld('area', '大概地區', text('area', 60), '例如「花蓮秀林山區」，不要寫精確座標')}
         ${fld('category', '類別', `<select id="f-category" ${later ? 'disabled' : ''}><option value="">請選擇</option>${['mission', 'official'].map((k) => `<option value="${k}" ${v.category === k ? 'selected' : ''}>${CATEGORIES[k]}</option>`).join('')}</select>`, later ? '和第一梯相同，要改請到第一梯改' : '')}
         ${fld('startDate', '開始日期', `<input type="date" id="f-startDate" value="${esc(v.startDate)}">`)}
@@ -581,6 +593,47 @@ async function openEditor(p, app) {
     toast(msg, 5000);
     if (p.alive()) location.hash = calloutHref(id);
   };
+  // 更新召集時沒收到回覆：繼續問雲端，直到知道有沒有存好。又按了一次儲存就由那一次接手
+  let round = 0;
+  const saved = (r) => {
+    dirty = false;
+    unsaved.delete(id);
+    if (r.notified) sentChange.set(id, r.rev);
+  };
+  const follow = async () => {
+    const turn = ++round;
+    const say = (html) => (f.querySelector('.form-msg').innerHTML = html);
+    say(`<p class="banner note" role="status">${co.UPDATE_UNSURE}</p>`);
+    for (;;) {
+      const r = await co.updateResult(id).catch(() => 'unsure');
+      if (turn !== round || !r) return;
+      if (r === 'unsure') {
+        if (!p.alive()) return; // 再打開這一頁時會重新確認
+        await new Promise((done) => {
+          const timer = setTimeout(done, 10000);
+          window.addEventListener('online', () => (clearTimeout(timer), done()), { once: true });
+        });
+        if (turn !== round) return;
+      } else if (!r.saved) {
+        if (p.alive()) return say(errBox(new Error(`${NOT_SAVED}請再按一次「儲存修改」。`)));
+        return toast(`${NOT_SAVED}內容還留著，請打開「修改召集」再存一次。`, 9000);
+      } else if (!p.alive() && unsaved.has(id) && !co.sameNotice(unsaved.get(id).values, r.next)) { // 等的時候又改了別的才離開：那些還沒存
+        const later = unsaved.get(id);
+        saved(r);
+        unsaved.set(id, { ...later, base: { ...r.next, rev: r.rev } });
+        return toast(`${lateText(r)}後來改的還沒有存，請打開「修改召集」再存一次。`, 9000);
+      } else if (p.alive() && !co.sameNotice(values(), r.next)) {
+        saved(r);
+        dirty = true;
+        base = { ...r.next, rev: r.rev };
+        return say(`<p class="banner note" role="status">${lateText(r)}後來改的還沒有存，請再按一次「儲存修改」。</p>`);
+      } else {
+        saved(r);
+        return go(lateText(r));
+      }
+    }
+  };
+  if (late === 'unsure' && kept) follow();
   $('#noSave').onclick = async (e) => {
     if (sent) return;
     const next = values();
@@ -595,12 +648,20 @@ async function openEditor(p, app) {
     if (showErrors(f, { ...noticeErrors(next), ...leakErrors(next, subjectNames(c)) })) return;
     if (sent) {
       const people = Object.values(notice.approved).reduce((a, b) => a + b, 0);
-      const moved = people > 0 && (next.meetAt !== notice.meetAt || next.meetPlace.trim() !== notice.meetPlace || next.mapUrl !== (notice.mapUrl || ''));
+      const moved = people > 0 && (next.meetAt !== base.meetAt || next.meetPlace.trim() !== base.meetPlace.trim() || next.mapUrl !== (base.mapUrl || ''));
       if (moved && !(await confirmBox(`集合時間或地點改了，會通知已核准的 ${people} 人。要儲存嗎？`, { ok: '儲存並通知' }))) return;
       let r;
-      if (await p.run($('#noSave'), '儲存中…', async () => { r = await co.updateNotice(id, next, { base }); })) {
-        dirty = false;
-        if (r.notified) sentChange.set(id, r.rev);
+      round++;
+      let unsure = false;
+      const ok = await p.run($('#noSave'), '儲存中…', async () => {
+        r = await co.updateNotice(id, next, { base }).catch((err) => {
+          unsure = !!err.unsure;
+          throw err;
+        });
+      });
+      if (unsure) follow();
+      if (ok) {
+        saved(r);
         go(r.notified ? '已儲存，會通知已核准的人' : '已儲存，這次修改不會發通知');
       }
       return;

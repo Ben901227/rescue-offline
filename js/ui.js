@@ -276,11 +276,21 @@ export const restoreBox = (labels) =>
     theirs: '保留目前的內容，其他項目照樣還原',
     mine: '改回舊的內容，蓋掉目前的',
   });
-function keepBox({ title, body, cancel, theirs, mine }) {
+// 出勤：別人也記過同一個人。what 是兩份內容的 HTML；rest：除了衝突的日子，還改了別的
+export const servedConflictBox = (name, what, rest) =>
+  keepBox({
+    title: '別人也記過，要留哪一份？',
+    body: `<b>${esc(name)}</b>的出勤，你記的和別人記的不一樣。`,
+    more: what,
+    cancel: '先不選，回去看',
+    theirs: rest ? '留別人記的，我改的其他日子照存' : '留別人記的',
+    mine: '用我記的，蓋掉別人的',
+  });
+function keepBox({ title, body, more = '', cancel, theirs, mine }) {
   return new Promise((resolve) => {
     const s = sheet(`
       <h2>${title}</h2>
-      <p>${body}</p>
+      <p>${body}</p>${more}
       <div class="stack" style="margin-top:14px">
         <button type="button" class="btn" style="width:100%" data-keep="">${cancel}</button>
         <button type="button" class="btn" style="width:100%" data-keep="theirs">${theirs}</button>

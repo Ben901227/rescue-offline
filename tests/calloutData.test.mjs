@@ -23,7 +23,7 @@ const open = (x = {}) => remote.set('notices/c1', { ...N, status: 'open', approv
 beforeEach(async () => {
   navigator.onLine = true;
   rules.write = null;
-  txn.beforeCommit = null;
+  Object.assign(txn, { beforeCommit: null, beforeRead: null, afterCommit: null });
   await signInAs(null);
   remote.reset();
   resetDb();
@@ -253,4 +253,165 @@ test('改上限時第一梯剛好有人核准：會重讀再存一次，不會�
     remote.read = real;
   }
   assert.deepEqual([hit, cap(), get().rev], [true, 6, 5]);
+});
+
+// ---------- 更新召集時沒收到回覆 ----------
+const ticks = async (n = 30) => { for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r)); };
+const MOVED = { ...N, meetPlace: '虛構車站' };
+// 雲端已經寫好，但回覆一直沒到。回傳讓回覆到達的函式
+const loseReply = () => {
+  let arrive;
+  txn.afterCommit = () => new Promise((r) => { arrive = r; });
+  return () => { txn.afterCommit = null; arrive(); };
+};
+const timeOut = async (t, run) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const got = run().then(() => assert.fail('應該逾時'), (e) => e);
+  await ticks();
+  t.mock.timers.tick(20000);
+  const e = await got;
+  t.mock.timers.reset();
+  return e;
+};
+
+test('更新召集逾時但其實寫好了：說不確定；之後查得到真正的結果', async (t) => {
+  open();
+  const base = get();
+  const arrive = loseReply();
+  const e = await timeOut(t, () => co.updateNotice('c1', MOVED, { base }));
+  assert.equal(e.unsure, true);
+  assert.match(e.message, /還不確定.*通知/);
+  const result = co.updateResult('c1');
+  arrive();
+  const { next, ...r } = await result;
+  assert.deepEqual([r, next.meetPlace], [{ saved: true, notified: true, rev: 5 }, MOVED.meetPlace]);
+  assert.equal(await co.updateResult('c1'), null); // 問過就清掉
+});
+
+test('逾時後再按一次：不重複通知，並照實說已經通知', async (t) => {
+  open();
+  const base = get();
+  const arrive = loseReply();
+  await timeOut(t, () => co.updateNotice('c1', MOVED, { base }));
+  txn.afterCommit = null;
+  assert.deepEqual(await co.updateNotice('c1', MOVED, { base }), { notified: true, rev: 5 });
+  arrive();
+  assert.deepEqual([jobs(), get().rev], [['change~c1~5'], 5]);
+});
+
+test('逾時後又改了別的再按：自己剛存的不算別人改的；沒有另外通知也要說已通知過', async (t) => {
+  open();
+  const base = get();
+  loseReply();
+  await timeOut(t, () => co.updateNotice('c1', MOVED, { base }));
+  txn.afterCommit = null;
+  assert.deepEqual(await co.updateNotice('c1', { ...MOVED, area: '虛構溪谷' }, { base }), { notified: true, rev: 5 });
+  assert.deepEqual(await co.updateNotice('c1', { ...MOVED, area: '虛構溪谷' }), { notified: false });
+  assert.deepEqual(jobs(), ['change~c1~5']);
+});
+
+test('逾時後改成另一個集合地點：會再通知一次新的地點', async (t) => {
+  open();
+  const base = get();
+  loseReply();
+  await timeOut(t, () => co.updateNotice('c1', MOVED, { base }));
+  txn.afterCommit = null;
+  assert.deepEqual(await co.updateNotice('c1', { ...N, meetPlace: '虛構橋頭' }, { base }), { notified: true, rev: 6 });
+  assert.deepEqual([jobs(), get().meetPlace], [['change~c1~5', 'change~c1~6'], '虛構橋頭']);
+});
+
+test('逾時時根本還沒送出：直接說沒有存、沒有通知；晚到的不會再自己寫進去', async (t) => {
+  open();
+  let go;
+  txn.beforeRead = () => new Promise((r) => { go = r; });
+  const e = await timeOut(t, () => co.updateNotice('c1', MOVED, { base: get() }));
+  assert.ok(!e.unsure);
+  assert.match(e.message, /沒有/);
+  txn.beforeRead = null;
+  go();
+  await ticks();
+  assert.deepEqual([get().rev, jobs()], [4, []]);
+  assert.equal(await co.updateResult('c1'), null);
+});
+
+test('逾時，結果真的沒有寫進去：查得出來，再按一次才寫', async (t) => {
+  open();
+  let refuse;
+  txn.beforeCommit = () => new Promise((_, no) => { refuse = () => no(Object.assign(new Error('x'), { code: 'unavailable' })); });
+  const e = await timeOut(t, () => co.updateNotice('c1', MOVED, { base: get() }));
+  assert.equal(e.unsure, true);
+  const result = co.updateResult('c1');
+  refuse();
+  assert.deepEqual(await result, { saved: false, notified: false });
+  txn.beforeCommit = null;
+  assert.deepEqual(await co.updateNotice('c1', MOVED), { notified: true, rev: 5 });
+});
+
+test('套件自己重做一次（第一次其實有寫進去）：不能說成沒有通知', async () => {
+  open();
+  txn.afterCommit = (i) => {
+    if (i === 0) throw Object.assign(new Error('retry'), { retry: true });
+  };
+  assert.deepEqual(await co.updateNotice('c1', MOVED), { notified: true, rev: 5 });
+  assert.deepEqual(jobs(), ['change~c1~5']);
+});
+
+test('雲端回覆連不上，但送出去過：也是不確定；別人發的通知不能算成自己的', async () => {
+  open();
+  txn.afterCommit = () => { throw Object.assign(new Error('x'), { code: 'unavailable' }); };
+  const e = await co.updateNotice('c1', MOVED).catch((x) => x);
+  assert.equal(e.unsure, true);
+  remote.set('pushJobs/change~c1~5', { ...remote.get('pushJobs/change~c1~5'), by: 'other@example.com' });
+  assert.deepEqual(await co.updateResult('c1'), { saved: false, notified: false });
+});
+
+test('只改不通知的欄位時逾時：結果是已儲存、沒有通知', async (t) => {
+  open();
+  loseReply();
+  await timeOut(t, () => co.updateNotice('c1', { ...N, area: '虛構溪谷' }));
+  txn.afterCommit = null;
+  assert.deepEqual((({ next, ...r }) => r)(await co.updateResult('c1', { wait: 0 })), { saved: true, notified: false, rev: 5 });
+});
+
+test('讀不到雲端時還是不確定，之後可以再問', async (t) => {
+  open();
+  const arrive = loseReply();
+  await timeOut(t, () => co.updateNotice('c1', MOVED));
+  arrive();
+  const { read } = remote;
+  remote.read = async () => { throw Object.assign(new Error('x'), { code: 'unavailable' }); };
+  await assert.rejects(co.updateResult('c1'), { unsure: true });
+  remote.read = read;
+  assert.deepEqual((({ next, ...r }) => r)(await co.updateResult('c1')), { saved: true, notified: true, rev: 5 });
+});
+
+const lost = () => (txn.afterCommit = () => { throw Object.assign(new Error('x'), { code: 'unavailable' }); });
+
+test('不確定有沒有存好時又改回原本的：要真的改回去，並再通知一次', async () => {
+  for (const [change, notified] of [[{ meetPlace: '虛構車站' }, true], [{ area: '虛構溪谷' }, false]]) {
+    open();
+    const base = get();
+    lost();
+    await assert.rejects(co.updateNotice('c1', { ...N, ...change }, { base }), { unsure: true });
+    txn.afterCommit = null;
+    const r = await co.updateNotice('c1', N, { base });
+    const [k] = Object.keys(change);
+    assert.deepEqual([get()[k], r.notified], [N[k], notified], k);
+  }
+});
+
+test('第一次其實有存好，第二次連不上：仍然說不確定，之後查得到第一次的結果', async () => {
+  open();
+  const base = get();
+  lost();
+  await assert.rejects(co.updateNotice('c1', { ...N, meetPlace: '虛構車站' }, { base }), { unsure: true });
+  txn.afterCommit = null;
+  txn.beforeRead = () => { throw Object.assign(new Error('x'), { code: 'unavailable' }); };
+  await assert.rejects(co.updateNotice('c1', { ...N, meetPlace: '虛構車站', area: '虛構溪谷' }, { base }), { unsure: true });
+  navigator.onLine = false;
+  await assert.rejects(co.updateNotice('c1', { ...N, meetPlace: '虛構車站', area: '虛構溪谷' }, { base }), { unsure: true });
+  navigator.onLine = true;
+  txn.beforeRead = null;
+  const r = await co.updateResult('c1');
+  assert.deepEqual([r.saved, r.notified, r.next.area, r.next.meetPlace], [true, true, N.area, '虛構車站']);
 });

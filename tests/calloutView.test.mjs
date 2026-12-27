@@ -1,7 +1,7 @@
 // 召集畫面的判斷與文字（js/lib/calloutView.js）。人物與案件都是虛構的
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { boardNotices, daysText, leakErrors, newNotice, extraDates, reviewGroups, joinBlock, signupState } from '../js/lib/calloutView.js';
+import { boardNotices, daysText, leakErrors, newNotice, extraDates, reviewGroups, joinBlock, signupState, hasRequest, canSwap } from '../js/lib/calloutView.js';
 
 const D = ['2030-01-05', '2030-01-06', '2030-01-07'];
 const notice = { title: '示範山', status: 'open', drill: false, startDate: D[0], endDate: D[2], groups: { field: { need: 1, note: '' }, support: { need: 1, note: '準備餐點' }, drone: { need: 0, note: '' } }, approved: { field: 1, support: 0, drone: 0 } };
@@ -145,4 +145,45 @@ test('再開一梯：帶入上一梯，日期接在後面、天數相同；過�
   const two = { 'c1.2': { group: 'support', dates: ['2030-02-02'] }, c1: { group: 'field', dates: ['2030-01-30'] } };
   assert.deepEqual(teamTexts(two), ['第一梯：現場・1/30（三）', '第二梯：後勤・2/2（六）']);
   assert.deepEqual(teamTexts(two, 'c1.2'), ['第一梯：現場・1/30（三）']);
+});
+
+test('已核准的後勤申請換組：狀態仍是已核准的後勤，說明還在等；審核名單排在前面', () => {
+  const swap = { group: 'support', status: 'approved', approvedDates: D, wantGroup: 'field' };
+  const st = signupState(s('p1', swap), notice);
+  assert.equal(st.label, '已核准');
+  assert.match(st.text, /可以出勤.*想換到現場.*核准前仍是後勤/);
+  assert.equal(hasRequest(s('p1', swap)), true);
+  assert.equal(hasRequest(s('p1', { ...swap, wantGroup: undefined })), false);
+  assert.equal(hasRequest(s('p1', { status: 'approved', approvedDates: [D[0]] })), true);
+  const list = [s('p1', { group: 'support', status: 'approved', approvedDates: D, name: '一' }), s('p2', { ...swap, name: '二' })];
+  assert.deepEqual(reviewGroups(list, notice).groups.find((g) => g.group === 'support').approved.map((x) => x.id), ['p2', 'p1']);
+});
+
+test('能不能申請換組：只有已核准的後勤，而且這次有需要現場或空拍', () => {
+  const sup = s('p1', { group: 'support', status: 'approved', approvedDates: D });
+  assert.equal(canSwap(sup, notice), true);
+  assert.equal(canSwap(sup, { ...notice, groups: { support: { need: 1 } } }), false);
+  assert.equal(canSwap(s('p1', { status: 'approved', approvedDates: D }), notice), false);
+  assert.equal(canSwap(s('p1', { group: 'support' }), notice), false);
+});
+
+test('已核准的人，修改還在手機時要說原本的核准不受影響', () => {
+  assert.match(signupState(s('p1', { status: 'approved', approvedDates: D }), notice, { at: 'x' }).text, /原本核准的不變/);
+});
+
+test('第幾梯自動帶入：新召集和空白的草稿帶入順序；填過的、已發送的不動', async () => {
+  const { withBatch } = await import('../js/lib/calloutView.js');
+  const c = { id: 'c1', meta: { name: '示範山' } };
+  assert.equal(newNotice(c, D[0]).batch, '第一梯');
+  assert.deepEqual(['c1', 'c1.2', 'c1.3'].map((id) => withBatch({ id, status: 'draft', batch: ' ' }).batch), ['第一梯', '第二梯', '第三梯']);
+  assert.equal(withBatch({ id: 'c1', status: 'draft', batch: '先遣' }).batch, '先遣');
+  for (const status of ['open', 'ended']) assert.equal(withBatch({ id: 'c1', status, batch: '' }).batch, ''); // 補了會被當成有修改
+  // 案名已經寫了第一梯，就不再帶一次，通知才不會重複
+  assert.equal(newNotice({ ...c, meta: { name: '示範山第一梯' } }, D[0]).batch, '');
+});
+
+test('申請換組後名額被改成 0：仍然可以改回後勤', () => {
+  const n = { groups: { field: { need: 0 }, support: { need: 1 }, drone: { need: 0 } }, approved: {} };
+  assert.equal(canSwap({ status: 'approved', group: 'support', wantGroup: 'field' }, n), true);
+  assert.equal(canSwap({ status: 'approved', group: 'support' }, n), false);
 });

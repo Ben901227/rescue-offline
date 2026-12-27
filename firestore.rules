@@ -442,13 +442,13 @@ service cloud.firestore {
       function changed(d) { return d.diff(resource.data).affectedKeys(); }
       function okSignup(d) {
         return d.keys().hasOnly(['personId', 'name', 'group', 'dates', 'approvedDates', 'signedDates', 'status', 'signSeq', 'submitId', 'kind',
-            'reason', 'cancelReason', 'at', 'updatedAt', 'by'])
+            'reason', 'cancelReason', 'wantGroup', 'at', 'updatedAt', 'by'])
           && d.personId == pid() && stamped(d) && text(d.name, 1, 60) && text(d.submitId, 1, 60)
           && d.group in ['field', 'support', 'drone'];
       }
       // 第一次報名，或取消、移除後再報一次：從等待審核重新開始
       function fresh(d) {
-        return okSignup(d) && d.status == 'pending' && d.approvedDates == [] && d.at == request.time && !('cancelReason' in d)
+        return okSignup(d) && d.status == 'pending' && d.approvedDates == [] && d.at == request.time && !d.keys().hasAny(['cancelReason', 'wantGroup'])
           && (resource == null ? d.signSeq is int && d.signSeq >= 1 // 案件刪除後從備份還原，舊簽名還在，要從沒用過的號碼開始
             : resource.data.status in ['cancelled', 'removed'] && !changed(d).hasAny(['personId']) && d.signSeq == resource.data.signSeq + 1);
       }
@@ -460,7 +460,9 @@ service cloud.firestore {
           && existsAfter(/databases/$(database)/documents/signatureImages/$(id));
       }
       // 後勤不投保，不用保險資料也不用簽名；畫面用的同一套規定在 js/lib/callout.js 的 needsCover
-      function covered(d) { return d.group != 'support'; }
+      // wantGroup 是已核准的後勤想換去的組，核准前 group 還是後勤，名單和人數都不變
+      function wanted(d) { return d.get('wantGroup', d.group); }
+      function covered(d) { return wanted(d) != 'support'; }
       // 新的報名或新的日期：要投保的一起附上簽名；後勤沒有簽名，這裡只查日期存在、不重複，
       // 順序等核准時由名單那份檢查（team），在這裡逐一比會超過運算上限
       function proven(d, onBehalf) { return covered(d) ? insured() && signed(d, onBehalf) : d.signedDates == [] && plainDays(d.dates); }
@@ -476,19 +478,21 @@ service cloud.firestore {
       function mayJoin(d) {
         let n = get(noticeDoc(trip())).data;
         return isMe(pid()) && (me().role in ['admin', 'staff'] || (me().role == 'member' && request.time < me().validUntil))
-          && n.status == 'open' && get(caseDoc(caseId)).data.get('closedAtMs', null) == null && n.audience.hasAny(['all', pid()]) && n.groups[d.group].need > 0 && inPeriod(d, n) && fullTrip(d, n)
+          && n.status == 'open' && get(caseDoc(caseId)).data.get('closedAtMs', null) == null && n.audience.hasAny(['all', pid()]) && n.groups[wanted(d)].need > 0 && inPeriod(d, n) && fullTrip(d, n)
           && (!covered(d) || insured()) && reachable(getAfter(privatePath(pid())).data) && existsAfter(contactPath(caseId, pid()));
       }
       function selfJoin(d) {
         return mayJoin(d) && fresh(d) && d.kind == 'self' && !('reason' in d) && proven(d, false)
           && d.name == get(/databases/$(database)/documents/people/$(pid())).data.name;
       }
-      // 改日期：增加要重新簽，減少不用。後勤換到要投保的組，沒簽過的日期也要簽。已核准的維持核准，新日期等帶隊官再核准；核准過的日期與組別自己不能改
+      // 改日期：增加要重新簽，減少不用。後勤換到要投保的組，沒簽過的日期也要簽。已核准的維持核准，新日期等帶隊官再核准；核准過的日期與組別自己不能改；
+      // 後勤可以申請換到要投保的組，第一次申請一定要重新簽名（不管以前簽過沒有）
       function selfEdit(d, b) {
         return b.status in ['pending', 'approved'] && okSignup(d) && mayJoin(d)
-          && changed(d).hasOnly(['group', 'dates', 'signedDates', 'signSeq', 'submitId', 'updatedAt', 'by'])
+          && changed(d).hasOnly(['group', 'wantGroup', 'dates', 'signedDates', 'signSeq', 'submitId', 'updatedAt', 'by'])
+          && (!('wantGroup' in d) || (b.status == 'approved' && b.group == 'support' && d.wantGroup in ['field', 'drone']))
           && (b.status == 'pending' || (d.group == b.group && d.dates.hasAll(b.approvedDates)))
-          && (d.signSeq == b.signSeq ? d.signedDates == b.signedDates && fewer(d, b) && (!covered(d) || b.signedDates.hasAll(d.dates))
+          && (d.signSeq == b.signSeq ? (!('wantGroup' in d) || 'wantGroup' in b) && d.signedDates == b.signedDates && fewer(d, b) && (!covered(d) || b.signedDates.hasAll(d.dates))
             : d.signSeq == b.signSeq + 1 && proven(d, false));
       }
 
@@ -540,11 +544,11 @@ service cloud.firestore {
       function fewer(d, b) {
         return d.dates is list && d.dates.size() > 0 && b.dates.hasAll(d.dates) && d.dates.toSet().size() == d.dates.size();
       }
-      // 核准、換組、核准新日期。日期只能從本人報名的裡面挑；要投保的組還要簽過名
+      // 核准、換組、核准新日期。日期只能從本人報名的裡面挑；要投保的組還要簽過名。審過之後換組的申請要清掉
       function approves(d, b) {
         return (b.status == 'approved' ? leads(caseId) : b.status == 'pending' && mayAddPeople(caseId)) && stamped(d)
-          && changed(d).hasOnly(['status', 'group', 'dates', 'approvedDates', 'updatedAt', 'by'])
-          && d.status == 'approved' && d.group in ['field', 'support', 'drone']
+          && changed(d).hasOnly(['status', 'group', 'wantGroup', 'dates', 'approvedDates', 'updatedAt', 'by'])
+          && !('wantGroup' in d) && d.status == 'approved' && d.group in ['field', 'support', 'drone']
           && fewer(d, b) && d.dates.hasAll(d.approvedDates) && d.approvedDates.size() > 0
           && getAfter(teamPath(caseId, pid())).data.trips[trip()] == {'group': d.group, 'dates': d.approvedDates}
           && (!covered(d) || (insured() && b.signedDates.hasAll(d.dates)))
@@ -554,9 +558,9 @@ service cloud.firestore {
           && (b.status == 'pending' ? counted(d.group, 1)
             : b.group == d.group ? counted(d.group, 0) : counted(d.group, 1) && counted(b.group, -1));
       }
-      // 不同意新增的日期：縮回去，已核准的不受影響
+      // 不同意新增的日期或換組：縮回去，已核准的不受影響
       function trims(d, b) {
-        return leads(caseId) && b.status in ['pending', 'approved'] && stamped(d) && changed(d).hasOnly(['dates', 'updatedAt', 'by'])
+        return leads(caseId) && b.status in ['pending', 'approved'] && stamped(d) && changed(d).hasOnly(['dates', 'wantGroup', 'updatedAt', 'by']) && !('wantGroup' in d)
           && fewer(d, b) && d.dates.hasAll(b.approvedDates);
       }
       // 移除：案件權限一起收回；已經有實際出勤的人可以保留
@@ -653,7 +657,8 @@ service cloud.firestore {
       allow create, update: if (isStaff() || (isMe(pid) && filled(request.resource.data))) && !isGuest(pid) && active(request.resource.data)
         && copied(request.resource.data, getAfter(privatePath(pid)).data);
       allow create, update: if isGuest(pid) && leads(caseId) && active(request.resource.data) && okGuestContact(request.resource.data);
-      allow delete: if isAdmin() || ((isMe(pid) || leads(caseId)) && !existsAfter(teamPath(caseId, pid)) && !active(resource.data));
+      // 一個案件一份、每一梯共用。規則查不到這個人還報了哪幾梯，所以取消報名時留著，刪案件時才由管理員清掉
+      allow delete: if isAdmin();
     }
 
     // 補貼單價：發送召集時由幹部從設定抄一份，之後調整設定不影響舊案件。一般隊員與記錄人看不到

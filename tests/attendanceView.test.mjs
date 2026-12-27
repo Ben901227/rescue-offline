@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import './fixtures/cloudEnv.mjs';
 import './fixtures/peopleFirebase.mjs';
-const { cardHtml, historyHtml, summaryHtml, dayColumns, ready, overlay } = await import('../js/views/attendance.js');
+const { cardHtml, historyHtml, summaryHtml, dayColumns, ready, overlay, clashText } = await import('../js/views/attendance.js');
 
 const D1 = '2026-11-01';
 const row = (x = {}) => ({ id: 'p1', name: '虛構一', plan: { [D1]: 'field' }, status: 'approved', guest: false, recorded: true, actual: { [D1]: 'field' }, was: { [D1]: 'field' }, days: 1, points: 2, state: 'open', pending: false, ...x });
@@ -74,4 +74,20 @@ test('合計不含還沒儲存的人；要重算的不說成還沒核定', () =>
 
 test('補貼讀不到時說讀不到，不說沒連上網路', () => {
   assert.match(text(cardHtml(row(), { ...lead, money: false, moneyError: true })), /補貼暫時讀不到/);
+});
+
+test('別人也記過：只能選要留哪一份，不能改、不能儲存、不能核定；兩份內容都寫出來', () => {
+  const r = row({ clash: true, pending: true });
+  const html = cardHtml(r, lead);
+  assert.match(text(html), /別人也記過.*還沒存進去.*選擇要留哪一份/);
+  assert.match(html, /<select[^>]*disabled/);
+  assert.doesNotMatch(html, /data-save|data-final/);
+  assert.equal(ready({ ...r, pending: false }, lead), false);
+  assert.doesNotMatch(summaryHtml([row({ clash: true, recorded: false })], lead), /attSaveAll/);
+  assert.match(text(clashText({ dates: [D1, '2026-11-02'], mine: { [D1]: 'field' }, theirs: { '2026-11-02': 'support' } })), /你記的 11\/1（日）現場 、 11\/2（一）沒到 別人記的 11\/1（日）沒到 、 11\/2（一）後勤/);
+});
+
+test('離線記的沒有存進去：寫出原因，可以按知道了', () => {
+  assert.match(text(cardHtml(row({ failed: "x", error: "x", lost: { [D1]: "field", "2026-11-02": null } }), lead)), /^(?!.*x.*x).*你記的是：11\/1（日）現場、11\/2（一）沒到/);
+  assert.match(cardHtml(row({ failed: '沒有權限<b>' }), lead), /沒有權限&lt;b&gt;.*data-drop/);
 });

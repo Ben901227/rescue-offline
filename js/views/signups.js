@@ -6,7 +6,7 @@ import { listPeople, getPerson } from '../people.js';
 import { pendingSignups, dropSignup } from '../insurance.js';
 import * as co from '../callout.js';
 import { caseOf, tripName, needsCover, GROUPS, dateRange, seat, signupErrors } from '../lib/callout.js';
-import { daysText, teamTexts, reviewGroups, extraDates, isActive } from '../lib/calloutView.js';
+import { daysText, teamTexts, reviewGroups, extraDates, hasRequest, isActive } from '../lib/calloutView.js';
 import { cohortText, contactErrors, peopleRows, todayTW } from '../lib/roster.js';
 import { isClosed, isArchived } from '../lib/caseAccess.js';
 import { askSignature, askInsurance } from './insurance.js';
@@ -43,6 +43,7 @@ function open(p, app) {
     const extra = extraDates(s);
     return `<li class="review"><p><b>${esc(s.name)}</b> ${cohortOf(s.id) === undefined ? '' : `<span class="muted small">${esc(cohortText(cohortOf(s.id)))}</span>`} ${KIND[s.kind] ? chip(KIND[s.kind]) : ''}</p>
       <dl class="kv"><dt>${s.status === 'approved' ? '已核准' : '出勤日期'}</dt><dd>${daysText(s.status === 'approved' ? s.approvedDates : s.dates)}</dd>
+        ${s.wantGroup && s.status === 'approved' ? `<dt>想換到</dt><dd><b>${GROUPS[s.wantGroup]}</b> ${chip('等待審核', 'warn')}</dd>` : ''}
         ${extra.length ? `<dt>想增加</dt><dd><b>${daysText(extra)}</b> ${chip('等待審核', 'warn')}</dd>` : ''}
         ${elsewhere(s.id).length ? `<dt>別梯已核准</dt><dd>${elsewhere(s.id).map(esc).join('<br>')}</dd>` : ''}
         <dt>報名時間</dt><dd>${timeText(s.at)}</dd>
@@ -50,6 +51,7 @@ function open(p, app) {
         ${expiry ? `<dt>到期日</dt><dd>${expiry}</dd>` : ''}${s.reason ? `<dt>${s.kind === 'guest' ? '加入原因' : '備註'}</dt><dd>${esc(s.reason)}</dd>` : ''}</dl>
       <div class="btn-row">${buttons}</div></li>`;
   }
+  const asksFor = (s) => [s.wantGroup && '換組', extraDates(s).length && '新日期'].filter(Boolean).join('和');
   const btn = (act, s, text, cls = '') => `<button type="button" class="btn small ${cls}" id="${act}-${esc(s.id)}" data-act="${act}" data-id="${esc(s.id)}" data-net aria-label="${text}：${esc(s.name)}">${text}</button>`;
 
   function html() {
@@ -67,7 +69,7 @@ function open(p, app) {
       ${d.queue.length ? `<section class="card" role="status"><h2>還在這支手機的加入</h2><ul class="acl-list">${d.queue.map((q) => `<li><span class="acl-name"><b>${esc(q.name || d.roster.find((x) => x.id === q.personId)?.name || '隊員')}</b><br><span class="small">${q.error ? `${esc(q.error)}${/保險/.test(q.error) && !q.personId.startsWith('guest-') ? `。${co.WHO_FILLS}填好後要重新加入、重新簽名。` : ''}` : '尚未送達，連上網路後自動送出。送達後還要核准。'}</span></span><button type="button" class="btn small" data-act="drop" data-id="${esc(q.personId)}">${q.error ? '知道了' : '不送了'}</button></li>`).join('')}</ul></section>` : ''}
       ${groups.map((g) => `<section class="card"><h2>${GROUPS[g.group]}</h2><p class="small">${seatText(n, g.group)}</p>
         ${g.waiting.length ? `<h3 class="review-head">${g.full ? '候補' : '等待審核'}（${g.waiting.length} 人）</h3><ul class="review-list">${g.waiting.map((s) => person(s, `${live && !closed ? btn('approve', s, '核准…', 'primary') : ''}${closed ? '' : btn('remove', s, '不採用', 'danger')}`)).join('')}</ul>` : ''}
-        ${g.approved.length ? `<h3 class="review-head">已核准（${g.approved.length} 人）</h3><ul class="review-list">${g.approved.map((s) => person(s, closed ? '' : `${live ? extraDates(s).length ? `${btn('approve', s, '審核新日期…', 'primary')}${btn('decline', s, '不同意新日期')}` : btn('approve', s, '改組別或日期…') : ''}${btn('remove', s, '移除', 'danger')}`)).join('')}</ul>` : ''}
+        ${g.approved.length ? `<h3 class="review-head">已核准（${g.approved.length} 人）</h3><ul class="review-list">${g.approved.map((s) => person(s, closed ? '' : `${live ? hasRequest(s) ? `${btn('approve', s, `審核${asksFor(s)}…`, 'primary')}${btn('decline', s, `不同意${asksFor(s)}`)}` : btn('approve', s, '改組別或日期…') : ''}${btn('remove', s, '移除', 'danger')}`)).join('')}</ul>` : ''}
         ${g.waiting.length || g.approved.length ? '' : '<p class="muted" style="margin-top:8px">還沒有人報名</p>'}</section>`).join('')}
       <p class="muted small">名單依報名時間排列，只是方便查看，由帶隊官決定要核准誰。</p>
       <div class="form-msg" aria-live="polite"></div>
@@ -81,8 +83,10 @@ function open(p, app) {
   function review(s) {
     const n = d.notice;
     const wasIn = s.status === 'approved';
+    const options = groupsOf(n, s.group);
+    const wants = wasIn && options.some((x) => x.g === s.wantGroup) ? s.wantGroup : s.group; // 申請後名額改成 0 的組不列
     const el = sheet(`<h2>${wasIn ? '改' : '核准'} ${esc(s.name)}</h2><form novalidate>
-        ${groupField(groupsOf(n, s.group), s.group)}${datesField(s.dates, s.dates, { label: '核准的日期', hint: '只能從本人報名的日期挑。沒有勾的日期會拿掉' })}
+        ${groupField(options, wants)}${datesField(s.dates, s.dates, { label: '核准的日期', hint: '只能從本人報名的日期挑。沒有勾的日期會拿掉' })}
         <p class="banner note" id="rvOver" role="status" hidden></p><div class="form-msg" aria-live="polite"></div>
         <div class="btn-row" style="margin-top:14px"><button type="submit" class="btn primary" data-net>${wasIn ? '儲存' : '核准'}</button><button type="button" class="btn" data-back>返回</button></div></form>`);
     const f = el.querySelector('form');
@@ -242,8 +246,8 @@ function open(p, app) {
     if (!s) return;
     if (act === 'approve') return review(s);
     if (act === 'decline') {
-      if (!(await confirmBox(`不同意 ${s.name} 增加 ${daysText(extraDates(s))}？原本核准的日期不受影響。`, { ok: '不同意' }))) return;
-      if (await p.run(document.getElementById(b.id), '處理中…', () => co.declineDates(id, s.id))) toast('已退回新增的日期');
+      if (!(await confirmBox(`不同意 ${s.name} ${[s.wantGroup && `換到${GROUPS[s.wantGroup]}`, extraDates(s).length && `增加 ${daysText(extraDates(s))}`].filter(Boolean).join('、')}？原本核准的${GROUPS[s.group]}和日期不受影響。`, { ok: '不同意' }))) return;
+      if (await p.run(document.getElementById(b.id), '處理中…', () => co.declineDates(id, s.id))) toast(`已退回，${s.name}維持原本核准的內容`);
       return draw();
     }
     const pending = s.status === 'pending';

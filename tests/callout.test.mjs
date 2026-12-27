@@ -239,3 +239,12 @@ test('梯次編號：第一梯就是案件編號，報名的編號跟著梯次',
   assert.deepEqual(['c1', 'c1.2', 'c1.3', 'c1.12', 'c1.22'].map((id) => tripName({ id })), ['第一梯', '第二梯', '第三梯', '第十二梯', '第二十二梯']);
   assert.equal(tripName({ id: 'c1.2', batch: ' 支援梯 ' }), '支援梯');
 });
+
+test('已核准的後勤要換到現場或空拍，一定要重新簽名；申請中只改組別就不用再簽', () => {
+  const D1 = ['2030-01-01'];
+  const prev = { status: 'approved', group: 'support', dates: D1, approvedDates: D1, signedDates: D1 };
+  assert.equal(needsNewSignature(prev, D1, 'field'), true);
+  assert.equal(needsNewSignature(prev, D1, 'support'), false);
+  assert.equal(needsNewSignature({ ...prev, wantGroup: 'field' }, D1, 'drone'), false);
+  assert.equal(needsNewSignature({ ...prev, wantGroup: 'field', signedDates: [] }, D1, 'field'), true);
+});

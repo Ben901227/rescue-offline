@@ -13,11 +13,11 @@ import { submitSignup, isInsured } from './insurance.js';
 import { pokeBackend } from './backend.js';
 import { contactErrors, todayTW } from './lib/roster.js';
 import { caseOf, tripNo, signupId, tripField, needsCover, GROUPS, infoOf, mapUrlOf, noticeErrors, canSelfCancel, seat } from './lib/callout.js';
-import { extraDates, isActive } from './lib/calloutView.js';
+import { hasRequest, isActive } from './lib/calloutView.js';
 import { buildRev } from './lib/caseHistory.js';
 import { sameValue } from './lib/caseDiff.js';
 import { encode } from './lib/fsCodec.js';
-import { doc, collection, query, where, onSnapshot, runTransaction, increment, serverTimestamp, getDoc, getDocs, getDocFromServer, getDocsFromServer } from '../vendor/firebase/firebase.js';
+import { doc, collection, query, where, onSnapshot, runTransaction, increment, deleteField, serverTimestamp, getDoc, getDocs, getDocFromServer, getDocsFromServer } from '../vendor/firebase/firebase.js';
 
 const WAIT = 20000;
 const TRIES = 4; // 別人搶先寫入時最多重做幾次
@@ -96,18 +96,30 @@ export function newPushJob(type, { trip, personId, signSeq, rev }) {
 const DENIED = '沒有權限，沒有存進去。你的身分或這個案件可能剛有變動，請重新打開這一頁再試。';
 // 做一次交易。body({ tx, notice, read, job })：read(路徑) 讀一份，沒有是 null；要全部讀完才能寫
 // blind：不讀召集（效期已過的人讀不到，但能取消自己的報名），這時 notice 是 null
+// 送出去了但沒收到回覆，丟出的錯誤帶 unsure: true；settled 等到這次交易有結果為止（不管成功或失敗）
+const UNSURE = '訊號太弱，不確定有沒有完成。請等一下重新打開這一頁確認。';
 async function change(trip, what, body, { denied = DENIED, blind = false } = {}) {
   if (!state.user) throw fail('請先登入');
   if (!navigator.onLine) throw fail('目前離線，沒有送出。連上網路後再按一次。', 'offline');
   for (let turn = 1; ; turn++) {
     const revs = new Map(); // 這次讀到的每一份召集：改補貼上限時會同時動到第一梯
     let timer;
+    let wrote = false; // 有沒有送出過寫入
+    let expired = false; // 已經告訴使用者逾時：還沒送出的就不要再送，免得晚一點自己寫進去
+    const giveUp = () => {
+      if (expired) throw fail('已經逾時', 'timeout');
+    };
     const late = new Promise((_, no) => {
-      timer = setTimeout(() => no(fail('訊號太弱，不確定有沒有完成。請等一下重新打開這一頁確認。', 'timeout')), WAIT);
+      timer = setTimeout(() => {
+        expired = true;
+        no(wrote ? unsure('timeout') : fail('訊號太弱，沒有完成。請到訊號好的地方再按一次。', 'timeout'));
+      }, WAIT);
     });
+    const unsure = (code) => Object.assign(fail(UNSURE, code), { unsure: true, settled: run.then(() => {}, () => {}) });
     const run = runTransaction(fs, async (tx) => {
       const read = async (...path) => {
         const d = await tx.get(at(...path));
+        giveUp();
         const data = d.exists() ? d.data() : null;
         if (path[0] === 'notices') revs.set(path[1], data?.rev ?? null);
         return data;
@@ -117,7 +129,10 @@ async function change(trip, what, body, { denied = DENIED, blind = false } = {})
         const j = newPushJob(type, { trip, ...x });
         tx.set(at('pushJobs', j.id), j.data);
       };
-      return body({ tx, notice, read, job });
+      const out = await body({ tx, notice, read, job });
+      giveUp();
+      wrote = true;
+      return out;
     });
     run.catch(() => {}); // 逾時之後才失敗的，不要變成沒人處理的錯誤
     try {
@@ -136,6 +151,7 @@ async function change(trip, what, body, { denied = DENIED, blind = false } = {})
       }
       log.warn('召集', `${what}沒有成功`, e.code || e.name);
       if (e.code === 'permission-denied') throw fail(denied, e.code);
+      if (wrote && ['unavailable', 'deadline-exceeded'].includes(e.code)) throw unsure(e.code);
       if (['unavailable', 'aborted', 'failed-precondition', 'deadline-exceeded'].includes(e.code)) throw fail('雲端忙線或連不上，沒有完成。請稍後再按一次。', e.code);
       throw e;
     } finally {
@@ -154,17 +170,20 @@ const pickNotice = (n) => ({
   leaderNames: (n.leaderNames || []).map(line).filter(Boolean),
   whole: !!n.whole, drill: !!n.drill, audience: n.drill ? [...new Set(n.audience || [])].filter((x) => x !== 'all') : ['all'],
 });
+export const sameNotice = (a, b) => sameValue(pickNotice(a), pickNotice(b));
 // 草稿可以沒填完，但填了的不能太長或格式不對
 function draftError(n) {
   const errors = noticeErrors(n);
   return ['title', 'batch', 'info', 'area', 'meetPlace', 'mapUrl'].map((k) => n[k] && errors[k]).find(Boolean) || (n.drill && errors.audience) || (/^(名額|工作)/.test(errors.groups || '') && errors.groups) || (n.capDays !== null && errors.capDays) || '';
 }
 const clashText = (keys) => `別人剛改過：${keys.map((k) => LABEL[k]).join('、')}。沒有儲存，請重新打開這一頁再改。`;
-// 這次改的欄位疊到雲端最新的上面。base 是打開表單時的內容；別人也改了同一欄就先擋下
-function changedFrom(latest, next, base) {
+// 這次改的欄位疊到雲端最新的上面。base 是打開表單時的內容；別人也改了同一欄就先擋下。
+// own：自己先前送出、當時沒收到回覆的內容。雲端現在和它一樣，就是自己改的，不算別人
+function changedFrom(latest, next, base, own = []) {
   const [now, was] = [pickNotice(latest), pickNotice(base || latest)];
-  const keys = Object.keys(next).filter((k) => !sameValue(next[k], was[k]) && !sameValue(next[k], now[k]));
-  const clash = keys.filter((k) => !sameValue(now[k], was[k]));
+  const ours = (k) => !sameValue(now[k], was[k]) && own.some((o) => sameValue(o[k], now[k]));
+  const keys = Object.keys(next).filter((k) => !sameValue(next[k], now[k]) && (!sameValue(next[k], was[k]) || ours(k))); // 自己剛改的又改回來，也是這次的修改
+  const clash = keys.filter((k) => !sameValue(now[k], was[k]) && !ours(k));
   if (clash.length) throw fail(clashText(clash), 'clash');
   return Object.fromEntries(keys.map((k) => [k, next[k]]));
 }
@@ -242,12 +261,70 @@ export async function sendCallout(trip, { seen = null } = {}) {
 }
 
 // 修改已經發送的召集。集合時間或地點變了，而且有人已核准，才通知他們。通知對象與演練發送後不能改
+// 送出去但沒收到回覆時丟出 unsure；之後用 updateResult 查，或再按一次（不會重複通知）
 export async function updateNotice(trip, input, { base = null } = {}) {
-  return change(trip, '修改召集', async ({ tx, notice, read, job }) => {
+  const next = pickNotice(input);
+  const kept = sentOut.get(trip);
+  const mine = kept?.by === email() ? kept : { by: email(), tries: [], settled: null };
+  sentOut.set(trip, mine);
+  let out;
+  try {
+    out = await writeUpdate(trip, next, base, mine.tries);
+    // 內容已經是這樣，或只多改了別的：先前沒收到回覆的那次可能已經通知了，要照實說
+    if (!out.notified && mine.tries.some((x) => x.notified && x.rev !== out.rev)) out = { ...out, ...(await landed(trip, mine.tries.filter((x) => x.notified))) };
+  } catch (e) {
+    if (!e.unsure && !mine.settled) sentOut.delete(trip);
+    // 這次沒送出去，但上一次還不知道結果：不能說沒有存
+    if (!e.unsure && !(mine.settled && NO_REPLY.includes(e.code))) throw e;
+    mine.settled = Promise.all([mine.settled, e.settled]);
+    throw Object.assign(e, { message: UPDATE_UNSURE, unsure: true });
+  }
+  sentOut.delete(trip);
+  return out.notified ? { notified: true, rev: out.rev } : { notified: false };
+}
+const NO_REPLY = ['offline', 'timeout', 'unavailable', 'aborted', 'failed-precondition', 'deadline-exceeded'];
+export const UPDATE_UNSURE = '訊號太弱，還不確定有沒有存好、有沒有發通知。App 會繼續確認，結果會寫在這裡。再按一次也不會重複通知。';
+// 送出去的召集修改，還沒確定結果的：梯次編號 → { by, tries: [{ rev, notified, diff, next }], settled }
+const sentOut = new Map();
+
+// 送出去的那幾次，有沒有哪一次真的寫進去。要通知的，那一筆待發通知和修改是同一批寫的，有它就是有存好
+async function landed(trip, tries) {
+  try {
+    for (const x of [...tries].reverse()) {
+      if (x.notified) {
+        const job = await getDocFromServer(at('pushJobs', `change~${trip}~${x.rev}`)).catch((e) => {
+          if (e.code === 'permission-denied') return null; // 沒有這一筆時，規則也是拒絕
+          throw e;
+        });
+        if (job?.exists() && job.data().by === email()) return { saved: true, notified: true, rev: x.rev, next: x.next };
+      } else {
+        const now = await getDocFromServer(at('notices', trip));
+        if (now.exists() && now.data().rev >= x.rev && Object.keys(x.diff).every((k) => sameValue(now.data()[k], x.diff[k]))) return { saved: true, notified: false, rev: x.rev, next: x.next };
+      }
+    }
+  } catch {
+    throw Object.assign(fail(UPDATE_UNSURE, 'offline'), { unsure: true });
+  }
+  return { saved: false, notified: false };
+}
+// 上次修改召集沒收到回覆，後來怎麼了。回傳 { saved, notified, rev, next }，rev、next 是那次存好的版本和內容；沒有不確定的是 null；最多等 wait 毫秒，還是不知道就丟出 unsure
+export async function updateResult(trip, { wait = WAIT } = {}) {
+  const mine = sentOut.get(trip);
+  if (mine?.by !== email() || !mine.settled) return null;
+  let timer;
+  const over = await Promise.race([mine.settled.then(() => true), new Promise((done) => { timer = setTimeout(() => done(false), wait); })]);
+  clearTimeout(timer);
+  const r = await landed(trip, mine.tries);
+  if (!r.saved && !over) throw Object.assign(fail(UPDATE_UNSURE, 'timeout'), { unsure: true }); // 還可能晚一點才寫進去
+  if (sentOut.get(trip) === mine) sentOut.delete(trip);
+  return r;
+}
+const writeUpdate = (trip, next, base, tries) =>
+  change(trip, '修改召集', async ({ tx, notice, read, job }) => {
     if (!notice || notice.status === 'draft') throw fail('這次召集還沒有發送，請重新打開這一頁。');
     if (notice.status === 'cancelled') throw fail('這次召集已經取消，不能再改。');
     const main = await firstOf(trip, read);
-    const { drill, audience, ...diff } = changedFrom(withShared(notice, main), pickNotice(input), base);
+    const { drill, audience, ...diff } = changedFrom(withShared(notice, main), next, base, tries.map((x) => x.next));
     if (main) delete diff.category;
     if (!Object.keys(diff).length) return { notified: false };
     const wrong = first(noticeErrors({ ...withShared(notice, main), ...diff }));
@@ -257,9 +334,9 @@ export async function updateNotice(trip, input, { base = null } = {}) {
     tx.update(at('notices', trip), { ...diff, rev, ...stamp() });
     saveCap(tx, trip, main, diff);
     if (notified) job('change', { rev });
-    return notified ? { notified, rev } : { notified };
+    tries.push({ rev, notified, diff, next });
+    return { notified, rev };
   });
-}
 
 export async function cancelCallout(trip, reason) {
   const cancelReason = needReason(reason);
@@ -311,6 +388,9 @@ function changePeople(tx, caseId, theCase, { aclPeople, aclNames }) {
 const seatChange = (tx, trip, notice, pid, delta = {}) =>
   tx.update(at('notices', trip), { ...Object.fromEntries(Object.entries(delta).map(([g, n]) => [`approved.${g}`, increment(n)])), last: pid, rev: notice ? notice.rev + 1 : increment(1), ...stamp() });
 
+// 審過之後，後勤想換組的申請要清掉
+const noWant = (s) => (s.wantGroup ? { wantGroup: deleteField() } : {});
+
 // 核准，或核准之後換組、改日期。dates 是最後核准的日期，只能從本人簽過的裡面挑。
 // seen：畫面上看到的那筆報名，本人之後改過就不核准，新加的日期才不會默默不見。
 // over：這一組核准後超過名額（畫面在送出前先確認，這裡不擋）
@@ -327,19 +407,19 @@ export async function approveSignup(trip, pid, { group, dates, seen = null }) {
     if (!notice || !s || !c) throw fail('找不到這筆報名，請重新打開名單。');
     if (!isActive(s)) throw fail('這筆報名已經取消或移除，沒有核准。');
     if (!['open', 'ended'].includes(notice.status)) throw fail('這次召集已經取消，不能核准。');
-    if (list.some((d) => !s.dates.includes(d)) || (seen && (seen.group !== s.group || !sameValue(seen.dates, s.dates)))) throw fail('這筆報名剛改過組別或日期，沒有核准。請看過新的內容再審核。', 'clash');
-    if (needsCover(group) && list.some((d) => !(s.signedDates || []).includes(d))) throw fail(`${GROUPS[group]}要投保，但 ${s.name} 還沒有為這些日期簽名。請先移除，再重新加入${GROUPS[group]}並當場簽名${s.status === 'pending' && !isGuest(pid) ? '；也可以請本人自己改組別' : ''}。`, 'unsigned');
+    if (list.some((d) => !s.dates.includes(d)) || (seen && (seen.group !== s.group || (seen.wantGroup || null) !== (s.wantGroup || null) || !sameValue(seen.dates, s.dates)))) throw fail('這筆報名剛改過組別或日期，沒有核准。請看過新的內容再審核。', 'clash');
+    if (needsCover(group) && list.some((d) => !(s.signedDates || []).includes(d))) throw fail(`${GROUPS[group]}要投保，但 ${s.name} 還沒有為這些日期簽名。請先移除，再重新加入${GROUPS[group]}並當場簽名${s.status === 'pending' && !isGuest(pid) ? '；也可以請本人自己改組別' : s.status === 'approved' && s.kind !== 'guest' && !needsCover(s.group) ? '；也可以請本人在召集頁按「換組別」' : ''}。`, 'unsigned');
     const team = await read('cases', caseId, 'team', pid);
     const served = await read('cases', caseId, 'served', pid);
     const was = s.status === 'approved' ? s.group : null;
     const delta = was === group ? {} : { [group]: 1, ...(was ? { [was]: -1 } : {}) };
     const now = seat(notice, group);
     const over = now.approved + (delta[group] || 0) > now.need;
-    if (was === group && sameValue(s.approvedDates, list) && sameValue(s.dates, list)) return { over };
+    if (was === group && !s.wantGroup && sameValue(s.approvedDates, list) && sameValue(s.dates, list)) return { over };
     const inCase = (c.aclPeople || []).includes(pid);
     if (c.closedAtMs != null && !isStaff() && (!was || (!inCase && !isGuest(pid)))) throw fail(CLOSED);
 
-    tx.update(signupRef(trip, pid), { status: 'approved', group, dates: list, approvedDates: list, ...stamp() });
+    tx.update(signupRef(trip, pid), { status: 'approved', group, dates: list, approvedDates: list, ...noWant(s), ...stamp() });
     tx.set(at('cases', caseId, 'team', pid), { name: s.name, trips: { ...team?.trips, [trip]: { group, dates: list } }, last: trip });
     if (!served) tx.set(at('cases', caseId, 'served', pid), { name: s.name, actual: {}, ...stamp() }); // 有這一份，記錄人才能記出勤
     seatChange(tx, trip, notice, pid, delta);
@@ -351,12 +431,12 @@ export async function approveSignup(trip, pid, { group, dates, seen = null }) {
   });
 }
 
-// 不同意核准後新增的日期：退回原本核准的，已核准的不受影響
+// 不同意核准後新增的日期或換組：退回原本核准的，已核准的不受影響
 export async function declineDates(trip, pid) {
-  await change(trip, '不同意新增的日期', async ({ tx, notice, read, job }) => {
+  await change(trip, '不同意新增的日期或換組', async ({ tx, notice, read, job }) => {
     const s = await read('cases', caseOf(trip), 'signups', signupId(trip, pid));
-    if (!notice || !s || !extraDates(s).length) return;
-    tx.update(signupRef(trip, pid), { dates: s.approvedDates, ...stamp() });
+    if (!notice || !s || !hasRequest(s)) return;
+    tx.update(signupRef(trip, pid), { dates: s.approvedDates, ...noWant(s), ...stamp() });
     seatChange(tx, trip, notice, pid);
     if (!isGuest(pid)) job('result', { personId: pid, signSeq: s.signSeq, rev: notice.rev + 1 });
   });

@@ -149,3 +149,17 @@ test('第二梯：另外報名、簽名、改日期；帶隊官加入隊員與�
   assert.equal(await send(form('guest-1', { trip, kind: 'guest', name: '虛構志工', reason: '協助', contact: contactOf(), insurance })), 'sent');
   assert.equal((await t.read('insurance/guest-1')).trip, trip);
 });
+
+test('已核准的後勤：申請換到現場、收回、再申請', async () => {
+  await t.put(approvedDocs('p4', { group: 'support' }));
+  await t.put({ 'cases/c1/signups/p4': signupDoc('fresh', 'p4', { group: 'support', status: 'approved', approvedDates: DATES, signedDates: [] }) });
+  await signIn('fresh');
+  const go = async (x = {}) => send(form('p4', { prev: await signupOf('p4'), ...x }));
+  assert.equal(await go(), 'sent');
+  assert.deepEqual([(await signupOf('p4')).group, (await signupOf('p4')).wantGroup, (await signupOf('p4')).signSeq], ['support', 'field', 2]);
+  assert.ok(await t.read('pushJobs/signup~c1~p4~2'));
+  assert.equal(await go({ group: 'support', signature: null }), 'sent');
+  assert.equal((await signupOf('p4')).wantGroup, undefined);
+  assert.equal(await go(), 'sent');
+  assert.deepEqual([(await signupOf('p4')).wantGroup, (await signupOf('p4')).signSeq], ['field', 3]);
+});

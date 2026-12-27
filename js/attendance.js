@@ -14,10 +14,9 @@ import { RATES } from './lib/points.js';
 import { servedDays, attendanceDays, pointChanges, isGuest } from './lib/attendance.js';
 import { calcAllowance } from './lib/allowance.js';
 import { needsCover } from './lib/callout.js';
-import { toast } from './ui.js';
-import { collection, doc, query, where, getDoc, getDocs, getDocsFromServer, getDocFromServer, updateDoc, FieldPath, deleteField, serverTimestamp, waitForPendingWrites } from '../vendor/firebase/firebase.js';
+import { saveServed, servedItems, withPending, pendingServed } from './servedOutbox.js';
+import { collection, doc, query, where, getDoc, getDocs, getDocsFromServer, getDocFromServer, waitForPendingWrites } from '../vendor/firebase/firebase.js';
 
-const WAIT = 15000;
 const TRIES = 3; // 結果不明或同時有人在寫時，重讀再算幾次
 const TOGETHER = 5; // 同時核定幾個人
 const listOf = (c, k) => (Array.isArray(c?.[k]) ? c[k] : []);
@@ -37,14 +36,14 @@ export function attendanceRights(c) {
 // money 只有帶隊官以上才傳：{ rate, contact, allowance }；其他人的列裡沒有 pay。
 // state：new 還沒記錄、open 還沒核定、final 已核定、changed 核定後改過出勤或類別、pay 只有補貼要重算、guest 非搜救員
 // pay：{ days, amount, final }；還沒設定單價是 null；算不出來是 { error }
-// person：{ id, name, status: 'approved' 還在名單上 | 'left', plan: 核准的 { 日期: 組別 }, actual, actualBy, pending }
+// person：{ id, name, status: 'approved' 還在名單上 | 'left', plan: 核准的 { 日期: 組別 }, actual, actualBy, pending, clash: 別人也記過，還沒選, failed: 沒有存進去的原因, lost: 那次記的 { 日期: 組別 } }
 export function rowOf({ person: s, notice, attendance: a = null, points = null, money = null, today = todayTW() }) {
   const guest = isGuest(s.id);
   const recorded = !!s.actualBy;
   // 還沒記錄時先帶入核准的日子，還沒到的不帶
   const actual = recorded ? Object.fromEntries(servedDays(s.actual)) : Object.fromEntries(servedDays(s.plan).filter(([d]) => d <= today));
   const days = attendanceDays(actual);
-  const row = { id: s.id, name: s.name, plan: s.plan, status: s.status, guest, recorded, actual, was: Object.fromEntries(servedDays(s.actual)), days, pending: !!s.pending, missing: recorded && s.status === 'approved' ? Object.keys(s.plan).filter((d) => d <= today && !actual[d]).sort() : [], points: guest ? 0 : days * RATES.mission };
+  const row = { id: s.id, name: s.name, plan: s.plan, status: s.status, guest, recorded, actual, was: Object.fromEntries(servedDays(s.actual)), days, pending: !!s.pending, clash: !!s.clash, failed: s.failed || null, lost: s.lost || null, missing: recorded && s.status === 'approved' ? Object.keys(s.plan).filter((d) => d <= today && !actual[d]).sort() : [], points: guest ? 0 : days * RATES.mission };
   if (guest) return { ...row, state: 'guest' };
   if (!recorded) row.state = 'new';
   else if (!a) row.state = 'open';
@@ -95,15 +94,15 @@ export async function loadAttendance(c, today = todayTW()) {
   const sub = (name) => getDocs(collection(fs, 'cases', c.id, name)).catch((e) => {
     throw e.code === 'permission-denied' ? fail('沒有權限讀取。', e.code) : fail('這一頁還沒有下載過，請連上網路再打開。', 'offline');
   });
-  const [served, signups] = await Promise.all([sub('served'), sub('signups')]);
+  const [served, signups, mineOf] = await Promise.all([sub('served'), sub('signups'), servedItems(c.id)]);
   if (!served.docs.length && served.metadata?.fromCache) throw fail('這一頁還沒有下載過，請連上網路再打開。', 'offline');
   const ofCase = (name) => orNull(getDocs(query(col(name), where('caseId', '==', c.id))));
   const [att, pts] = await Promise.all([ofCase('attendance'), ofCase('points')]);
   const attBy = new Map((att ? rows(att) : []).map((a) => [a.personId, a]));
   const approved = rows(signups).filter((s) => s.status === 'approved');
-  const people = rows(served).map((s) => ({ s, mine: approved.filter((x) => x.personId === s.id) }))
+  const people = rows(served).map((s) => withPending(s, mineOf.get(s.id))).map((s) => ({ s, mine: approved.filter((x) => x.personId === s.id) }))
     .map(({ s, mine }) => ({ ...s, status: mine.length ? 'approved' : 'left', plan: planOf(mine) }))
-    .filter((s) => s.status === 'approved' || attendanceDays(s.actual) || attBy.has(s.id));
+    .filter((s) => s.status === 'approved' || attendanceDays(s.actual) || attBy.has(s.id) || s.pending || s.failed);
   const pointsOf = (pid) => pts && rows(pts).filter((p) => p.personId === pid && !p.voidedAt);
 
   let money = null;
@@ -155,7 +154,7 @@ export async function listAttendance(pid = null) {
 export const whenSent = () => waitForPendingWrites(fs).catch(() => {});
 
 // 這支手機還有沒有沒送達的寫入（離線記的出勤、案件修改）。登出會清掉，所以登出前要先問
-export const hasUnsent = () => soon(whenSent().then(() => 'none'), 800).then((r) => r !== 'none');
+export const hasUnsent = async () => !!(await pendingServed()).length || (await soon(whenSent().then(() => 'none'), 800)) !== 'none';
 
 // 幾秒內讀不到就算了，是 null
 const soon = (p, ms = 4000) => {
@@ -164,47 +163,22 @@ const soon = (p, ms = 4000) => {
 };
 
 // ---------- 記錄實際出勤 ----------
-// 記錄人、帶隊官。actual 是 { 日期: 組別 }，都沒到就是 {}。離線可以先記，連上網路會自動送出。
+// 記錄人、帶隊官。actual 是 { 日期: 組別 }，都沒到就是 {}。離線可以先記，連上網路會自動送出（js/servedOutbox.js）。
 //   was：畫面打開時的內容。只送有改的那幾天，別人同時改的其他天才不會被蓋掉；沒給就用手機上的
 //   recorded：之前已經記錄過。都沒有改就不寫
-// 回傳 'sent' 已送達、'queued' 還在手機上等
+// 回傳 'sent' 已送達、'queued' 還在手機上等、'conflict' 別人也記過或改過同一天，要用 clashOf、resolveServed 請使用者選
+export { flushServed, pendingServed, clashOf, resolveServed, dropServed } from './servedOutbox.js';
 export async function setActual(caseId, pid, actual, { was, recorded = false } = {}) {
   const days = servedDays(actual);
   if (days.some(([d]) => d > todayTW())) throw fail('還沒到的日子不能記錄出勤');
-  const target = servedRef(caseId, pid);
   if (!was) {
-    const s = await getDoc(target);
+    const s = await getDoc(servedRef(caseId, pid));
     if (!s.exists()) throw fail('找不到這個人的出勤');
-    was = s.data().actual || {};
-    recorded = !!s.data().actualBy;
+    const now = withPending(s.data(), (await servedItems(caseId)).get(pid));
+    was = now.actual || {};
+    recorded = !!now.actualBy;
   }
-  const next = Object.fromEntries(days);
-  const old = Object.fromEntries(servedDays(was));
-  const changed = [...new Set([...Object.keys(old), ...Object.keys(next)])].sort().filter((d) => old[d] !== next[d]);
-  if (!changed.length && recorded) return 'sent';
-  // 有連線時先看雲端現在的內容：別人剛記過或改過同一天就不蓋掉。讀不到（訊號差、離線）就照舊排隊，之後以最後送達的為準
-  const now = navigator.onLine && (await soon(getDocFromServer(target)));
-  if (now && now.exists()) {
-    const cloudDays = now.data().actual || {};
-    const taken = !recorded && now.data().actualBy && !sameActual(cloudDays, next);
-    if (taken || changed.some((d) => cloudDays[d] !== old[d] && cloudDays[d] !== next[d])) throw fail('別人剛記過這個人的出勤，你的沒有存進去。現在是最新的內容，請確認後再改。', 'changed');
-  }
-  const sent = updateDoc(target, ...changed.flatMap((d) => [new FieldPath('actual', d), next[d] || deleteField()]), 'actualBy', email(), 'updatedAt', serverTimestamp());
-  let late = false;
-  const done = sent.then(() => 'sent', async (e) => {
-    // 內容和雲端現在的一樣時，規則會當成沒有改而拒絕，不算失敗
-    const now = e.code === 'permission-denied' && (await getDocFromServer(target).catch(() => null));
-    if (now && now.exists() && now.data().actualBy && changed.every((d) => now.data().actual?.[d] === next[d])) return 'sent';
-    log.warn('出勤', '實際出勤沒有存進去', e.code || e.name);
-    if (late) toast('剛才離線記的出勤沒有存進去，請重新打開出勤頁確認', 8000);
-    throw fail(e.code === 'permission-denied' ? '沒有權限，沒有存進去。請重新打開這一頁再試。' : '沒有存進去，請再試一次。', e.code);
-  });
-  done.catch(() => {}); // 排隊之後才失敗的，上面已經說過
-  let timer;
-  const wait = new Promise((res) => {
-    timer = setTimeout(() => ((late = true), res('queued')), navigator.onLine ? WAIT : 0);
-  });
-  return Promise.race([done, wait]).finally(() => clearTimeout(timer));
+  return saveServed(caseId, pid, Object.fromEntries(days), Object.fromEntries(servedDays(was)), recorded);
 }
 
 // ---------- 核定 ----------
