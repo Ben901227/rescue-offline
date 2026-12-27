@@ -186,7 +186,24 @@ npm run test:rules
 
 同一個指令也會跑[還原演練](rules-tests/restore-drill.test.mjs)：用虛構案件走完 App 的匯出與匯入，核對路線、航跡、握手範圍、照片的筆數與內容，不連雲端。
 
-發 PR 和合併到 `main` 時，GitHub Actions（`.github/workflows/check.yml`）會自動跑以上三項。
+發 PR 和合併到 `main` 時，GitHub Actions（`.github/workflows/check.yml`）會自動跑以上三項，以及下面的個資檢查。
+
+### 個資檢查
+
+這個 repo 是公開的，推上去就收不回來。`npm ci` 會順便裝好推送前檢查（也可以手動 `npm run hooks`），擋下直接推 `main`，以及含有這些內容的 commit：
+
+- 身分證／居留證號、手機號碼、email（虛構範例除外，例如 `0912-345-678`、`a@example.com`）。commit 作者的 email 也會查，請用 GitHub 的 noreply email
+- 案件資料類型的檔案（GPX、KML／KMZ、TIFF、CSV、Word、Excel、PDF、影音、壓縮檔、沒列入允許清單的 JSON）、無法檢查的二進位檔，以及 `icons/`、`vendor/` 以外的圖片
+- `private/`、`test-data/`、`docs/`（`docs/backup.md` 除外）裡的檔案
+- 自己列的字詞：在主要 checkout 的 `private/privacy-words.txt` 一行寫一個，例如真實姓名。這份檔案只留在本機，CI 不會檢查
+
+檢查目前所有檔案：
+
+```bash
+npm run privacy
+```
+
+**姓名、地址、座標和圖片內容無法自動判斷**，推送前仍要自己看過。GitHub 上的檢查是在內容公開之後才跑，沒裝推送前檢查時擋不住外流，只能擋下合併。誤擋時改用虛構資料，或在 [tools/privacy-check.mjs](tools/privacy-check.mjs) 加例外並說明原因。
 
 ## 部署（例：GitHub Pages）
 
