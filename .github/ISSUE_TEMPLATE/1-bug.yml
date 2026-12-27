@@ -1,0 +1,65 @@
+name: 回報問題
+description: App 壞掉、畫面怪怪的、結果不對
+title: "[問題] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ⚠️ **這裡是公開的，任何人都看得到。** 不要寫失聯者或隊員的姓名、電話、案件座標，截圖也請先遮掉。
+  - type: textarea
+    id: what
+    attributes:
+      label: 發生什麼事？
+      description: 看到什麼？原本應該要怎樣？
+      placeholder: 按「儲存並上傳」後畫面沒反應，應該要出現「已儲存」
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 怎麼做會發生？
+      description: 一步一步寫。記不得就寫「不確定」
+      placeholder: |
+        1. 打開「地圖」
+        2. 按路線按鈕
+        3. 畫完後按「完成」
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: 手機或電腦型號
+      placeholder: iPhone 15、Samsung S24、Windows 電腦
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App 版本
+      description: 在 App 右上角齒輪（設定）裡
+      placeholder: v0.0.91
+    validations:
+      required: true
+  - type: dropdown
+    id: network
+    attributes:
+      label: 當時有網路嗎？
+      options:
+        - 有
+        - 沒有，或訊號很差
+        - 不確定
+    validations:
+      required: true
+  - type: textarea
+    id: screenshot
+    attributes:
+      label: 截圖或錄影
+      description: 把圖片拖進來或貼上。先遮掉姓名、電話、座標和人臉
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: 送出前確認
+      options:
+        - label: 文字和截圖裡沒有真實案件資料或個資
+          required: true

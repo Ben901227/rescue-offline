@@ -1,0 +1,60 @@
+name: 提出需求
+description: 想要新功能，或覺得現有功能可以更好用
+title: "[需求] "
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ⚠️ **這裡是公開的，任何人都看得到。** 不要寫失聯者或隊員的姓名、電話、案件座標，截圖也請先遮掉。
+  - type: textarea
+    id: problem
+    attributes:
+      label: 遇到什麼狀況？
+      description: 誰、在什麼時候、現在哪裡不方便
+      placeholder: 留守人員要把無線電報來的座標標到地圖上，現在只能用手指慢慢找位置
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: 希望怎麼做？
+      description: 還沒想法可以寫「請大家討論」
+      placeholder: 可以直接輸入座標建點
+    validations:
+      required: true
+  - type: dropdown
+    id: when
+    attributes:
+      label: 什麼時候會用到？
+      multiple: true
+      options:
+        - 出發前準備
+        - 山上搜救中
+        - 留守、指揮
+        - 結束後整理
+        - 訓練、課程
+    validations:
+      required: true
+  - type: dropdown
+    id: priority
+    attributes:
+      label: 有多需要？
+      options:
+        - 沒有它會影響搜救
+        - 有的話會方便很多
+        - 許願，有空再做
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: 補充資料
+      description: 草圖、其他 App 的畫面或參考連結
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: 送出前確認
+      options:
+        - label: 文字和截圖裡沒有真實案件資料或個資
+          required: true
