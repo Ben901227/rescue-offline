@@ -8,6 +8,10 @@ export const MODELS = [
   { id: 'gemini-3.1-flash-lite', name: 'Gemini 3.1 Flash-Lite', by: 'Google', upstream: 'gemini-3.1-flash-lite', secs: 4 },
 ];
 export const modelOf = (id) => MODELS.find((m) => m.id === id) || null;
+// 選過的還開放就用它，不然用第一個開放的
+export const pickModel = (open, chosen) => (open?.includes(chosen) ? chosen : open?.[0] ?? null);
+// 對話會送到哪裡。轉接程式在 Cloudflare，選 Google 的模型時會再轉過去
+export const sentTo = (m) => (m?.by === 'Google' ? 'Cloudflare，再由它轉給 Google' : 'Cloudflare');
 
 const SOON = '，請稍後再試';
 const ERRORS = {
@@ -17,8 +21,10 @@ const ERRORS = {
   long: '這一段對話太長，沒辦法用 AI 整理',
   slow: '按太多次了，請等一分鐘再試',
   quota: '今天的免費額度用完了，早上 8 點會恢復',
+  credit: '這個 AI 的付費額度用完了，請管理員儲值，或換另一個 AI',
+  free: '免費版的次數用完了。請等一分鐘再試；還是不行就是今天的額度用完，請換另一個 AI',
   busy: `AI 現在太忙${SOON}`,
-  off: 'AI 整理還沒開放',
+  off: '這個 AI 目前沒有開放',
   timeout: `等太久了${SOON}`,
   empty: `這次沒有整理出內容${SOON}`,
 };

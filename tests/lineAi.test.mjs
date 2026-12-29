@@ -2,10 +2,10 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { tidy, mismatches, errorText, MODELS, MAX_TEXT } from '../js/lib/lineAi.js';
+import { tidy, mismatches, errorText, pickModel, sentTo, modelOf, MODELS, MAX_TEXT } from '../js/lib/lineAi.js';
 import worker from '../ai-worker/index.js';
 import { OWNER_EMAIL } from '../js/config.js';
-import { PROD_PROJECT, PROD_URL } from '../js/lib/site.js';
+import { PROD_PROJECT, LEGACY_PROJECT, PROD_URL, TEST_HOST } from '../js/lib/site.js';
 
 const none = { times: [], who: [], numbers: [], codes: [] };
 
@@ -45,7 +45,7 @@ test('核對：憑空出現的失聯者、換了發言的人', () => {
 });
 
 test('每個錯誤代碼都有說明，不認得的用一般說明', () => {
-  for (const c of ['offline', 'signin', 'denied', 'long', 'slow', 'quota', 'busy', 'off', 'timeout', 'empty']) assert.notEqual(errorText(c), errorText('failed'), c);
+  for (const c of ['offline', 'signin', 'denied', 'long', 'slow', 'quota', 'credit', 'free', 'busy', 'off', 'timeout', 'empty']) assert.notEqual(errorText(c), errorText('failed'), c);
   assert.equal(errorText('constructor'), errorText('failed'));
 });
 
@@ -150,8 +150,38 @@ test('Gemini 沒有打開付費開關就不能用，也不會列出來', async (
   assert.equal((await post({ model: 'gemini-3.1-flash-lite' }, { e: off })).error, 'off');
   assert.ok(!sent.some((s) => s.url.host.startsWith('generativelanguage.')));
   const list = async (e) => (await worker.fetch(new Request('https://ai.test/models', { headers: { Origin: ORIGIN } }), e)).json();
-  assert.deepEqual(await list(off), { open: ['gpt-oss-120b'] });
-  assert.deepEqual(await list(env()), { open: MODELS.map((m) => m.id) });
+  assert.deepEqual(await list(off), { open: ['gpt-oss-120b'], free: [] });
+  assert.deepEqual(await list(env()), { open: MODELS.map((m) => m.id), free: [] });
+});
+
+test('Gemini 免費版：只有測試站、測試資料庫能用，正式站看不到也送不出去', async () => {
+  const e = env({ GEMINI_PAID: 'test' });
+  const model = 'gemini-3.5-flash-lite';
+  const headers = { Origin: `https://${TEST_HOST}` };
+  const auth = token({ aud: LEGACY_PROJECT });
+  const google = () => sent.filter((s) => s.url.host.startsWith('generativelanguage.')).length;
+  const list = async (origin, x = e) => (await worker.fetch(new Request('https://ai.test/models', { headers: { Origin: origin } }), x)).json();
+  assert.deepEqual(await list(ORIGIN), { open: ['gpt-oss-120b'], free: [] });
+  assert.deepEqual(await list(headers.Origin), { open: MODELS.map((m) => m.id), free: MODELS.filter((m) => m.by === 'Google').map((m) => m.id) });
+  assert.deepEqual((await list(headers.Origin, env({ GEMINI_PAID: 'test', GEMINI_KEY: undefined }))).open, ['gpt-oss-120b']);
+  assert.equal((await post({ model }, { e, auth })).error, 'off'); // 正式站網址
+  assert.equal((await post({ model }, { e, headers })).error, 'off'); // 正式資料庫的帳號
+  assert.equal(google(), 0);
+  assert.equal((await post({ model }, { e, headers, auth })).status, 200);
+  assert.equal(google(), 1);
+  gemini = () => new Response('', { status: 429 });
+  assert.equal((await post({ model }, { e, headers, auth })).error, 'free');
+});
+
+test('選 AI：記得選過的；關掉了就回到第一個開放的；寫清楚會送到哪裡', () => {
+  const all = MODELS.map((m) => m.id);
+  assert.equal(pickModel(all, null), 'gpt-oss-120b');
+  assert.equal(pickModel(all, 'gemini-3.5-flash-lite'), 'gemini-3.5-flash-lite');
+  assert.equal(pickModel(['gpt-oss-120b'], 'gemini-3.5-flash-lite'), 'gpt-oss-120b');
+  assert.equal(pickModel([], 'gpt-oss-120b'), null);
+  assert.equal(pickModel(null, null), null);
+  assert.doesNotMatch(sentTo(null), /Google/);
+  for (const m of MODELS) assert.equal(/Google/.test(sentTo(modelOf(m.id))), m.by === 'Google');
 });
 
 test('服務商出錯：只回代碼，不帶原本的訊息', async () => {
@@ -160,6 +190,8 @@ test('服務商出錯：只回代碼，不帶原本的訊息', async () => {
   assert.deepEqual(await post({}, { e: bad('隊員 A：出發') }), { status: 429, error: 'busy' });
   gemini = () => new Response('隊員 A：出發', { status: 429 });
   assert.deepEqual(await post({ model: 'gemini-3.5-flash-lite' }), { status: 502, error: 'busy' });
+  gemini = () => new Response('隊員 A：出發', { status: 402 });
+  assert.deepEqual(await post({ model: 'gemini-3.5-flash-lite' }), { status: 502, error: 'credit' });
   gemini = () => new Response('隊員 A：出發');
   assert.deepEqual(await post({ model: 'gemini-3.5-flash-lite' }), { status: 502, error: 'failed' });
   assert.deepEqual(await post({}, { e: env({ AI: { run: async () => ({ choices: [{ message: { content: ' ' } }] }) } }) }), { status: 502, error: 'empty' });
@@ -173,9 +205,9 @@ test('不同的回應格式、被截斷', async () => {
   for (const why of ['length', 'content_filter']) assert.equal((await run({ choices: [{ message: { content: '好' }, finish_reason: why }] })).cut, true);
 });
 
-test('公開的設定裡沒有金鑰，付費開關預設關', () => {
+test('公開的設定裡沒有金鑰；免費版只開給測試站', () => {
   const conf = readFileSync(new URL('../ai-worker/wrangler.jsonc', import.meta.url), 'utf8');
-  assert.match(conf, /"GEMINI_PAID": "no"/);
+  assert.match(conf, /"GEMINI_PAID": "test"/);
   assert.match(conf, /"observability": \{ "enabled": false \}/);
   assert.doesNotMatch(conf, /GEMINI_KEY|AIza/);
 });

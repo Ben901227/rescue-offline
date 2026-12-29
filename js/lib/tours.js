@@ -395,7 +395,7 @@ export const TOURS = [
     needs: ['case', 'leads'],
     steps: [
       { page: 'linechat?id={case}', keep: true, el: '#lcPick', title: '選擇聊天記錄', text: '從「案件設定」的「LINE 整理」進來。先在 LINE 群組的設定按「傳送聊天記錄」存成檔案，再按這裡選檔案。', side: 'bottom' },
-      { keep: true, el: '.banner', title: '選好就會送給 AI', text: 'App 會先把電話、身分證字號和認得的姓名換成代號，再送出去整理，<b>送出後收不回來</b>。暱稱、地址可能沒遮到。不想送出，就先按<b>不用 AI，自己整理</b>。', side: 'bottom' },
+      { keep: true, el: '.banner', title: '選好就會送給 AI', text: 'App 會先把電話、身分證字號和認得的姓名換成代號，再送出去整理。有兩個以上的 AI 時，可以在下面先選，<b>送出後收不回來</b>。暱稱、地址可能沒遮到。不想送出，就先按<b>不用 AI，自己整理</b>。', side: 'bottom' },
       { keep: true, el: '#lcRows .fam', title: '看要匯入哪些欄位', text: '整理好會列出案件欄位，例如失聯者、穿著、每日紀錄。勾選的才會匯入；<b>會換掉現有內容的</b>不會先勾。寫著「請核對」的，要回去對照原本的對話。', side: 'top' },
       { keep: true, el: '#lcRows [data-do="edit"]', title: '寫錯可以先改', text: '按<b>修改</b>，改完按<b>改好了</b>。', side: 'top' },
       { keep: true, el: '#lcSave', title: '匯入案件', text: '按<b>匯入勾選的</b>，確認後才會存進案件。清單和每日紀錄會加在後面，不會蓋掉原本的。從 LINE 存下來的檔案，用完請自己刪掉。', side: 'top' },

@@ -52,7 +52,9 @@ test('沒登入、斷線、取消、奇怪的回應：都只回代碼', async ()
 
 test('能選的模型：只留認得的；連不上是 null', async () => {
   globalThis.fetch = async () => Response.json({ open: ['other', 'gpt-oss-120b'] });
-  assert.deepEqual(await openModels(), ['gpt-oss-120b']);
+  assert.deepEqual(await openModels(), { open: ['gpt-oss-120b'], free: [] });
+  globalThis.fetch = async () => Response.json({ open: ['gpt-oss-120b', 'gemini-3.5-flash-lite'], free: ['other', 'gemini-3.5-flash-lite'] });
+  assert.deepEqual((await openModels()).free, ['gemini-3.5-flash-lite']);
   globalThis.fetch = async () => { throw new TypeError('x'); };
   assert.equal(await openModels(), null);
 });

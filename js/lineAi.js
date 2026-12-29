@@ -33,10 +33,12 @@ async function call(path, init, ms, signal) {
   }
 }
 
-// 現在能選的模型編號；連不上回傳 null
+// 現在能選的模型編號：open 全部、free 其中的免費版（只能放虛構對話）；連不上回傳 null
 export async function openModels() {
   const r = await call('/models', {}, LIST_MS);
-  return Array.isArray(r?.open) ? MODELS.map((m) => m.id).filter((id) => r.open.includes(id)) : null;
+  if (!Array.isArray(r?.open)) return null;
+  const open = MODELS.map((m) => m.id).filter((id) => r.open.includes(id));
+  return { open, free: open.filter((id) => Array.isArray(r.free) && r.free.includes(id)) };
 }
 
 // 訊號不好時拿不到憑證，不能說成登入過期：在山上登出就登不回來了

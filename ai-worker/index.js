@@ -25,7 +25,9 @@ const refuse = (status, code) => {
   throw new Refuse(status, code);
 };
 
-const isOpen = (model, env) => (model.by === 'Google' ? env.GEMINI_PAID === 'yes' && !!env.GEMINI_KEY : !!env.AI);
+// Gemini 免費版（GEMINI_PAID 是 "test"）會拿內容去訓練，只給測試站
+const isFree = (model, env) => model.by === 'Google' && env.GEMINI_PAID === 'test';
+const isOpen = (model, env, origin) => (model.by === 'Google' ? !!env.GEMINI_KEY && (env.GEMINI_PAID === 'yes' || (isFree(model, env) && origin === `https://${TEST_HOST}`)) : !!env.AI);
 
 // ---------- 權限 ----------
 // 只讀出憑證寫的專案和帳號，不在這裡驗簽章：接著用同一個憑證去讀 Firestore，簽章不對或過期就讀不到
@@ -68,7 +70,7 @@ async function authorize(token, caseId) {
     { aclLeaders: (c.aclLeaders?.arrayValue?.values || []).map((v) => v.stringValue), closedAtMs: closed && !('nullValue' in closed) ? Number(Object.values(closed)[0]) : null },
   );
   if (!caps.manage) refuse(403, 'denied');
-  return uid;
+  return { uid, project };
 }
 
 // ---------- 模型 ----------
@@ -99,6 +101,8 @@ async function ask(model, text, env) {
     body: JSON.stringify({ model: model.upstream, ...body }),
     signal: AbortSignal.timeout(MODEL_MS),
   });
+  if (res.status === 429 && isFree(model, env)) refuse(429, 'free');
+  if (res.status === 402) refuse(502, 'credit'); // 預付的額度用完
   if (!res.ok) refuse(502, res.status === 429 || res.status === 503 ? 'busy' : 'failed');
   return answer(await res.json());
 }
@@ -116,7 +120,7 @@ async function withLimit(work, ms) {
 }
 
 // ---------- 進入點 ----------
-async function extract(req, env) {
+async function extract(req, env, origin) {
   const token = req.headers.get('Authorization')?.match(/^Bearer (\S+)$/)?.[1] || refuse(401, 'signin');
   const size = Number(req.headers.get('Content-Length'));
   if (!size || size > MAX_BODY) refuse(413, 'long');
@@ -126,8 +130,8 @@ async function extract(req, env) {
   const model = modelOf(b?.model);
   if (!model || !text || !caseId || caseId.length > 200 || /^\.{1,2}$|\//.test(caseId)) refuse(400, 'failed');
   if (text.length > MAX_TEXT) refuse(413, 'long');
-  const uid = await authorize(token, caseId);
-  if (!isOpen(model, env)) refuse(409, 'off');
+  const { uid, project } = await authorize(token, caseId);
+  if (!isOpen(model, env, origin) || (isFree(model, env) && project !== LEGACY_PROJECT)) refuse(409, 'off');
   if (env.LIMITER && !(await env.LIMITER.limit({ key: uid })).success) refuse(429, 'slow');
   const out = await withLimit(ask(model, text, env), MODEL_MS + 2000);
   if (typeof out.text !== 'string' || !out.text.trim()) refuse(502, 'empty');
@@ -143,8 +147,11 @@ export default {
     const reply = (data, status = 200) => Response.json(data, { status, headers });
     try {
       const { pathname } = new URL(req.url);
-      if (req.method === 'GET' && pathname === '/models') return reply({ open: MODELS.filter((m) => isOpen(m, env)).map((m) => m.id) });
-      if (req.method === 'POST' && pathname === '/extract') return reply(await extract(req, env));
+      if (req.method === 'GET' && pathname === '/models') {
+        const list = MODELS.filter((m) => isOpen(m, env, origin));
+        return reply({ open: list.map((m) => m.id), free: list.filter((m) => isFree(m, env)).map((m) => m.id) });
+      }
+      if (req.method === 'POST' && pathname === '/extract') return reply(await extract(req, env, origin));
       return reply({ error: 'failed' }, 404);
     } catch (e) {
       if (e instanceof Refuse) return reply({ error: e.code }, e.status);

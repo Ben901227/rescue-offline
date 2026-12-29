@@ -10,7 +10,7 @@ import { state as cloud, onChange } from '../cloud.js';
 import { watchTeam } from '../callout.js';
 import { canUseLine, saveDay, saveFields } from '../linechat.js';
 import { hasLineAi, openModels, extract } from '../lineAi.js';
-import { modelOf, errorText } from '../lib/lineAi.js';
+import { modelOf, pickModel, sentTo, errorText } from '../lib/lineAi.js';
 import { MAX_PARTS, MAX_DAY, labelledNames, maskedLines, splitParts, halve, readJson, toFields, fieldRows, fixValue } from '../lib/lineCase.js';
 import { parseChat, inRange } from '../lib/lineChat.js';
 import { createMasker, caseNames, fold } from '../lib/lineMask.js';
@@ -27,6 +27,9 @@ export { canUseLine };
 
 let work = null; // { chat, mask, from, to, step, teamMissing }，自己整理：{ list, at, seen, checked, drafts, day }，AI：{ ai }（見 startAi）
 let self = false; // 選了「不用 AI，自己整理」：之後選的檔案都不送出
+let open = null; // 現在開放的模型編號；null：還沒問到
+let free = []; // 其中的免費版：Google 會拿內容去訓練，只能放虛構對話
+let model = null; // 要用哪個 AI。關掉 App 前都記得
 let stop = () => {};
 let asking = null; // 正在等 AI 整理：{ quit }
 const quitAsking = () => {
@@ -93,6 +96,20 @@ function readSelection(box) {
   return hits.length > 1 ? 'many' : hits[0] || null;
 }
 
+// 開放兩個以上才有得選
+const modelField = () => {
+  const m = modelOf(model);
+  if (!m) return '';
+  if (open.length < 2) return `<p class="small" style="margin-top:10px">使用的 AI：<b>${esc(m.name)}</b>（${esc(m.by)}），一段大約 ${m.secs} 秒。</p>`;
+  return fld('model', '用哪個 AI', `<select id="f-model">${open.map(modelOf).map((x) => `<option value="${x.id}" ${x.id === model ? 'selected' : ''}>${esc(x.name)}・${free.includes(x.id) ? '免費測試' : `約 ${x.secs} 秒`}</option>`).join('')}</select>`, `遮蔽後的對話會送到 <span data-to>${sentTo(m)}</span>。整理一段大約要 <span data-secs>${m.secs}</span> 秒。`)
+    + `<p class="banner err" data-free role="status" style="margin-top:8px" ${free.includes(model) ? '' : 'hidden'}><span><b>免費版只能用虛構的對話。</b>Google 會拿內容去改進產品，也可能有人看到。</span></p>`;
+};
+async function loadModels() {
+  const r = await openModels();
+  if (r) ({ open, free } = r);
+  model = pickModel(open, model);
+}
+
 export async function render(el, app) {
   destroy();
   const { root, alive } = page(el);
@@ -133,11 +150,12 @@ export async function render(el, app) {
     const opts = (sel) => chat.days.map((d) => `<option value="${d.date}" ${d.date === sel ? 'selected' : ''}>${dayTitle(d.date)}・${count(d.count)} 則</option>`).join('');
     root.innerHTML = `${H1}
       <p class="muted">${esc(c.meta.title || c.meta.name)}</p>
-      ${useAi ? `<div class="banner plain" role="note">${icon('alert')}<span><b>選好檔案就會送給 AI 整理，送出後收不回來。</b>App 會先把電話、身分證字號和認得的姓名換成代號，再送到 Cloudflare。<b>暱稱、地址和名單外的姓名可能沒遮到。</b></span></div>`
+      ${useAi ? `<div class="banner plain" role="note">${icon('alert')}<span><b>選好檔案就會送給 AI 整理，送出後收不回來。</b>App 會先把電話、身分證字號和認得的姓名換成代號，再送到 <span data-to>${sentTo(modelOf(model))}</span>。<b>暱稱、地址和名單外的姓名可能沒遮到。</b></span></div>`
     : `<div class="banner plain" role="note">${icon('eyeOff')}<span><b>${work?.sent ? '剛才已經把遮蔽後的對話送給 AI，接下來的不會再送出。' : '對話只留在這一頁，不會上傳。'}</b>離開這一頁就會清掉，要重新選檔案。</span></div>`}
       <section class="card">
         ${useAi ? '<h2 class="lc-step" tabindex="-1">選擇聊天記錄</h2>' : stepHtml(1, '選擇聊天記錄')}
         <p class="small">先在 LINE 群組的設定按「傳送聊天記錄」，存成檔案。</p>
+        ${useAi ? `<div id="lcModel">${modelField()}</div>` : ''}
         <button type="button" class="btn ${chat ? '' : 'primary'}" style="width:100%;margin-top:10px" id="lcPick">${icon('folder')}${chat ? '換一個檔案' : '選擇檔案（.txt）'}</button>
         <div id="lcErr" role="alert"></div>
         ${useAi ? '<p class="muted small" style="margin-top:10px">整理好會先給你看要匯入哪些案件欄位，你按「匯入」才會存。</p><button type="button" class="btn" style="width:100%;margin-top:10px" id="lcSelf">不用 AI，自己整理</button>' : ''}
@@ -152,6 +170,7 @@ export async function render(el, app) {
       ${backLink()}`;
     root.querySelector('#lcPick').onclick = (e) => choose(e.currentTarget);
     root.querySelector('#lcSelf')?.addEventListener('click', selfMade);
+    listenModel();
     const form = root.querySelector('#lcRange');
     if (!form) return;
     const pick = () => [form.querySelector('#f-from').value, form.querySelector('#f-to').value];
@@ -174,6 +193,28 @@ export async function render(el, app) {
     };
   }
 
+  const showTo = () => root.querySelectorAll('[data-to]').forEach((x) => (x.textContent = sentTo(modelOf(model))));
+  const okFree = () => !free.includes(model) || confirmBox('這是虛構的對話嗎？免費版的內容 Google 會拿去改進產品，也可能有人看到。真實案件請改選 GPT-OSS。', { ok: '是虛構的，送出' });
+  function listenModel() {
+    const sel = root.querySelector('#f-model');
+    if (!sel) return;
+    sel.onchange = () => {
+      model = sel.value;
+      showTo();
+      root.querySelectorAll('[data-secs]').forEach((x) => (x.textContent = modelOf(model).secs));
+      root.querySelectorAll('[data-free]').forEach((x) => (x.hidden = !free.includes(model)));
+    };
+  }
+  // 進頁面後才問得到有哪些 AI，只補這一塊，不重畫整頁
+  async function showModels() {
+    await loadModels();
+    const box = alive() && root.querySelector('#lcModel');
+    if (!box) return;
+    box.innerHTML = modelField();
+    showTo();
+    listenModel();
+  }
+
   async function choose(btn) {
     const file = await pickFile('.txt,text/plain');
     if (!file || !alive()) return;
@@ -194,6 +235,8 @@ export async function render(el, app) {
     btn.disabled = false; // 離線也能選檔案
     if (!alive() || !canUseLine(c)) return;
     if (!next) return fail('讀不出訊息。請確認選的是 LINE「傳送聊天記錄」存下來的 .txt 檔。');
+    if (hasLineAi() && !self && !(await okFree())) return;
+    if (!alive() || !canUseLine(c)) return;
     quitAsking();
     work = next;
     if (hasLineAi() && !self) return startAi();
@@ -207,7 +250,7 @@ export async function render(el, app) {
     const { lines, phones } = maskedLines(inRange(work.chat.messages, work.from, work.to), work.mask);
     const parts = splitParts(lines);
     const queue = parts.slice(-MAX_PARTS);
-    work.ai = { queue, done: [], model: null, phones, short: queue.length < parts.length, err: queue.length ? '' : 'none', fields: [], picked: new Set(), edit: null, saving: false, saved: 0 };
+    work.ai = { queue, done: [], model, phones, short: queue.length < parts.length, err: queue.length ? '' : 'none', fields: [], picked: new Set(), edit: null, saving: false, saved: 0 };
     if (work.ai.short) work.from = queue[0].lines[0].date;
     work.step = 'ai';
     if (queue.length) runAi();
@@ -223,17 +266,20 @@ export async function render(el, app) {
     asking = job;
     ai.err = '';
     drawWait();
-    const fail = (code) => {
+    const fail = async (code) => {
+      // 選的 AI 剛被關掉：重新問有哪些，讓人看過再送，不自己換成別家
+      if (code === 'off') await loadModels();
+      if (gone()) return;
       asking = null;
       ai.err = code;
       drawWait();
       root.querySelector('#lcAgain')?.focus({ preventScroll: true });
     };
     if (!ai.model) {
-      const open = await openModels();
+      await loadModels();
       if (gone()) return;
-      if (!open?.length) return fail(open ? 'off' : 'offline');
-      ai.model = open[0];
+      if (!model) return fail(open ? 'off' : 'offline');
+      ai.model = model;
       drawWait();
     }
     while (ai.queue.length) {
@@ -261,7 +307,7 @@ export async function render(el, app) {
     const { ai } = work;
     const total = ai.queue.length + ai.done.length;
     if (!ai.err) {
-      root.innerHTML = `${H1}<section class="card"><h2 class="lc-step" tabindex="-1">AI 整理中…</h2>
+      root.innerHTML = `${H1}<section class="card"><h2 class="lc-step" tabindex="-1">${ai.model ? esc(modelOf(ai.model).name) : 'AI'} 整理中…</h2>
         <p role="status">${total > 1 ? `正在整理第 ${ai.done.length + 1} 段，共 ${total} 段。` : ''}${ai.model ? `大約還要 ${count(modelOf(ai.model).secs * ai.queue.length)} 秒。` : '正在連線…'}</p>
         <progress class="lc-wait" max="${total}" value="${ai.done.length}" aria-label="整理進度"></progress>
         <p class="muted small">請留在這一頁，離開就要重新選檔案。</p>
@@ -277,13 +323,19 @@ export async function render(el, app) {
     const none = ai.err === 'none';
     root.innerHTML = `${H1}<section class="card"><h2 class="lc-step" tabindex="-1">${none ? '沒有可以整理的文字' : '沒有整理完'}</h2>
       <p class="banner err" role="alert">${none ? '這個檔案裡只有照片、貼圖或系統訊息。' : esc(errorText(ai.err))}</p>
+      ${none ? '' : modelField()}
       <div class="stack" style="margin-top:12px">
         ${none ? '' : `<button type="button" class="btn primary" style="width:100%" id="lcAgain">${ai.done.length ? '繼續整理' : '再試一次'}</button>`}
         ${ai.done.length ? `<button type="button" class="btn" style="width:100%" id="lcPart">先看整理好的 ${ai.done.length} 段</button>` : ''}
         ${none ? '' : '<button type="button" class="btn" style="width:100%" id="lcSelf">不用 AI，自己整理</button>'}
         <button type="button" class="btn" style="width:100%" id="lcOther">換一個檔案</button>
       </div></section>${backLink()}`;
-    root.querySelector('#lcAgain')?.addEventListener('click', runAi);
+    root.querySelector('#lcAgain')?.addEventListener('click', async () => {
+      if (!(await okFree()) || work?.ai !== ai || asking) return;
+      ai.model = model;
+      runAi();
+    });
+    listenModel();
     root.querySelector('#lcPart')?.addEventListener('click', showFields);
     root.querySelector('#lcSelf')?.addEventListener('click', selfMade);
     root.querySelector('#lcOther').onclick = () => {
@@ -336,6 +388,7 @@ export async function render(el, app) {
         <form id="lcRange">
           ${fld('from', '從哪一天', `<select id="f-from">${opts(work.from)}</select>`)}
           ${fld('to', '到哪一天', `<select id="f-to">${opts(work.to)}</select>`)}
+          ${modelField()}
           <button type="submit" class="btn" style="width:100%;margin-top:12px" data-net>用這幾天重新整理</button>
         </form>
         <button type="button" class="btn" style="width:100%;margin-top:8px" id="lcSelf">不用 AI，自己整理</button>
@@ -343,11 +396,13 @@ export async function render(el, app) {
       ${legend()}
       <div class="btn-row"><a class="btn" href="#/case?id=${encodeURIComponent(id)}">完成，回案件設定</a></div>`;
     root.querySelector('#lcSelf').onclick = selfMade;
+    listenModel();
     const form = root.querySelector('#lcRange');
-    form.onsubmit = (e) => {
+    form.onsubmit = async (e) => {
       e.preventDefault();
       const [from, to] = [form.querySelector('#f-from').value, form.querySelector('#f-to').value];
       if (showErrors(form, from > to ? { to: '結束的日子要在開始之後' } : {}) || ai.saving) return;
+      if (!(await okFree()) || work?.ai !== ai || ai.saving) return;
       Object.assign(work, { from, to });
       startAi();
     };
@@ -761,4 +816,5 @@ export async function render(el, app) {
   };
   loadTeam();
   draw();
+  if (hasLineAi()) showModels();
 }
