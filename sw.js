@@ -1,5 +1,5 @@
 // 改了任何 App 檔案就執行 npm run bump（自動加版號、更新雜湊）。手機下次連線時會更新快取。
-const VERSION = 'v0.1.4';
+const VERSION = 'v0.1.5';
 // 還能用的最低版本：比它舊的手機連上網路時會被擋住，要先更新（v0.1.1 起的 App 才看得懂）。
 // 平常不用動。只有舊版會弄壞資料、或讀不懂新格式時才調高，而且不能高於 VERSION。
 const MIN_APP = 'v0.1.0';
@@ -172,7 +172,7 @@ const HASHES = {
   'js/geo.js': '8747a487943fd124',
   'js/markers.js': '47697f15a7bc6778',
   'js/tiles.js': 'ca85275788e2e470',
-  'js/version.js': 'f83d6e83e5ec720c',
+  'js/version.js': '4f97dd5acb55d207',
   'js/update.js': 'c73ad596291facc4',
   'js/updateUi.js': '7b61391792a92d1b',
   'js/lib/minVersion.js': '4e3f72ac2060bebf',
@@ -220,8 +220,8 @@ const HASHES = {
   'js/lib/familyForm.js': '4c07834bb89549c7',
   'js/lib/familyReview.js': '6bf096eb4e9cf043',
   'js/views/familyform.js': '23addcbf1f9930fc',
-  'js/lib/bindView.js': '118bd8b870aaafac',
-  'js/lib/roster.js': '1e33ee692b694475',
+  'js/lib/bindView.js': '1e75b380bc8996e9',
+  'js/lib/roster.js': 'dbf32aa8a62a3323',
   'js/lib/xlsx.js': '19081b1737651df5',
   'js/icons.js': '3bb268592ef33970',
   'js/mapPicker.js': 'eba3292f28ab2d25',
@@ -278,8 +278,8 @@ const HASHES = {
   'js/views/editor.js': '144076ce0d9a00a8',
   'js/views/report.js': 'd191de1897061bf7',
   'js/views/backup.js': 'bed6dce518db685a',
-  'js/views/people.js': 'e9ef8e99b15fbd37',
-  'js/views/bind.js': '04fbdccdb5cf3509',
+  'js/views/people.js': 'e6c33208140d1fcc',
+  'js/views/bind.js': '434c293ce1875ad8',
   'js/caseBackup.js': 'a8531c97f150be70',
   'js/lib/caseBackup.js': '00e5c36eae725e5f',
   'js/lib/zip.js': 'e31042348464528d',

@@ -6,7 +6,7 @@ import { state as cloud, email, isTrainee, isInsurer, onChange, ROLE_LABEL } fro
 import { HELD, OWNER_EMAIL } from '../config.js';
 import { myPid } from '../people.js';
 import { watchBind, submitBind, loadBinds, approveBind, rejectBind, unlink, birthdayOf, leavesList } from '../bind.js';
-import { MAX_COHORT, REASONS, formErrors, requestView, compareFields, approveBlocked, backendNote } from '../lib/bindView.js';
+import { MIN_COHORT, MAX_COHORT, REASONS, formErrors, requestView, compareFields, approveBlocked, backendNote } from '../lib/bindView.js';
 import { cohortText, peopleRows, todayTW } from '../lib/roster.js';
 import { page, leave, busy, errBox, showErrors, fld, card } from './people.js';
 
@@ -63,7 +63,7 @@ export async function render(el) {
       body.innerHTML = note;
       return;
     }
-    const cohorts = Array.from({ length: MAX_COHORT + 1 }, (_, i) => `<option value="${i}" ${request?.cohort === i ? 'selected' : ''}>${cohortText(i)}</option>`).join('');
+    const cohorts = Array.from({ length: MAX_COHORT - MIN_COHORT + 1 }, (_, k) => k + MIN_COHORT).map((i) => `<option value="${i}" ${request?.cohort === i ? 'selected' : ''}>${cohortText(i)}</option>`).join('');
     body.innerHTML = `${note}<p class="banner" role="status" data-offline hidden>目前離線，連上網路後才能送出。</p>
       <form class="card" id="bindForm" novalidate>
         <p>把 <b style="overflow-wrap:anywhere">${esc(email())}</b> 連到名冊上的你。四項都要和名冊相同。</p>

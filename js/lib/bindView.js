@@ -1,9 +1,9 @@
 // Gmail 綁定的畫面邏輯：欄位檢查、狀態說明、管理頁的分組與比對。純函式，測試在 tests/bindView.test.mjs。
 // 誰能綁誰、算不算相符的規則在 js/lib/bindMatch.js（後端也用同一份）
-import { MAX_COHORT } from './roster.js';
+import { MIN_COHORT, MAX_COHORT, cohortOk } from './roster.js';
 import { MAX_ATTEMPTS, normName, normPhone } from './bindMatch.js';
 
-export { MAX_COHORT };
+export { MIN_COHORT, MAX_COHORT };
 const lower = (s) => String(s ?? '').trim().toLowerCase();
 const realDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s || '') && !Number.isNaN(Date.parse(s)) && new Date(s).toISOString().slice(0, 10) === s;
 
@@ -18,7 +18,7 @@ export function formErrors(input, today) {
   const errors = {};
   if (!normName(value.name)) errors.name = '請填姓名';
   else if (value.name.length > 60) errors.name = '姓名太長了，請縮短一點';
-  if (value.cohort === null || value.cohort > MAX_COHORT) errors.cohort = '請選第幾期';
+  if (!cohortOk(value.cohort)) errors.cohort = '請選第幾期';
   if (!/^09\d{8}$/.test(value.phone)) errors.phone = '手機號碼要 10 碼，09 開頭，例如 0912-345-678';
   if (!realDate(value.birthday) || value.birthday < '1900-01-01' || value.birthday > today) errors.birthday = '請選你的出生年月日';
   return { errors, value };

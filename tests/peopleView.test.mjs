@@ -104,8 +104,8 @@ test('activityErrors：最後一天還沒到不能登記', () => {
   assert.deepEqual(Object.keys(activityErrors({ ...a, days: 3 }, '2026-10-10')), ['days']);
 });
 
-test('newPersonErrors：期別 0 到 20', () => {
+test('newPersonErrors：期別 0 到 9', () => {
   const p = { name: '王小明', start: '2026-01-01', expiry: '2029-01-01' };
-  for (const cohort of [0, 20]) assert.equal(newPersonErrors({ ...p, cohort }).errors.cohort, undefined);
-  for (const cohort of [-1, 21, 99, null]) assert.ok(newPersonErrors({ ...p, cohort }).errors.cohort);
+  for (const cohort of [0, 9]) assert.equal(newPersonErrors({ ...p, cohort }).errors.cohort, undefined);
+  for (const cohort of [-1, 10, 99, null]) assert.ok(newPersonErrors({ ...p, cohort }).errors.cohort);
 });

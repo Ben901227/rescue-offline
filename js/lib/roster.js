@@ -4,7 +4,10 @@ import { RATES, isValid, expiryNotice, settle } from './points.js';
 
 // 活動類別。順序就是登記畫面的順序；每天分數在 js/lib/points.js 的 RATES
 export const CATEGORIES = { retrain: '複訓', follow: '新訓跟課', support: '協助活動', assistant: '課程助教', coach: '主課教練', official: '公務協勤', mission: '搜救任務' };
-export const MAX_COHORT = 20; // 最多到第幾期，和 firestore.rules 的綁定申請相同；超過就沒辦法自動綁定
+// 目前有第 0 到 9 期。有新的一期時改 MAX_COHORT 就好；firestore.rules 收到 20，超過才要一起改
+export const MIN_COHORT = 0;
+export const MAX_COHORT = 9;
+export const cohortOk = (n) => Number.isInteger(n) && n >= MIN_COHORT && n <= MAX_COHORT;
 export const cohortText = (n) => (Number.isInteger(n) ? `第 ${n} 期` : '期別未填');
 export const MAX_DAYS = 60; // 和 firestore.rules 相同
 
@@ -54,7 +57,7 @@ export function newPersonErrors({ name, cohort, start, expiry, phone, emergency,
   if (!contact.phone) delete errors.phone;
   const value = { name: String(name ?? '').trim(), cohort, start, expiry, note: String(note ?? '').trim(), ...contact };
   if (!value.name || value.name.length > 60) errors.name = value.name ? '姓名太長了，最多 60 個字' : '請填姓名';
-  if (!Number.isInteger(cohort) || cohort < 0 || cohort > MAX_COHORT) errors.cohort = `請填第幾期，0 到 ${MAX_COHORT}`;
+  if (!cohortOk(cohort)) errors.cohort = `請填第幾期，${MIN_COHORT} 到 ${MAX_COHORT}`;
   if (!realDate(start)) errors.start = '請選日期';
   if (!realDate(expiry)) errors.expiry = '請選到期日';
   else if (realDate(start) && expiry <= start) errors.expiry = '到期日要比開始日晚';

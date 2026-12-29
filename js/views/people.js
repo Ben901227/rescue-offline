@@ -9,7 +9,7 @@ import { listPeople, listActivities, getPerson, myPid, staleSince, hasPending, s
 import { leaveTeam } from '../insurance.js';
 import { saveContact as sendContact } from '../callout.js';
 import { RATES, addYears, settle } from '../lib/points.js';
-import { MAX_COHORT, CATEGORIES, MAX_DAYS, NEED, cohortText, peopleRows, contactErrors, activityErrors, newPersonErrors, myStatus, noticeFor, todayTW } from '../lib/roster.js';
+import { MIN_COHORT, MAX_COHORT, cohortOk, CATEGORIES, MAX_DAYS, NEED, cohortText, peopleRows, contactErrors, activityErrors, newPersonErrors, myStatus, noticeFor, todayTW } from '../lib/roster.js';
 
 const PAGE = 30; // 名單一次顯示幾位，其餘按「顯示更多」
 const H1 = 'style="font-size:1.3rem"';
@@ -526,7 +526,7 @@ function editSheet(pid, p, done) {
     {
       check: (f) => {
         const v = get(f);
-        return { ...(v.name.trim() ? {} : { name: '請填姓名' }), ...(v.cohort === null || (Number.isInteger(v.cohort) && v.cohort >= 0 && v.cohort <= MAX_COHORT) ? {} : { cohort: `請填 0 到 ${MAX_COHORT} 的數字` }) };
+        return { ...(v.name.trim() ? {} : { name: '請填姓名' }), ...(v.cohort === null || v.cohort === p.cohort || cohortOk(v.cohort) ? {} : { cohort: `請填 ${MIN_COHORT} 到 ${MAX_COHORT} 的數字` }) };
       },
       save: (f) => savePerson(pid, get(f), { name: p.name, cohort: p.cohort, note: p.note }),
       done,
