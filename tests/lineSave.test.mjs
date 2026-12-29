@@ -7,7 +7,7 @@ import { db, resetDb } from './fixtures/memoryDb.mjs';
 import { encode, decode } from '../js/lib/fsCodec.js';
 
 const cloud = await import('../js/cloud.js');
-const { saveDay, canUseLine } = await import('../js/linechat.js');
+const { saveDay, saveFields, canUseLine } = await import('../js/linechat.js');
 cloud.start({ current: { id: 'demo-case' }, reload: async () => {} });
 
 const ME = 'a@example.com';
@@ -83,4 +83,29 @@ test('案件已經不在手機上：不會新增一個出來', async () => {
   await open('staff');
   assert.equal((await saveDay('gone', '2026-11-07', ['新的'])).blocked, true);
   assert.equal(calls.length, 0);
+});
+
+test('匯入欄位：只改選的；隊友同時改了同一欄會先問；離線或沒有權限不存', async () => {
+  await open('staff');
+  const base = await db.get('cases', ID);
+  const age = { key: 'subject.age', path: 'subject.age', type: 'one', value: '62' };
+  const day = { key: 'log:2026-11-07', path: 'log', type: 'log', date: '2026-11-07', value: '09:15 甲：出發' };
+  assert.equal((await saveFields(ID, [age, day], base)).uploaded, true);
+  assert.equal(server().subject.age, '62');
+  assert.deepEqual(server().log, [demo.log[0], { date: '11/07', entries: ['09:15 甲：出發'] }]);
+  assert.equal(server().meta.name, '示範山');
+
+  const seen = await db.get('cases', ID);
+  remote.set(PATH, encode({ ...server(), subject: { age: '63' } }));
+  await settle();
+  let asked = 0;
+  await saveFields(ID, [{ ...age, value: '64' }], seen, { ask: async () => (asked++, 'theirs') });
+  assert.equal(asked, 1);
+  assert.equal(server().subject.age, '63');
+
+  navigator.onLine = false;
+  assert.equal((await saveFields(ID, [age], seen)).blocked, true);
+  navigator.onLine = true;
+  await open('member');
+  assert.equal((await saveFields(ID, [age], seen)).blocked, true);
 });

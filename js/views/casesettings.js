@@ -50,7 +50,7 @@ export async function render(el, app) {
     ? `<section class="card"><h2>修改歷史</h2><div class="link-list"><a href="${historyHref(c)}">誰在什麼時候改了什麼${can.restore ? '，也可以還原' : ''}<span aria-hidden="true">›</span></a></div></section>`
     : '';
   const line = canUseLine(c)
-    ? `<section class="card"><h2>LINE 整理</h2><div class="link-list"><a href="${linechatHref(c)}">遮蔽群組對話的個資，整理成每日紀錄<span aria-hidden="true">›</span></a></div></section>`
+    ? `<section class="card"><h2>LINE 整理</h2><div class="link-list"><a href="${linechatHref(c)}">選群組的聊天記錄，整理成案件欄位<span aria-hidden="true">›</span></a></div></section>`
     : '';
   const family = familyCard(c);
   if (!can.edit) {

@@ -761,9 +761,13 @@ fieldset.fld { border: 0; padding: 0; margin-inline: 0; min-width: 0; }
 .lc-who li { display: flex; gap: 12px; padding: 6px 0; border-top: 1px solid var(--line); }
 .lc-who b { flex: none; min-width: 5em; }
 .lc-who span { min-width: 0; overflow-wrap: anywhere; }
-.lc-ai { margin: 12px 0; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); }
-.lc-ai:is(p) { border: 0; padding: 0; }
-#lcAiDone:focus { outline: none; }
-textarea.lc-draft:disabled { opacity: .6; }
+.lc-wait { display: block; width: 100%; height: 10px; margin: 12px 0; accent-color: var(--accent); }
+#lcRows .fam { margin-top: 12px; }
+#lcRows .fam-list label { display: flex; }
+.lc-val { display: flex; align-items: flex-start; gap: 8px; }
+.lc-val .fam-val { flex: 1 1 auto; min-width: 0; }
+.lc-val .btn { flex: none; }
+#lcRows textarea { width: 100%; font: inherit; line-height: 1.6; }
+.lc-edit-err:not(:empty) { color: var(--danger); font-weight: 600; margin: 6px 0; }
 textarea.lc-draft { font: inherit; line-height: 1.6; min-height: 280px; }
 #lcRange .fld, #lcEdit .fld, #lcDraft > .fld { margin-top: 12px; }

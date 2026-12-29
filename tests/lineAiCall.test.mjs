@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import './fixtures/cloudEnv.mjs';
 
 const { auth } = await import('../js/cloud.js');
-const { summarize, openModels, hasLineAi } = await import('../js/lineAi.js');
+const { extract, openModels, hasLineAi } = await import('../js/lineAi.js');
 const { settingsFor, useProject } = await import('../js/config.js');
 const { PROD_HOST, TEST_HOST, siteFor } = await import('../js/lib/site.js');
 const real = globalThis.fetch;
@@ -13,7 +13,7 @@ afterEach(() => {
   globalThis.fetch = real;
   auth.currentUser = before;
 });
-const ask = (signal) => summarize({ caseId: 'demo', model: 'gpt-oss-120b', text: '08:00 隊員 A：出發', signal });
+const ask = (signal) => extract({ caseId: 'demo', model: 'gpt-oss-120b', text: '08:00 隊員 A：出發', signal });
 const login = () => (auth.currentUser = { uid: 'u1', getIdToken: async () => 'tok' });
 
 test('送出案件、模型和文字；憑證放在標頭', async () => {
@@ -21,7 +21,7 @@ test('送出案件、模型和文字；憑證放在標頭', async () => {
   let got;
   globalThis.fetch = async (url, init) => ((got = { url, init }), Response.json({ text: '好', cut: false }));
   assert.deepEqual(await ask(), { text: '好', cut: false });
-  assert.match(got.url, /\/summarize$/);
+  assert.match(got.url, /\/extract$/);
   assert.equal(got.init.headers.Authorization, 'Bearer tok');
   assert.deepEqual(JSON.parse(got.init.body), { caseId: 'demo', model: 'gpt-oss-120b', text: '08:00 隊員 A：出發' });
 });

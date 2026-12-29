@@ -1,30 +1,34 @@
-// LINE 整理（#/linechat?id=案件）：選匯出的聊天記錄 → 遮蔽個資、人工檢查 → 複製，或存成每日搜救紀錄。
-// 使用者在第 3 步確認後，遮蔽後的一天文字會送給 AI 轉接程式（js/lineAi.js）整理；其他都不離開手機。
+// LINE 整理（#/linechat?id=案件）：選匯出的聊天記錄 → 自動遮蔽、送給 AI 轉接程式（js/lineAi.js）→ 預覽案件欄位 → 勾選後匯入。
+// 離開手機的只有自動遮蔽後的文字；代號是誰、電話對照都留在這一頁。
+// AI 不能用時，或使用者選「自己整理」：人工檢查遮蔽 → 複製，或存成每日搜救紀錄。
 // 對話和名字只放在這個檔案的 work 變數裡：不寫進 IndexedDB、localStorage、使用記錄或雲端，離開這一頁就清掉。
 // 所以這裡出錯時不能把內容放進錯誤訊息（js/log.js 會記下來並上傳）。
 import { esc, toast, copyText, pickFile, sheet, closeSheet, confirmBox } from '../ui.js';
 import { icon } from '../icons.js';
+import { db } from '../db.js';
 import { state as cloud, onChange } from '../cloud.js';
 import { watchTeam } from '../callout.js';
-import { canUseLine, saveDay } from '../linechat.js';
-import { hasLineAi, openModels, summarize } from '../lineAi.js';
-import { MODELS, MAX_TEXT, modelOf, errorText, tidy, mismatches } from '../lib/lineAi.js';
+import { canUseLine, saveDay, saveFields } from '../linechat.js';
+import { hasLineAi, openModels, extract } from '../lineAi.js';
+import { modelOf, errorText } from '../lib/lineAi.js';
+import { MAX_PARTS, MAX_DAY, labelledNames, maskedLines, splitParts, halve, readJson, toFields, fieldRows, fixValue } from '../lib/lineCase.js';
 import { parseChat, inRange } from '../lib/lineChat.js';
 import { createMasker, caseNames, fold } from '../lib/lineMask.js';
 import { chatText, draftFor, dayEntries, dayTitle, entriesOn } from '../lib/lineRecord.js';
 import { page, leave, busy, fld, showErrors } from './people.js';
+import { fieldName } from './editor.js';
 
 const PAGE = 100; // 檢查時一段幾則
 const MAX_MB = 20;
-const MAX_DAY = 5000; // 一天的紀錄最多幾個字：會同步到每個人的手機，只留重點
 const TEAM_WAIT = 4000; // 等召集名單（非搜救員的姓名）最多多久
 
 export const linechatHref = (c) => `#/linechat?id=${encodeURIComponent(c.id)}`;
 export { canUseLine };
 
-let work = null; // { chat, mask, from, to, list, step, at, seen, checked, drafts, day, teamMissing, open, model }
+let work = null; // { chat, mask, from, to, step, teamMissing }，自己整理：{ list, at, seen, checked, drafts, day }，AI：{ ai }（見 startAi）
+let self = false; // 選了「不用 AI，自己整理」：之後選的檔案都不送出
 let stop = () => {};
-let asking = null; // 正在等 AI 整理：{ date, model, quit }
+let asking = null; // 正在等 AI 整理：{ quit }
 const quitAsking = () => {
   asking?.quit.abort();
   asking = null;
@@ -35,6 +39,7 @@ export function destroy() {
   stop = () => {};
   if (work) toast('LINE 對話已經清掉');
   work = null;
+  self = false;
   leave();
 }
 
@@ -94,6 +99,7 @@ export async function render(el, app) {
   const id = new URLSearchParams(location.hash.split('?')[1] || '').get('id') || app.current?.id;
   const find = () => app.cases.find((x) => x.id === id);
   let c = find();
+  let base = null; // 預覽要匯入的欄位時，手機裡存的這個案件
   let team = null; // 召集核准的人（含非搜救員）；null：還沒讀到或讀不到
   let offTeam = null;
   let heard = () => {};
@@ -114,6 +120,8 @@ export async function render(el, app) {
       return;
     }
     if (!work?.step) return drawPick();
+    if (work.step === 'ai') return drawWait();
+    if (work.step === 'fields') return drawFields();
     if (work.step === 2) return drawCheck();
     drawResult();
   }
@@ -121,15 +129,18 @@ export async function render(el, app) {
   // ---------- 第 1 步：選檔案與日期 ----------
   function drawPick() {
     const chat = work?.chat;
+    const useAi = hasLineAi() && !self;
     const opts = (sel) => chat.days.map((d) => `<option value="${d.date}" ${d.date === sel ? 'selected' : ''}>${dayTitle(d.date)}・${count(d.count)} 則</option>`).join('');
     root.innerHTML = `${H1}
       <p class="muted">${esc(c.meta.title || c.meta.name)}</p>
-      <div class="banner plain" role="note">${icon('eyeOff')}<span><b>${hasLineAi() ? '對話只留在這一頁。</b>只有你選擇用 AI 整理時，才會送出遮蔽後的文字。' : '對話只留在這一頁，不會上傳。</b>'}離開這一頁就會清掉，要重新選檔案。</span></div>
+      ${useAi ? `<div class="banner plain" role="note">${icon('alert')}<span><b>選好檔案就會送給 AI 整理，送出後收不回來。</b>App 會先把電話、身分證字號和認得的姓名換成代號，再送到 Cloudflare。<b>暱稱、地址和名單外的姓名可能沒遮到。</b></span></div>`
+    : `<div class="banner plain" role="note">${icon('eyeOff')}<span><b>${work?.sent ? '剛才已經把遮蔽後的對話送給 AI，接下來的不會再送出。' : '對話只留在這一頁，不會上傳。'}</b>離開這一頁就會清掉，要重新選檔案。</span></div>`}
       <section class="card">
-        ${stepHtml(1, '選擇聊天記錄')}
+        ${useAi ? '<h2 class="lc-step" tabindex="-1">選擇聊天記錄</h2>' : stepHtml(1, '選擇聊天記錄')}
         <p class="small">先在 LINE 群組的設定按「傳送聊天記錄」，存成檔案。</p>
         <button type="button" class="btn ${chat ? '' : 'primary'}" style="width:100%;margin-top:10px" id="lcPick">${icon('folder')}${chat ? '換一個檔案' : '選擇檔案（.txt）'}</button>
         <div id="lcErr" role="alert"></div>
+        ${useAi ? '<p class="muted small" style="margin-top:10px">整理好會先給你看要匯入哪些案件欄位，你按「匯入」才會存。</p><button type="button" class="btn" style="width:100%;margin-top:10px" id="lcSelf">不用 AI，自己整理</button>' : ''}
         ${chat ? `<p style="margin-top:14px" role="status"><b>讀到 ${count(chat.messages.length)} 則訊息，共 ${chat.days.length} 天</b></p>
         <form id="lcRange">
           ${fld('from', '從哪一天', `<select id="f-from">${opts(work.from)}</select>`)}
@@ -140,6 +151,7 @@ export async function render(el, app) {
       </section>
       ${backLink()}`;
     root.querySelector('#lcPick').onclick = (e) => choose(e.currentTarget);
+    root.querySelector('#lcSelf')?.addEventListener('click', selfMade);
     const form = root.querySelector('#lcRange');
     if (!form) return;
     const pick = () => [form.querySelector('#f-from').value, form.querySelector('#f-to').value];
@@ -173,7 +185,7 @@ export async function render(el, app) {
         const chat = parseChat(await file.text());
         if (!chat.messages.length) return null;
         await Promise.race([teamReady, new Promise((r) => setTimeout(r, TEAM_WAIT))]);
-        const mask = createMasker({ known: caseNames(c, (team || []).map((t) => t.name)), speakers: chat.names, texts: chat.messages.map((m) => m.text) });
+        const mask = createMasker({ known: [...caseNames(c, (team || []).map((t) => t.name)), ...labelledNames(chat.messages.map((m) => m.text))], speakers: chat.names, texts: chat.messages.map((m) => m.text) });
         return { chat, mask, from: chat.days[0].date, to: chat.days.at(-1).date, step: 0, teamMissing: cloud.restricted && (!team || (!team.length && !navigator.onLine)) };
       });
     } catch {
@@ -182,12 +194,290 @@ export async function render(el, app) {
     btn.disabled = false; // 離線也能選檔案
     if (!alive() || !canUseLine(c)) return;
     if (!next) return fail('讀不出訊息。請確認選的是 LINE「傳送聊天記錄」存下來的 .txt 檔。');
+    quitAsking();
     work = next;
+    if (hasLineAi() && !self) return startAi();
     draw();
     root.querySelector('#f-from').focus({ preventScroll: true });
   }
 
-  // ---------- 第 2 步：檢查遮蔽 ----------
+  // ---------- 用 AI 整理成案件欄位 ----------
+  // work.ai：{ queue 還沒送的段, done 整理好的段, model, phones, short 只整理後面幾天, err, fields, picked, edit, saving }
+  function startAi() {
+    const { lines, phones } = maskedLines(inRange(work.chat.messages, work.from, work.to), work.mask);
+    const parts = splitParts(lines);
+    const queue = parts.slice(-MAX_PARTS);
+    work.ai = { queue, done: [], model: null, phones, short: queue.length < parts.length, err: queue.length ? '' : 'none', fields: [], picked: new Set(), edit: null, saving: false, saved: 0 };
+    if (work.ai.short) work.from = queue[0].lines[0].date;
+    work.step = 'ai';
+    if (queue.length) runAi();
+    else draw();
+    focusStep();
+  }
+
+  async function runAi() {
+    const mine = work;
+    const { ai } = mine;
+    const job = { quit: new AbortController() };
+    const gone = () => asking !== job || work !== mine || mine.ai !== ai || !alive();
+    asking = job;
+    ai.err = '';
+    drawWait();
+    const fail = (code) => {
+      asking = null;
+      ai.err = code;
+      drawWait();
+      root.querySelector('#lcAgain')?.focus({ preventScroll: true });
+    };
+    if (!ai.model) {
+      const open = await openModels();
+      if (gone()) return;
+      if (!open?.length) return fail(open ? 'off' : 'offline');
+      ai.model = open[0];
+      drawWait();
+    }
+    while (ai.queue.length) {
+      const part = ai.queue[0];
+      mine.sent = true;
+      const r = await extract({ caseId: id, model: ai.model, text: part.text, signal: job.quit.signal });
+      if (gone()) return;
+      const data = r.error ? null : readJson(r.text);
+      if (!data) {
+        // 太長寫不完，或寫壞了：切成兩半再試
+        const half = !r.error || ['empty', 'timeout'].includes(r.error) ? halve(part) : null;
+        if (!half) return fail(r.error || 'empty');
+        ai.queue.splice(0, 1, ...half);
+      } else {
+        ai.queue.shift();
+        ai.done.push({ ...part, data });
+      }
+      drawWait();
+    }
+    asking = null;
+    showFields();
+  }
+
+  function drawWait() {
+    const { ai } = work;
+    const total = ai.queue.length + ai.done.length;
+    if (!ai.err) {
+      root.innerHTML = `${H1}<section class="card"><h2 class="lc-step" tabindex="-1">AI 整理中…</h2>
+        <p role="status">${total > 1 ? `正在整理第 ${ai.done.length + 1} 段，共 ${total} 段。` : ''}${ai.model ? `大約還要 ${count(modelOf(ai.model).secs * ai.queue.length)} 秒。` : '正在連線…'}</p>
+        <progress class="lc-wait" max="${total}" value="${ai.done.length}" aria-label="整理進度"></progress>
+        <p class="muted small">請留在這一頁，離開就要重新選檔案。</p>
+        <button type="button" class="btn" style="width:100%;margin-top:10px" id="lcStop">取消</button></section>`;
+      root.querySelector('#lcStop').onclick = () => {
+        quitAsking();
+        work = null;
+        draw();
+        focusStep();
+      };
+      return;
+    }
+    const none = ai.err === 'none';
+    root.innerHTML = `${H1}<section class="card"><h2 class="lc-step" tabindex="-1">${none ? '沒有可以整理的文字' : '沒有整理完'}</h2>
+      <p class="banner err" role="alert">${none ? '這個檔案裡只有照片、貼圖或系統訊息。' : esc(errorText(ai.err))}</p>
+      <div class="stack" style="margin-top:12px">
+        ${none ? '' : `<button type="button" class="btn primary" style="width:100%" id="lcAgain">${ai.done.length ? '繼續整理' : '再試一次'}</button>`}
+        ${ai.done.length ? `<button type="button" class="btn" style="width:100%" id="lcPart">先看整理好的 ${ai.done.length} 段</button>` : ''}
+        ${none ? '' : '<button type="button" class="btn" style="width:100%" id="lcSelf">不用 AI，自己整理</button>'}
+        <button type="button" class="btn" style="width:100%" id="lcOther">換一個檔案</button>
+      </div></section>${backLink()}`;
+    root.querySelector('#lcAgain')?.addEventListener('click', runAi);
+    root.querySelector('#lcPart')?.addEventListener('click', showFields);
+    root.querySelector('#lcSelf')?.addEventListener('click', selfMade);
+    root.querySelector('#lcOther').onclick = () => {
+      work = null;
+      draw();
+      focusStep();
+    };
+  }
+  function selfMade() {
+    self = true;
+    if (work) work.step = 0;
+    draw();
+    focusStep();
+  }
+
+  // 比對和存檔都用手機裡存的那份：app.cases 補過空欄位，拿來存會誤以為隊友改過
+  async function readBase() {
+    const rec = await db.get('cases', id);
+    if (rec) base = rec;
+  }
+  async function showFields() {
+    const mine = work;
+    const { ai } = mine;
+    await readBase();
+    if (work !== mine || !alive() || !base) return;
+    ai.fields = toFields(ai.done, { people: work.mask.people(), phones: ai.phones });
+    // 案件還沒填、也沒有疑問的先勾好；會換掉現有內容的要自己勾
+    ai.picked = new Set(rowsOf().filter((r) => !r.same && !r.long && !r.doubts.length && (r.append || !r.current)).map((r) => r.key));
+    work.step = 'fields';
+    draw();
+    focusStep();
+  }
+  const rowsOf = () => fieldRows(work.ai.fields, base);
+
+  function drawFields() {
+    const { ai } = work;
+    const days = work.chat.days.map((d) => d.date).filter((d) => d >= work.from && d <= work.to);
+    const opts = (sel) => work.chat.days.map((d) => `<option value="${d.date}" ${d.date === sel ? 'selected' : ''}>${dayTitle(d.date)}・${count(d.count)} 則</option>`).join('');
+    root.innerHTML = `${H1}
+      <p class="muted">${esc(c.meta.title || c.meta.name)}</p>
+      <section class="card">
+        <h2 class="lc-step" tabindex="-1">要匯入的案件欄位</h2>
+        <p class="small">${dayTitle(days[0])}${days.length > 1 ? ` 到 ${dayTitle(days.at(-1))}` : ''}。勾選後<b>按「匯入」才會存進案件</b>。</p>
+        ${ai.short ? `<p class="banner" role="note" style="margin-top:8px">對話太長，只整理了 ${dayTitle(work.from)} 之後的。要更早的，請在最下面換日期。</p>` : ''}
+        ${ai.queue.length ? `<p class="banner" role="note" style="margin-top:8px">後面還有 ${ai.queue.length} 段沒整理到。</p>` : ''}
+        <p class="banner plain" role="note" style="margin-top:8px">${icon('alert')}<span><b>AI 會漏記，也會寫錯。</b>匯入前請對照原本的對話；寫著「請核對」的，是對話裡找不到的數字、時間或代號。</span></p>
+      </section>
+      <div id="lcRows"></div>
+      <details class="card fold"><summary><b>換日期，或自己整理</b></summary><div class="fold-body">
+        <form id="lcRange">
+          ${fld('from', '從哪一天', `<select id="f-from">${opts(work.from)}</select>`)}
+          ${fld('to', '到哪一天', `<select id="f-to">${opts(work.to)}</select>`)}
+          <button type="submit" class="btn" style="width:100%;margin-top:12px" data-net>用這幾天重新整理</button>
+        </form>
+        <button type="button" class="btn" style="width:100%;margin-top:8px" id="lcSelf">不用 AI，自己整理</button>
+      </div></details>
+      ${legend()}
+      <div class="btn-row"><a class="btn" href="#/case?id=${encodeURIComponent(id)}">完成，回案件設定</a></div>`;
+    root.querySelector('#lcSelf').onclick = selfMade;
+    const form = root.querySelector('#lcRange');
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      const [from, to] = [form.querySelector('#f-from').value, form.querySelector('#f-to').value];
+      if (showErrors(form, from > to ? { to: '結束的日子要在開始之後' } : {}) || ai.saving) return;
+      Object.assign(work, { from, to });
+      startAi();
+    };
+    const box = root.querySelector('#lcRows');
+    box.onchange = (e) => {
+      const { key } = e.target.dataset;
+      if (e.target.type !== 'checkbox' || !key) return;
+      e.target.checked ? ai.picked.add(key) : ai.picked.delete(key);
+      drawBar();
+    };
+    box.onclick = (e) => {
+      const b = e.target.closest('button');
+      if (!b || ai.saving) return;
+      if (b.id === 'lcSave') return importFields(b);
+      const f = ai.fields.find((x) => x.key === b.dataset.key);
+      if (b.dataset.do === 'edit') {
+        ai.edit = f.key;
+        drawRows();
+        box.querySelector('textarea').focus();
+      } else if (b.dataset.do === 'cancel') {
+        ai.edit = null;
+        drawRows();
+        focusRow(f.key);
+      } else if (b.dataset.do === 'ok') {
+        const v = fixValue(f, box.querySelector('textarea').value);
+        if (v.error) return void (box.querySelector('.lc-edit-err').textContent = v.error);
+        Object.assign(f, { value: v.value, doubts: [] });
+        ai.edit = null;
+        ai.picked.add(f.key);
+        drawRows();
+        focusRow(f.key);
+      }
+    };
+    drawRows();
+  }
+  const focusRow = (key) => [...root.querySelectorAll('#lcRows [data-do="edit"]')].find((x) => x.dataset.key === key)?.focus({ preventScroll: true });
+
+  function rowHtml(r, n) {
+    const name = r.path === 'log' ? dayTitle(r.date) : fieldName(r.path.split('.')).split('：').pop();
+    const val = `<span class="fam-val">${esc(r.value)}</span>`;
+    if (r.same) return `<li class="same"><div class="fam-head">${esc(name)} <span class="chip">案件已經有</span></div>${val}</li>`;
+    if (work.ai.edit === r.key) {
+      return `<li><label class="fam-head" for="lcEditText">${esc(name)}</label>
+        <textarea id="lcEditText" class="${r.path === 'log' ? 'lc-draft' : ''}" rows="${r.path === 'log' ? 12 : 3}" autocomplete="off" spellcheck="false">${esc(r.value)}</textarea>
+        <p class="lc-edit-err small" role="alert"></p>
+        <div class="btn-row"><button type="button" class="btn primary" data-do="ok" data-key="${esc(r.key)}">改好了</button><button type="button" class="btn" data-do="cancel" data-key="${esc(r.key)}">取消</button></div></li>`;
+    }
+    const tags = [
+      r.long ? '<span class="chip warn">太長，請先修改</span>' : '',
+      r.doubts.length ? '<span class="chip warn">請核對</span>' : '',
+      !r.current ? '<span class="chip">案件還沒填</span>' : r.append ? '<span class="chip">加在現有的後面</span>' : '<span class="chip warn">會換掉現有的</span>',
+    ].join(' ');
+    const two = r.current && !r.append;
+    const change = `<button type="button" class="btn" data-do="edit" data-key="${esc(r.key)}" aria-label="修改${esc(name)}">修改</button>`;
+    return `<li><label class="fam-head"><input type="checkbox" id="lcPick${n}" data-key="${esc(r.key)}" ${work.ai.picked.has(r.key) && !r.long ? 'checked' : ''} ${r.long ? 'disabled' : ''}><span>${esc(name)}</span> ${tags}</label>
+      ${two ? `<span class="fam-two"><span><small>AI 整理的</small>${val}</span><span><small>案件現有的</small><span class="fam-val">${esc(r.current)}</span></span></span>` : r.edit ? `<div class="lc-val">${val}${change}</div>` : val}
+      ${r.doubts.length ? `<p class="small" style="margin-top:6px">對話裡找不到：${r.doubts.map((d) => `「${esc(d)}」`).join('、')}</p>` : ''}
+      ${two && r.edit ? `<div style="margin-top:8px">${change}</div>` : ''}</li>`;
+  }
+
+  async function refreshRows() {
+    await readBase();
+    if (alive() && work?.step === 'fields' && !work.ai.edit && !work.ai.saving) drawRows();
+  }
+  function drawRows() {
+    const box = root.querySelector('#lcRows');
+    if (!box) return;
+    const { ai } = work;
+    const groups = new Map();
+    for (const r of rowsOf()) {
+      const title = fieldName(r.path.split('.')).split('：')[0];
+      groups.set(title, [...(groups.get(title) || []), r]);
+    }
+    let n = 0;
+    box.dataset.left = [...groups.values()].flat().some((r) => !r.same) ? '1' : '';
+    const done = ai.saved ? `<div class="banner ok" role="status" id="lcSaved" tabindex="-1">${icon('checkCircle')}<span><b>已匯入 ${ai.saved} 項。</b>要再改，請到<a href="#/edit?id=${encodeURIComponent(id)}">編輯案件資料</a>。</span></div>` : '';
+    box.innerHTML = groups.size
+      ? `${done}${[...groups].map(([title, rows]) => `<section class="card fam"><h2>${esc(title)}</h2><ul class="fam-list">${rows.map((r) => rowHtml(r, n++)).join('')}</ul></section>`).join('')}
+        ${box.dataset.left ? '<div class="lc-bar"><button type="button" class="btn primary" id="lcSave" data-net></button></div>' : ''}`
+      : '<section class="card"><p>這段對話裡沒有找到可以放進案件的內容。</p></section>';
+    drawBar();
+  }
+  const chosen = () => rowsOf().filter((r) => !r.same && !r.long && work.ai.picked.has(r.key));
+  function drawBar() {
+    const b = root.querySelector('#lcSave');
+    if (!b) return;
+    const k = chosen().length;
+    b.textContent = work.ai.edit ? '先改好正在修改的欄位' : k ? `匯入勾選的 ${k} 項` : '先勾選要匯入的欄位';
+    b.disabled = !k || !!work.ai.edit;
+  }
+
+  async function importFields(btn) {
+    const mine = work;
+    const { ai } = mine;
+    const rows = chosen();
+    if (!rows.length || ai.edit) return;
+    const over = rows.filter((r) => r.current && !r.append).map((r) => fieldName(r.path.split('.')));
+    if (!(await confirmBox(`把 ${rows.length} 項存進「${c.meta.name}」？看得到這個案件的人都會看到。${over.length ? `會換掉現有的：${over.join('、')}。` : ''}`, { ok: '匯入' }))) return;
+    if (work !== mine || !alive() || ai.saving) return;
+    ai.saving = true;
+    root.querySelector('#lcRows').inert = true;
+    let r;
+    try {
+      r = await busy(btn, '匯入中…', () => saveFields(id, ai.fields.filter((f) => rows.some((x) => x.key === f.key)), base));
+    } catch {
+      r = { blocked: true, reason: '沒有存進去，請再試一次' }; // 錯誤內容可能帶到對話
+    }
+    ai.saving = false;
+    if (!r.blocked) await app.reload();
+    await readBase();
+    if (work !== mine || !alive()) return;
+    c = find() || c;
+    root.querySelector('#lcRows').inert = false;
+    if (r.blocked) {
+      drawBar();
+      return toast(r.reason, 6000);
+    }
+    // 存檔時可能選了保留隊友的，只算真的進了案件的
+    const kept = rowsOf().filter((x) => x.same && rows.some((y) => y.key === x.key));
+    ai.saved += kept.length;
+    kept.forEach((x) => ai.picked.delete(x.key));
+    if (!r.uploaded) toast(r.reason, 6000);
+    else if (!kept.length) toast('保留案件原本的內容，沒有匯入', 5000);
+    drawRows();
+    const at = root.querySelector('#lcSaved');
+    at?.focus({ preventScroll: true });
+    at?.scrollIntoView({ block: 'center' });
+  }
+
+  // ---------- 自己整理，第 2 步：檢查遮蔽 ----------
   const pages = () => Math.ceil(work.list.length / PAGE);
   const shown = () => work.list.slice(work.at * PAGE, (work.at + 1) * PAGE);
   const legend = () => {
@@ -349,9 +639,9 @@ export async function render(el, app) {
     };
   }
 
-  // ---------- 第 3 步：複製、存成每日紀錄 ----------
+  // ---------- 自己整理，第 3 步：複製、存成每日紀錄 ----------
   const draftOf = (date) => {
-    if (!work.drafts.has(date)) work.drafts.set(date, { text: draftFor(work.list, date, work.mask), edited: false, saved: false, ai: null, past: [], err: '' });
+    if (!work.drafts.has(date)) work.drafts.set(date, { text: draftFor(work.list, date, work.mask), edited: false, saved: false });
     return work.drafts.get(date);
   };
   function drawResult() {
@@ -379,9 +669,8 @@ export async function render(el, app) {
       drawDraft();
     };
     root.querySelector('#lcBack').onclick = async () => {
-      if ([...work.drafts.values()].some((d) => (d.edited || d.ai) && !d.saved) && !(await confirmBox('回去檢查會放棄改過的草稿，確定？', { ok: '放棄草稿' }))) return;
+      if ([...work.drafts.values()].some((d) => d.edited && !d.saved) && !(await confirmBox('回去檢查會放棄改過的草稿，確定？', { ok: '放棄草稿' }))) return;
       if (!work) return;
-      quitAsking();
       for (const [d, x] of work.drafts) if (!x.saved) work.drafts.delete(d);
       Object.assign(work, { step: 2, checked: false });
       draw();
@@ -392,120 +681,6 @@ export async function render(el, app) {
       save(e.target);
     };
     drawDraft();
-    if (hasLineAi() && !work.open) loadModels();
-  }
-
-  // ---------- AI 整理：只送遮蔽後的文字，結果放進草稿，不會自己存 ----------
-  // work.open：還沒問是 undefined，連不上是 null，連得上是可以選的模型編號
-  async function loadModels() {
-    const mine = work;
-    mine.open = undefined;
-    const open = await openModels();
-    if (work !== mine || !alive()) return;
-    work.open = open;
-    if (!open?.includes(work.model)) work.model = open?.[0];
-    drawAi();
-  }
-  const listed = (x) => x.map((v) => `「${esc(v)}」`).join('、');
-  function doubts(ai) {
-    const m = ai.doubts;
-    const rows = [m.times.length && `時間對不上：${listed(m.times)}`, m.who.length && `可能不是這個人說的：${listed(m.who)}`, m.numbers.length && `對話裡沒有的數字：${listed(m.numbers)}`, m.codes.length && `對話裡沒有的代號：${listed(m.codes)}`, ai.cut && 'AI 沒有寫完，可能少了一段'].filter(Boolean);
-    return rows.length ? `<div class="banner" role="note" style="margin-top:8px">${icon('alert')}<span><b>請核對這些地方</b><br>${rows.join('<br>')}</span></div>` : '';
-  }
-  function drawAi() {
-    const box = root.querySelector('#lcAi');
-    if (!box) return;
-    const d = draftOf(work.day);
-    const busyNow = !!asking;
-    root.querySelector('#f-day').disabled = busyNow;
-    for (const el of root.querySelectorAll('#f-text, #lcDraft [type="submit"]')) el.disabled = busyNow;
-    if (busyNow) {
-      const m = modelOf(asking.model);
-      box.innerHTML = `<div class="lc-ai"><p role="status"><b>${esc(m.name)} 整理中…</b></p><p class="muted small">大約 ${m.secs} 秒，請留在這一頁。</p><button type="button" class="btn" style="width:100%;margin-top:8px" id="lcStop">取消</button></div>`;
-      box.querySelector('#lcStop').onclick = () => {
-        quitAsking();
-        drawAi();
-        box.querySelector('#lcAsk')?.focus({ preventScroll: true });
-      };
-      return;
-    }
-    const err = d.err ? `<p class="banner err" role="alert">${esc(d.err)}</p>` : '';
-    if (work.open === undefined) {
-      box.innerHTML = '<p class="muted small lc-ai" role="status">正在確認 AI 整理能不能用…</p>';
-      return;
-    }
-    if (!work.open?.length) {
-      box.innerHTML = `<div class="lc-ai"><p class="small" role="status">${work.open ? 'AI 整理還沒開放。' : '現在連不上 AI 整理。'}你可以自己整理下面的草稿。</p><button type="button" class="btn" style="width:100%;margin-top:8px" id="lcAgain">再試一次</button></div>`;
-      box.querySelector('#lcAgain').onclick = () => {
-        loadModels();
-        drawAi();
-      };
-      return;
-    }
-    const opts = MODELS.map((m) => {
-      const open = work.open.includes(m.id);
-      return `<option value="${m.id}" ${open ? '' : 'disabled'} ${m.id === work.model ? 'selected' : ''}>${esc(m.name)}${open ? '' : '（還沒開放）'}</option>`;
-    }).join('');
-    box.innerHTML = `<div class="lc-ai">
-      ${d.ai ? `<div class="banner ok" id="lcAiDone" role="status" tabindex="-1">${icon('checkCircle')}<span><b>${esc(modelOf(d.ai.model).name)} 整理好了，還沒存。</b>AI 會漏記或寫錯，請對照原本的對話看完再存。</span></div>${doubts(d.ai)}` : ''}
-      ${fld('model', '用 AI 整理', `<select id="f-model">${opts}</select>`)}
-      <p class="muted small" id="lcBy" role="status" style="margin-top:6px"></p>
-      ${err}
-      <button type="button" class="btn" style="width:100%;margin-top:10px" id="lcAsk" data-net ${navigator.onLine ? '' : 'disabled'}>${d.ai ? '重新整理這一天' : '整理這一天'}</button>
-      <p class="muted small" data-offline ${navigator.onLine ? 'hidden' : ''}>要連上網路才能用 AI 整理。</p>
-      ${d.ai ? '<button type="button" class="btn" style="width:100%;margin-top:8px" id="lcUndo">換回上一份草稿</button>' : ''}
-    </div>`;
-    const by = () => {
-      const m = modelOf(work.model);
-      box.querySelector('#lcBy').textContent = `遮蔽後的文字會送到 ${m.by}，大約 ${m.secs} 秒。`;
-    };
-    by();
-    box.querySelector('#f-model').onchange = (e) => {
-      work.model = e.target.value;
-      by();
-    };
-    box.querySelector('#lcAsk').onclick = askAi;
-    box.querySelector('#lcUndo')?.addEventListener('click', async () => {
-      const mine = work;
-      if (d.edited && !(await confirmBox('整理後又改過的內容會不見，確定換回？', { ok: '換回' }))) return;
-      if (work !== mine || !alive() || asking || !d.past.length) return;
-      Object.assign(d, d.past.pop(), { err: '' });
-      drawDraft();
-      root.querySelector('#f-text').focus({ preventScroll: true });
-      toast('已換回上一份草稿');
-    });
-  }
-
-  async function askAi() {
-    const date = work.day;
-    const d = draftOf(date);
-    const m = modelOf(work.model);
-    // 一律送遮蔽後的原文，不送編輯過的草稿：草稿可能已經把代號改回名字
-    const source = draftFor(work.list, date, work.mask);
-    const fail = (code) => {
-      d.err = errorText(code);
-      drawAi();
-    };
-    if (!source) return fail('empty');
-    if (source.length > MAX_TEXT) return fail('long');
-    const mine = work;
-    if (!(await confirmBox(`把 ${dayTitle(date)} 遮蔽後的 ${count(source.length)} 個字，送到 ${m.by} 的 ${m.name} 整理？送出後收不回來。${d.edited ? '你改過的草稿會被換掉，可以再換回來。' : ''}`, { ok: '送出整理' }))) return;
-    if (work !== mine || !alive() || asking || work.day !== date) return;
-    const job = { date, model: m.id, quit: new AbortController() };
-    asking = job;
-    d.err = '';
-    drawAi();
-    const r = await summarize({ caseId: id, model: m.id, text: source, signal: job.quit.signal });
-    if (asking !== job || work !== mine || !alive()) return; // 取消了，或已經離開
-    asking = null;
-    const text = tidy(r.text);
-    if (r.error || !text) return fail(r.error || 'empty');
-    d.past.push({ text: d.text, edited: d.edited, ai: d.ai });
-    Object.assign(d, { text, edited: false, ai: { model: m.id, cut: r.cut === true, doubts: mismatches(source, text) } });
-    drawDraft();
-    const done = root.querySelector('#lcAiDone');
-    done.focus({ preventScroll: true });
-    done.scrollIntoView({ block: 'center' });
   }
 
   function drawDraft() {
@@ -516,7 +691,7 @@ export async function render(el, app) {
       return;
     }
     const had = entriesOn(c.log, work.day).length;
-    box.innerHTML = `${hasLineAi() ? '<div id="lcAi"></div>' : ''}${fld('text', '紀錄內容', `<textarea id="f-text" class="lc-draft" rows="12" autocomplete="off" spellcheck="false">${esc(d.text)}</textarea>`)}
+    box.innerHTML = `${fld('text', '紀錄內容', `<textarea id="f-text" class="lc-draft" rows="12" autocomplete="off" spellcheck="false">${esc(d.text)}</textarea>`)}
       <p class="muted small" id="lcLen" role="status"></p>
       ${had ? `<p class="small">案件這一天已經有 ${had} 則紀錄，新的會加在後面。</p>` : ''}
       <button type="submit" class="btn primary" style="width:100%;margin-top:12px">${icon('cloud')}存進這一天的紀錄</button>`;
@@ -527,13 +702,12 @@ export async function render(el, app) {
       Object.assign(d, { text: area.value, edited: true });
       len();
     };
-    drawAi();
   }
 
   async function save(form) {
     const date = work.day;
     const d = draftOf(date);
-    if (d.saved || asking) return;
+    if (d.saved) return;
     const entries = dayEntries(d.text);
     if (showErrors(form, !entries.length ? { text: '這一天還沒有內容' } : d.text.length > MAX_DAY ? { text: `太長了，請刪到 ${count(MAX_DAY)} 字以內，只留重點` } : {})) return;
     if (!(await confirmBox(`把 ${count(entries.length)} 則紀錄存進「${c.meta.name}」的 ${dayTitle(date)}？看得到這個案件的人都會看到。`, { ok: '存進案件' }))) return;
@@ -569,7 +743,8 @@ export async function render(el, app) {
     c = find();
     const can = canUseLine(c);
     loadTeam();
-    if (can && drawn) return; // 正在檢查或編輯，不重畫
+    // 正在檢查或編輯，不重畫；預覽時案件現有的內容要跟著換
+    if (can && drawn) return void (work?.step === 'fields' && refreshRows());
     if (!can && work) {
       quitAsking();
       work = null;

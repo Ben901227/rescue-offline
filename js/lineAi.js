@@ -1,4 +1,4 @@
-// 請轉接程式（ai-worker/）用 AI 整理遮蔽後的一天對話。只送遮蔽後的文字；內容和結果不存、不記錄。
+// 請轉接程式（ai-worker/）用 AI 把遮蔽後的對話整理成案件欄位。只送遮蔽後的文字；內容和結果不存、不記錄。
 // 失敗時只回代碼（說明在 js/lib/lineAi.js 的 errorText），不丟出原本的錯誤：那可能帶到對話。
 import { LINE_AI_URL } from './config.js';
 import { auth } from './cloud.js';
@@ -56,10 +56,10 @@ async function loginToken() {
   }
 }
 
-// 回傳 { text, cut } 或 { error }
-export async function summarize({ caseId, model, text, signal }) {
+// 回傳 { text, cut } 或 { error }。text 是 JSON，用 js/lib/lineCase.js 的 readJson 讀
+export async function extract({ caseId, model, text, signal }) {
   const token = await loginToken();
   if (token.error) return token;
-  const r = await call('/summarize', { method: 'POST', headers: { Authorization: `Bearer ${token.ok}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ caseId, model, text }) }, ASK_MS, signal);
+  const r = await call('/extract', { method: 'POST', headers: { Authorization: `Bearer ${token.ok}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ caseId, model, text }) }, ASK_MS, signal);
   return r?.error || typeof r?.text === 'string' ? r : { error: 'failed' };
 }

@@ -968,36 +968,35 @@ footer { margin-top: 40px; color: var(--muted); font-size: .9rem; text-align: ce
     <article class="step" id="s26">
       <div class="step-head"><span class="num">26</span><h3>整理 LINE 群組對話（帶隊官、幹部）</h3></div>
       <a class="tour-link" href="./?tour=linechat#/list"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" focusable="false"><polygon points="6 4 20 12 6 20 6 4"/></svg>在 App 裡帶我看一次</a>
-      <p>把 LINE 群組的對話遮掉個資，整理成案件的每日搜救紀錄。只有<b>幹部、管理員和這個案件的帶隊官</b>看得到；還沒切換成「只有參與的人看得到」之前，只有幹部和管理員可以用。</p>
+      <p>選一個 LINE 聊天記錄的檔案，AI 會整理成<b>案件欄位</b>（失聯者、穿著裝備、分組、每日搜救紀錄…），你看過、勾選後再匯入。只有<b>幹部、管理員和這個案件的帶隊官</b>看得到；還沒切換成「只有參與的人看得到」之前，只有幹部和管理員可以用。</p>
       <ol class="do">
         <li><b>先從 LINE 存檔案</b>：打開群組，點右上角的選單，進「設定」，按「傳送聊天記錄」，把檔案存到手機。不同版本的 LINE，按鈕位置可能不太一樣。</li>
         <li>回到 App，在 <b class="key">摘要</b> 頁最下面按 <span class="btnlike plain">案件設定</span>，找到「LINE 整理」，點進去。</li>
-        <li>按 <span class="btnlike">選擇檔案（.txt）</span>，再選要整理哪幾天，按 <span class="btnlike">開始檢查</span>。天數越少，要看的越少。</li>
-        <li><b>一段一段檢查</b>。電話、身分證字號、email 和已知的姓名會自動換成代號，例如「隊員 A」；同一個人都是同一個代號。「張隊長」「陳小姐」「陳姓山友」這類稱呼也會遮，例如「人員 A（隊長）」。看完一段，按 <span class="btnlike plain">下一段</span>。
+        <li>按 <span class="btnlike">選擇檔案（.txt）</span>。<b>選好就會送給 AI 整理，送出後收不回來</b>。對話長的話要等幾分鐘，請留在這一頁。</li>
+        <li><b>看預覽</b>。每一項都寫著要放進案件的哪一格，不對就按 <span class="btnlike plain">修改</span>。
           <ul>
-            <li><b>漏掉的</b>：用手指選取文字，再按 <span class="btnlike plain">遮住文字</span>。也可以直接按，再把字打進去。</li>
-            <li><b>遮錯的</b>：點一下代號，選「只取消這一處」或「一樣的文字都取消」。</li>
+            <li><b>案件還沒填</b>、<b>加在現有的後面</b>：已經先勾好。</li>
+            <li><b>會換掉現有的</b>：旁邊會列出案件現在的內容，要換才自己勾。</li>
+            <li><b>請核對</b>：有對話裡找不到的數字、時間或代號，不會先勾，請回去對照。</li>
           </ul>
         </li>
-        <li>全部看完，勾選「我看完了…」，按 <span class="btnlike">下一步</span>。</li>
-        <li>可以按 <span class="btnlike plain">複製遮蔽後的文字</span>。要存成紀錄，就選日期，<b>刪掉不需要的、留下重點</b>，再按 <span class="btnlike">存進這一天的紀錄</span>。一次存一天，要有網路才能存。</li>
+        <li>按 <span class="btnlike">匯入勾選的 … 項</span>，確認後才會存進案件，要有網路才能存。</li>
       </ol>
-      <p><b>請 AI 幫忙整理</b>（畫面上有「用 AI 整理」才能用，要有網路）：</p>
-      <ol class="do">
-        <li>選好日期，再選一個模型。寫著「還沒開放」的不能選。</li>
-        <li>按 <span class="btnlike plain">整理這一天</span>。App 會說明文字要送到哪一家公司，確定才按 <span class="btnlike">送出整理</span>。<b>送出後收不回來</b>。</li>
-        <li>等幾秒到半分鐘，不要離開這一頁。整理好的內容會放進「紀錄內容」，<b>還沒有存</b>。</li>
-        <li><b>從頭看過一遍</b>，和原本的對話對照。AI 會漏記，也會寫錯。App 會列出一些要核對的時間、數字、代號和發言的人，但不是每個錯都抓得到。</li>
-        <li>沒問題再按 <span class="btnlike">存進這一天的紀錄</span>。不滿意就換一個模型重新整理，或按 <span class="btnlike plain">換回上一份草稿</span>。</li>
-      </ol>
-      <p><b>一定要自己看過</b>：App 只認得固定的寫法和名單上的名字，<b>暱稱、外號、地址和名單外的姓名很可能沒遮到</b>。</p>
+      <p><b>送出去的是什麼</b>：App 會先把電話、身分證字號、email、認得的姓名，和寫著「住址：」「生日：」的內容換成代號，再送到 Cloudflare 的 AI。代號是誰只留在你的手機，整理好才換回名字和電話。<b>暱稱、外號、沒寫「住址：」的地址和名單外的姓名，很可能沒遮到</b>。不想送出的對話，請不要選。</p>
       <ul>
-        <li><b>原本的對話和姓名不會上傳</b>，也不會存在 App 裡。只有你按「送出整理」時，才會把<b>遮蔽後</b>的那一天送給 AI。離開這一頁或關掉 App 就會清掉，要重新選檔案。存進案件的，只有你最後確認的那幾行。</li>
-        <li>案件那一天已經有紀錄時，新的會<b>加在後面</b>，不會蓋掉原本的。存進去後要再改，到「編輯案件資料」的每日搜救紀錄。</li>
-        <li><b>代號只在這一次有效</b>：下次再整理，「隊員 A」可能是另一個人。存進案件前，請改成大家看得懂的稱呼，例如「第一組」。</li>
-        <li>忘記代號是誰，點開「代號是誰」就看得到，只有你看得到。</li>
+        <li><b>AI 會漏記，也會寫錯</b>，匯入前一定要對照原本的對話。座標不會自動填進地圖，只會留在紀錄的文字裡。</li>
+        <li>對話太長時，只會整理後面幾天，畫面會寫從哪一天開始。要更早的，打開最下面的「<b>換日期，或自己整理</b>」，選好日期再按 <span class="btnlike plain">用這幾天重新整理</span>。</li>
+        <li>中途失敗時，按 <span class="btnlike">繼續整理</span> 會從沒整理好的地方接著做。</li>
+        <li>離開這一頁或關掉 App，對話和還沒匯入的內容就會清掉，要重新選檔案。</li>
         <li>從 LINE 存下來的檔案還在你的手機裡，用完請自己刪掉。</li>
       </ul>
+      <p><b>不用 AI，自己整理</b>：不想把對話送出去，或 AI 連不上時，在選檔案<b>之前</b>先按 <span class="btnlike plain">不用 AI，自己整理</span>，對話就不會離開手機。有些站沒有開 AI，會直接是這個方法。</p>
+      <ol class="do">
+        <li>選要整理哪幾天，按 <span class="btnlike">開始檢查</span>。</li>
+        <li>一段一段看。漏掉的用手指選取，按 <span class="btnlike plain">遮住文字</span>；遮錯的點一下代號，選「只取消這一處」或「一樣的文字都取消」。</li>
+        <li>全部看完，勾選「我看完了…」，按 <span class="btnlike">下一步</span>。</li>
+        <li>可以按 <span class="btnlike plain">複製遮蔽後的文字</span>；或選日期，刪掉不需要的，再按 <span class="btnlike">存進這一天的紀錄</span>。「隊員 A」這類代號每次可能是不同人，存之前請改成看得懂的稱呼。</li>
+      </ol>
     </article>
 
     <article class="step" id="s27">

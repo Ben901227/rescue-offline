@@ -1,5 +1,5 @@
 // 改了任何 App 檔案就執行 npm run bump（自動加版號、更新雜湊）。手機下次連線時會更新快取。
-const VERSION = 'v0.1.5';
+const VERSION = 'v0.1.6';
 // 還能用的最低版本：比它舊的手機連上網路時會被擋住，要先更新（v0.1.1 起的 App 才看得懂）。
 // 平常不用動。只有舊版會弄壞資料、或讀不懂新格式時才調高，而且不能高於 VERSION。
 const MIN_APP = 'v0.1.0';
@@ -62,6 +62,7 @@ const SHELL = [
   'js/linechat.js',
   'js/lineAi.js',
   'js/lib/lineAi.js',
+  'js/lib/lineCase.js',
   'js/lib/lineChat.js',
   'js/lib/lineMask.js',
   'js/lib/lineRecord.js',
@@ -160,9 +161,9 @@ const SHELL = [
 const HASHES = {
   './': '7c5ba8e861d66d50',
   'index.html': '7c5ba8e861d66d50',
-  'guide.html': 'c8184fc2bf18ae63',
+  'guide.html': '7351e48e819fecb2',
   'manifest.webmanifest': '226050f8eb992580',
-  'css/app.css': 'b524f4cc2c882f70',
+  'css/app.css': 'f8d5768d2bb778ca',
   'js/boot.js': '214e5945dff582ca',
   'js/app.js': '9bed8d9b0ccd8714',
   'js/db.js': '2bf88847ed29b5bc',
@@ -172,7 +173,7 @@ const HASHES = {
   'js/geo.js': '8747a487943fd124',
   'js/markers.js': '47697f15a7bc6778',
   'js/tiles.js': 'ca85275788e2e470',
-  'js/version.js': '4f97dd5acb55d207',
+  'js/version.js': 'a95f93cbc3f2dad5',
   'js/update.js': 'c73ad596291facc4',
   'js/updateUi.js': '7b61391792a92d1b',
   'js/lib/minVersion.js': '4e3f72ac2060bebf',
@@ -209,13 +210,14 @@ const HASHES = {
   'js/attendance.js': '399cb4a997bd7fef',
   'js/servedOutbox.js': '1dd9b0513ce5786d',
   'js/views/attendance.js': 'f855678250151472',
-  'js/linechat.js': '0b01662074993798',
-  'js/lineAi.js': 'f15037770d078f4a',
-  'js/lib/lineAi.js': 'dd2e047c99476fd0',
+  'js/linechat.js': 'd34f4ba92c5bed6c',
+  'js/lineAi.js': '5a7175e60c19d8ca',
+  'js/lib/lineAi.js': 'a0290d5b50a653ff',
+  'js/lib/lineCase.js': '515930d2e63fe0c7',
   'js/lib/lineChat.js': '4d836f167c5234bd',
   'js/lib/lineMask.js': '53aac504abf53f76',
   'js/lib/lineRecord.js': 'f7feb24c08f1c3e9',
-  'js/views/linechat.js': 'eafaff0d793acbc4',
+  'js/views/linechat.js': 'f807c2cf0bf1f0e5',
   'js/familyForm.js': '669fff148ba2473e',
   'js/lib/familyForm.js': '4c07834bb89549c7',
   'js/lib/familyReview.js': '6bf096eb4e9cf043',
@@ -249,7 +251,7 @@ const HASHES = {
   'js/lib/handshakeOrder.js': 'b3ee4e6359de2d8b',
   'js/lib/handshakeTile.js': '4707bbad6079ebc2',
   'js/tour.js': 'fde85c8dcc1c3043',
-  'js/lib/tours.js': '91497ba86f51eaf9',
+  'js/lib/tours.js': 'cecb8c6d9c3c792f',
   'js/lib/viewshed.js': '99717fd3a78688d7',
   'js/lib/terrarium.js': 'a8672524fae38160',
   'js/lib/mask.js': '1cfb75f8757426ad',
@@ -271,7 +273,7 @@ const HASHES = {
   'js/views/tasks.js': '6cdfe25c369752dc',
   'js/views/cases.js': 'd30a3e46400ed826',
   'js/views/settings.js': '75d6d2b2498f934d',
-  'js/views/casesettings.js': '61e91ea5cf25f2e1',
+  'js/views/casesettings.js': '87eb87bc2e44c68b',
   'js/views/caseaccess.js': '63f19cb8b4ebc076',
   'js/views/history.js': '1b4e96ba30c310dd',
   'js/views/directory.js': '18864ebde484d71a',

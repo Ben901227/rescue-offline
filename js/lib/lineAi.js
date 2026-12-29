@@ -1,24 +1,24 @@
 // 用 AI 整理遮蔽後的 LINE 對話：App 和轉接程式（ai-worker/）共用的模型清單，以及整理結果的核對。純函式，測試在 tests/lineAi.test.mjs。
 
-export const MAX_TEXT = 30000; // 一天的文字最多幾個字，轉接程式也會擋
+export const MAX_TEXT = 30000; // 一次最多送幾個字，超過轉接程式會擋
 // id 給 App 和轉接程式溝通用；upstream 是服務商的模型名稱；secs 是試過的平均秒數
 export const MODELS = [
-  { id: 'gpt-oss-120b', name: 'GPT-OSS 120B', by: 'Cloudflare', upstream: '@cf/openai/gpt-oss-120b', secs: 25 },
+  { id: 'gpt-oss-120b', name: 'GPT-OSS 120B', by: 'Cloudflare', upstream: '@cf/openai/gpt-oss-120b', secs: 45 },
   { id: 'gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash-Lite', by: 'Google', upstream: 'gemini-3.5-flash-lite', secs: 3 },
   { id: 'gemini-3.1-flash-lite', name: 'Gemini 3.1 Flash-Lite', by: 'Google', upstream: 'gemini-3.1-flash-lite', secs: 4 },
 ];
 export const modelOf = (id) => MODELS.find((m) => m.id === id) || null;
 
-const SOON = '，請稍後再試，或換一個模型';
+const SOON = '，請稍後再試';
 const ERRORS = {
   offline: '連不上 AI 整理，請到訊號好的地方再試',
   signin: '登入已經過期，請重新登入再試',
   denied: '你不能整理這個案件的對話',
-  long: `這一天的文字超過 ${MAX_TEXT.toLocaleString('en-US')} 字，沒辦法用 AI 整理`,
+  long: '這一段對話太長，沒辦法用 AI 整理',
   slow: '按太多次了，請等一分鐘再試',
-  quota: '今天的免費額度用完了，早上 8 點會恢復。可以先換一個模型',
-  busy: `這個模型現在太忙${SOON}`,
-  off: '這個模型還沒開放，請換一個',
+  quota: '今天的免費額度用完了，早上 8 點會恢復',
+  busy: `AI 現在太忙${SOON}`,
+  off: 'AI 整理還沒開放',
   timeout: `等太久了${SOON}`,
   empty: `這次沒有整理出內容${SOON}`,
 };

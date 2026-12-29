@@ -85,7 +85,7 @@ afterEach(() => {
 
 async function post(body = {}, { headers = {}, e = env(), auth = token() } = {}) {
   const text = JSON.stringify({ caseId: 'demo', model: 'gpt-oss-120b', text: '08:00 隊員 A：出發', ...body });
-  const res = await worker.fetch(new Request('https://ai.test/summarize', { method: 'POST', headers: { Origin: ORIGIN, Authorization: `Bearer ${auth}`, 'Content-Length': String(Buffer.byteLength(text)), ...headers }, body: text }), e);
+  const res = await worker.fetch(new Request('https://ai.test/extract', { method: 'POST', headers: { Origin: ORIGIN, Authorization: `Bearer ${auth}`, 'Content-Length': String(Buffer.byteLength(text)), ...headers }, body: text }), e);
   return { status: res.status, ...(res.headers.get('Content-Type') ? await res.json() : {}) };
 }
 
