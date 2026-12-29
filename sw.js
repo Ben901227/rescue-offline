@@ -1,5 +1,5 @@
 // 改了任何 App 檔案就執行 npm run bump（自動加版號、更新雜湊）。手機下次連線時會更新快取。
-const VERSION = 'v0.1.7';
+const VERSION = 'v0.1.8';
 // 還能用的最低版本：比它舊的手機連上網路時會被擋住，要先更新（v0.1.1 起的 App 才看得懂）。
 // 平常不用動。只有舊版會弄壞資料、或讀不懂新格式時才調高，而且不能高於 VERSION。
 const MIN_APP = 'v0.1.0';
@@ -161,7 +161,7 @@ const SHELL = [
 const HASHES = {
   './': '7c5ba8e861d66d50',
   'index.html': '7c5ba8e861d66d50',
-  'guide.html': 'aeb613258b2c7e9d',
+  'guide.html': '0820d23b672f0ee8',
   'manifest.webmanifest': '226050f8eb992580',
   'css/app.css': 'f8d5768d2bb778ca',
   'js/boot.js': '214e5945dff582ca',
@@ -173,7 +173,7 @@ const HASHES = {
   'js/geo.js': '8747a487943fd124',
   'js/markers.js': '47697f15a7bc6778',
   'js/tiles.js': 'ca85275788e2e470',
-  'js/version.js': '36a311e344090012',
+  'js/version.js': 'c307b7efd386cd15',
   'js/update.js': 'c73ad596291facc4',
   'js/updateUi.js': '7b61391792a92d1b',
   'js/lib/minVersion.js': '4e3f72ac2060bebf',
@@ -213,7 +213,7 @@ const HASHES = {
   'js/linechat.js': 'd34f4ba92c5bed6c',
   'js/lineAi.js': '15b0459abade6cb4',
   'js/lib/lineAi.js': '6b6cf3ddc3220399',
-  'js/lib/lineCase.js': '515930d2e63fe0c7',
+  'js/lib/lineCase.js': '133604c3fd0b486d',
   'js/lib/lineChat.js': '4d836f167c5234bd',
   'js/lib/lineMask.js': '53aac504abf53f76',
   'js/lib/lineRecord.js': 'f7feb24c08f1c3e9',

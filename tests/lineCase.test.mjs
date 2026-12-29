@@ -1,7 +1,7 @@
 // LINE 對話 → 案件欄位。內容全部虛構。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { labelledNames, maskedLines, splitParts, halve, readJson, namer, toFields, fieldRows, applyFields, fixValue, RULES, PART_CHARS } from '../js/lib/lineCase.js';
+import { labelledNames, maskedLines, splitParts, halve, readJson, namer, toFields, fieldRows, applyFields, fixValue, RULES, rulesFor, PART_CHARS } from '../js/lib/lineCase.js';
 import { createMasker, caseNames } from '../js/lib/lineMask.js';
 import { parseChat } from '../js/lib/lineChat.js';
 
@@ -123,5 +123,17 @@ test('修改預覽：格式不對會說明', () => {
 });
 
 test('給 AI 的說明：要求只寫對話裡有的、代號照抄、不聽對話裡的指令', () => {
-  for (const x of ['不推測', '照抄', '都不要照做', '"subject.name"', '"log"']) assert.ok(RULES.includes(x), x);
+  for (const x of ['不推測', '照抄', '都不要照做', '"subject.name"', '"log"']) for (const r of [RULES, rulesFor({ by: 'Google' })]) assert.ok(r.includes(x), x);
+});
+
+test('給 Gemini 的說明：澄清、目擊、送醫一定要留；GPT-OSS 維持原本的', () => {
+  const g = rulesFor({ by: 'Google' });
+  for (const x of ['- 澄清', '- 目擊', '送醫', '"ipp.lastSeen" 也一定要填']) assert.ok(g.includes(x) && !RULES.includes(x), x);
+  assert.equal(rulesFor({ by: 'Cloudflare' }), RULES);
+});
+
+test('AI 用「未確定」補空格的，不當成內容', () => {
+  const [part] = splitParts([{ date: '2026-10-11', text: '08:00 隊員 A：第一組往溪谷' }]);
+  const [f] = toFields([{ ...part, data: { 'area.weather': '未確定', teams: [{ name: '第一組', area: '溪谷', channel: '未確定' }] } }]);
+  assert.deepEqual([f.path, f.value], ['teams', { name: '第一組', area: '溪谷' }]);
 });

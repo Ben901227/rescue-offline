@@ -56,4 +56,4 @@ App 把自動遮蔽後的對話分段送到這裡，這裡查過登入和權限�
 
 和 App 的「LINE 整理」相同：管理員、幹部；案件切換成只有參與的人看得到之後，還沒結案的案件的帶隊官也可以。只接受正式站和測試站的網頁，一次最多 30,000 字，每人每分鐘大約 12 次。
 
-模型清單在 `js/lib/lineAi.js`，給 AI 的說明和欄位在 `js/lib/lineCase.js`，權限判斷用 `js/lib/caseAccess.js`。改了這三個檔案要重新部署，而且要比 App 先部署。測試在 `tests/lineAi.test.mjs`、`tests/lineCase.test.mjs`。
+模型清單在 `js/lib/lineAi.js`，給 AI 的說明和欄位在 `js/lib/lineCase.js`（Gemini 和 GPT-OSS 的說明不同，改了要兩種都用虛構對話比較），權限判斷用 `js/lib/caseAccess.js`。改了這三個檔案要重新部署，而且要比 App 先部署。測試在 `tests/lineAi.test.mjs`、`tests/lineCase.test.mjs`。

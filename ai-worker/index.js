@@ -5,7 +5,7 @@ import { OWNER_EMAIL } from '../js/config.js';
 import { PROD_HOST, TEST_HOST, PROD_PROJECT, LEGACY_PROJECT } from '../js/lib/site.js';
 import { caseCaps } from '../js/lib/caseAccess.js';
 import { MODELS, MAX_TEXT, modelOf } from '../js/lib/lineAi.js';
-import { RULES } from '../js/lib/lineCase.js';
+import { rulesFor } from '../js/lib/lineCase.js';
 
 const ORIGINS = [`https://${PROD_HOST}`, `https://${TEST_HOST}`];
 const PROJECTS = [PROD_PROJECT, LEGACY_PROJECT];
@@ -85,7 +85,7 @@ function answer(r) {
 }
 
 async function ask(model, text, env) {
-  const body = { messages: [{ role: 'system', content: RULES }, { role: 'user', content: `對話：\n${text}` }], max_tokens: 16000, temperature: 0.2 };
+  const body = { messages: [{ role: 'system', content: rulesFor(model) }, { role: 'user', content: `對話：\n${text}` }], max_tokens: 16000, temperature: 0.2 };
   if (model.by !== 'Google') {
     try {
       return answer(await env.AI.run(model.upstream, body));
