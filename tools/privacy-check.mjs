@@ -13,7 +13,7 @@ const ZERO = /^0+$/;
 const DATA_FILE = /\.(gpx|kml|kmz|geojson|tiff?|csv|tsv|xls[xmb]?|doc[xm]?|ppt[xm]?|od[stp]|rtf|pdf|zip|7z|rar|tar|t?gz|bz2|xz|mov|mp4|m4[av]|webm|mkv|avi|3gp|mp3|wav|aac|ogg|sqlite|db)$/i;
 const IMAGE = /\.(jpe?g|jfif|png|webp|heic|heif|avif|gif|bmp|svg|dng)$/i;
 // App 匯出的案件備份是 JSON，所以 JSON 只允許列出的檔案
-const OK_JSON = /^(vendor\/.*|package(-lock)?\.json|firebase\.json|cases\/template\.json)$/;
+const OK_JSON = /^(vendor\/.*|package(-lock)?\.json|firebase\.json|cases\/template\.json|gas\/appsscript\.json)$/;
 // docs/ 大多是只留在本機的設計文件和名單，要公開的逐一列出
 const PRIVATE_DIR = /^(private|test-data|docs)\/(?!backup\.md$)/;
 // 第三方套件和授權聲明：裡面的 email 是原作者公開的
@@ -21,7 +21,8 @@ const SKIP_CONTENT = /^(vendor\/|package-lock\.json$|THIRD_PARTY_NOTICES\.txt$)/
 
 // 虛構或本來就公開的，可以出現
 const OK_EMAIL = /@(?:[\w-]+\.)*example(?:\.|$)|@x\.com$|@users\.noreply\.github\.com$|^noreply@|^git@github\.com$|^(?:example|ben901227)@gmail\.com$/i;
-const OK_PHONE = new Set(['0912345678', '0987654321', '0900000000']);
+const OK_PHONE = new Set(['0912345678', '0987654321', ...Array.from({ length: 10 }, (_, i) => `090000000${i}`)]);
+const OK_ID = new Set(['A100000001', 'B200000004']); // 測試用，檢查碼正確
 
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVXYWZIO'; // 身分證字母依序代表 10 到 35
 export function isTaiwanId(id) {
@@ -46,7 +47,7 @@ export function checkText(raw, words = []) {
   // 二進位或 UTF-16：看不懂內容就不放行
   if (raw.includes('\0')) found.add('無法檢查的二進位內容');
   const text = plain(raw);
-  for (const [id] of text.matchAll(ID)) if (isTaiwanId(id)) found.add('身分證或居留證號');
+  for (const [id] of text.matchAll(ID)) if (isTaiwanId(id) && !OK_ID.has(id.toUpperCase())) found.add('身分證或居留證號');
   for (const [phone] of text.matchAll(PHONE)) {
     if (!OK_PHONE.has(phone.replace(/\D/g, '').replace(/^(8860?|0)/, '0'))) found.add('手機號碼');
   }

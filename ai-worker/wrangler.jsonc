@@ -1,0 +1,14 @@
+// LINE 整理的 AI 轉接程式。金鑰不寫在這裡，用 wrangler secret put 放。
+{
+  "name": "rescue-line-ai",
+  "main": "index.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "ai": { "binding": "AI" },
+  // Google 專案已經改成付費方案，才改成 "yes"。免費版會拿內容去訓練
+  "vars": { "GEMINI_PAID": "no" },
+  // 每人每分鐘最多 6 次（大概值）
+  "ratelimits": [{ "name": "LIMITER", "namespace_id": "1001", "simple": { "limit": 6, "period": 60 } }],
+  "observability": { "enabled": false }
+}

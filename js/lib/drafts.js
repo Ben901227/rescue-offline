@@ -13,8 +13,10 @@ export const draftSlots = (mine, kept) => {
 
 // 失去權限時這份草稿要不要清掉。ids：不能再看的案件；root：只清哪一份雲端資料，沒給就都清。自己新增、沒上過雲端的不動。
 // 舊版的草稿沒有記 base，看不出是不是雲端案件：案件已經不在手機上（known：手機上有的案件）就清掉，留著也打不開
-export function draftRevoked(draft, { ids, root, known }) {
+// only：只是不在這個案件（帳號仍有效），只清 ids 裡的，要最先判斷；別的帳號（不是 me）留下的草稿留著，等他登入
+export function draftRevoked(draft, { ids, root, known, only, me }) {
   if (!draft) return false;
+  if (only) return !(draft.me && draft.me !== me) && (ids.includes(draft.key) || ids.includes(draft.base?.id));
   if (!draft.base && draft.key !== NEW_DRAFT && !root && known && !known.includes(draft.key)) return true;
   const sync = draft.base?._sync;
   const from = sync?.source === 'cloud' && (sync.root || 'cases');

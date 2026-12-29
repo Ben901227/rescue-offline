@@ -200,12 +200,13 @@ test('單引號或括號包住的 email、mailto: 照常抓得到', () => {
 });
 
 test('名字：引號裡的逗號不切開；欄位標題與角色不當名字', () => {
-  const r = parseMemberText('"Wang, Xiao Ming",w@example.com\nm@example.com,隊員,王小明\n姓名：陳大文 Email：c@example.com\nMember\tn@example.com');
+  const r = parseMemberText('"Wang, Xiao Ming",w@example.com\nm@example.com,隊員,王小明\n姓名：陳大文 Email：c@example.com\nMember\tn@example.com\ns@example.com,staff');
   assert.deepEqual(r.entries, [
     { email: 'w@example.com', name: 'Wang, Xiao Ming' },
     { email: 'm@example.com', name: '王小明' },
     { email: 'c@example.com', name: '陳大文' },
     { email: 'n@example.com', name: '' },
+    { email: 's@example.com', name: '' },
   ]);
 });
 

@@ -21,6 +21,17 @@ test('draftRevoked：雲端案件和另存版本的草稿要清，自己新增�
   assert.equal(draftRevoked(undefined, { ids: [] }), false);
 });
 
+test('draftRevoked：只是不在一個案件時，只清那個案件自己的草稿', () => {
+  const cloud = (key, me) => ({ key, me, base: { id: key, _sync: { source: 'cloud' } } });
+  const what = { ids: ['x'], only: true, me: 'a@example.com' };
+  assert.equal(draftRevoked(cloud('x', 'a@example.com'), what), true);
+  assert.equal(draftRevoked(cloud('x'), what), true);
+  assert.equal(draftRevoked(cloud('y', 'a@example.com'), what), false);
+  assert.equal(draftRevoked(cloud('x', 'b@example.com'), what), false);
+  assert.equal(draftRevoked({ key: '__new', base: null }, what), false);
+  assert.equal(draftRevoked(undefined, what), false);
+});
+
 test('draftRevoked：舊版草稿沒有記 base，看案件代號判斷', () => {
   const old = { key: 'x' };
   assert.equal(draftRevoked(old, { ids: ['x'], known: ['x'] }), true); // 手機上還是雲端案件

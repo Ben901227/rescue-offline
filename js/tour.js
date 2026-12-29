@@ -3,6 +3,10 @@
 // 需要時導覽自己切頁、打開圖層清單／畫路線工具列／批次加入，結束時全部收回。
 import { driver } from '../vendor/driver/driver.js.mjs';
 import { tourById, menuGroups, blockedReason, pageName } from './lib/tours.js';
+import { showCallout } from './views/callout.js';
+import { showAttendance } from './views/attendance.js';
+import { hasHistory } from './views/history.js';
+import { pushOffered } from './push.js';
 import { sheet, closeSheet, toast, esc } from './ui.js';
 import * as cloud from './cloud.js';
 import * as log from './log.js';
@@ -35,7 +39,7 @@ async function waitFor(sel, ms = 3000) {
   }
 }
 
-const context = (app) => ({ hasCase: !!app.current, signedIn: !!cloud.state.user, role: cloud.state.role });
+const context = (app) => ({ hasCase: !!app.current && !cloud.shutOut(app.current), signedIn: !!cloud.state.user, role: cloud.state.role, leads: showCallout(app.current), records: showAttendance(app.current), history: hasHistory(app.current) && !!cloud.state.role && cloud.caps(app.current).read, push: pushOffered() });
 
 // ---- 導覽幫忙打開／收回的東西（重複呼叫也沒關係）----
 const routeOn = () => visible(document.getElementById('routeBar'));
@@ -68,7 +72,12 @@ async function prepare(i) {
   const me = active;
   const alive = () => active === me;
   const { steps } = me;
-  const { page, open } = needed(steps, i);
+  let { page, open } = needed(steps, i);
+  // 目錄上的第一則召集；現在沒有召集就留在原本的頁面，用說明卡講完
+  if (page?.includes('{callout}')) {
+    me.callout ||= new URLSearchParams(document.querySelector('[data-callouts]:not([hidden]) a[href^="#/callout?"]')?.getAttribute('href').split('?')[1]).get('id');
+    page = me.callout ? page.replace('{callout}', encodeURIComponent(me.callout)) : null;
+  }
   // 剛切頁或剛打開東西時，按鈕要等一下才會出現；畫面沒變時就不用等那麼久（找不到多半是這個案件沒有那項功能）
   let changed = false;
   // 'report?id={case}' 這種要帶目前案件代號
@@ -103,7 +112,7 @@ async function prepare(i) {
     closeSheet();
   }
   const sel = steps[i].el;
-  const ok = sel ? !!(await waitFor(sel, changed ? 3000 : 500)) : true;
+  const ok = sel ? !!(await waitFor(sel, changed ? 3000 : 500)) || !!steps[i].keep : true;
   return alive() && ok;
 }
 
@@ -153,7 +162,7 @@ export async function startTour(id, app, { fromLink = false } = {}) {
   }));
   const drv = driver({
     steps: steps.map((s) => ({
-      element: s.el || undefined,
+      element: s.keep ? () => [document.querySelector(s.el)].find(visible) : s.el || undefined,
       popover: { title: s.title, description: s.text, side: s.side },
     })),
     showProgress: true,

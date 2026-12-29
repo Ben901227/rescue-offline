@@ -1,7 +1,8 @@
 rules_version = '2';
 
 // 搜救資訊 App 的資料權限。
-// 只有 members 名單裡的 Google 帳號能讀寫案件；管理員管理名單、看全部使用記錄。
+// 只有 members 名單裡的 Google 帳號能讀寫案件；管理員管理名單、刪除案件、看全部使用記錄。
+// 幹部（role == 'staff'）和隊員一樣讀寫案件，另外可以刪除別人的照片、航跡、握手範圍。
 // 第一位管理員寫死在 OWNER，避免名單是空的時候沒人能進來。
 // 上課用的「學員」（role == 'trainee'）只能讀寫練習資料 trainingCases，永遠碰不到正式案件 cases；
 // 名單上可以設到期時間 expiresAt，過期後學員什麼都讀不到。
@@ -18,27 +19,176 @@ service cloud.firestore {
     function memberDoc() { return /databases/$(database)/documents/members/$(myEmail()); }
     function isOwner() { return signedIn() && myEmail() == OWNER(); }
     function myRole() { return get(memberDoc()).data.role; }
-    // 正式隊員（隊員或管理員）。學員雖然在名單上，但不算
-    function isMember() { return isOwner() || (signedIn() && exists(memberDoc()) && myRole() in ['admin', 'member']); }
+    // 正式隊員（隊員、幹部或管理員）。學員雖然在名單上，但不算
+    function isMember() { return isOwner() || (signedIn() && exists(memberDoc()) && myRole() in ['admin', 'staff', 'member']); }
     function isAdmin() { return isOwner() || (signedIn() && exists(memberDoc()) && myRole() == 'admin'); }
+    // 幹部以上
+    function isStaff() { return isOwner() || (signedIn() && exists(memberDoc()) && myRole() in ['admin', 'staff']); }
     function isTrainee() {
       return signedIn() && exists(memberDoc()) && myRole() == 'trainee'
         && (get(memberDoc()).data.get('expiresAt', null) == null || request.time < get(memberDoc()).data.expiresAt);
     }
+    // 以下四個給人員資料與案件權限用（測試在 rules-tests/roles.test.mjs）。
+    // 保險承辦人：管理員在名單上標記；學員不算
+    function isInsurer() { return isOwner() || (isMember() && get(memberDoc()).data.get('insurer', false) == true); }
+    // 自己的人員編號；沒有綁定就是 null
+    function myPid() { return signedIn() && exists(memberDoc()) ? get(memberDoc()).data.get('personId', null) : null; }
+    // 有效搜救員：幹部以上，或還在效期內的隊員。validUntil 是到期日隔天 00:00；沒有這一欄就不算
+    function isValid() {
+      return isStaff() || (signedIn() && exists(memberDoc()) && myRole() == 'member'
+        && get(memberDoc()).data.get('validUntil', null) != null && request.time < get(memberDoc()).data.validUntil);
+    }
+    // 案件是否已改成「只有參與的人看得到」。設定不存在就是還沒切換
+    function accessDoc() { return /databases/$(database)/documents/settings/access; }
+    function restricted() { return exists(accessDoc()) && get(accessDoc()).data.get('cases', 'open') == 'restricted'; }
     // 能用案件資料的人：正式案件只有隊員；練習資料隊員和學員都能用。其他集合一律不在這裡開放
     function canUse(root) {
       return (root == 'cases' && isMember())
         || (root == 'trainingCases' && (isMember() || isTrainee()));
     }
 
+    // 全隊共用的設定。access 決定案件開不開放，登入就要讀得到；其他文件（例如補貼單價）只有幹部以上
+    match /settings/{id} {
+      // familyForm 是家屬表單的網址（後端寫的，沒有案件資訊），帶隊官要用它組連結
+      allow get: if isStaff() || (id == 'access' && signedIn()) || (id == 'familyForm' && isMember());
+      allow list: if isStaff();
+      allow create, update: if isAdmin()
+        && (id != 'access' || request.resource.data.get('cases', 'open') in ['open', 'restricted'])
+        // 補貼單價：第一天、之後每天，都是 0 以上的整數
+        && (id != 'allowance' || (request.resource.data.keys().hasOnly(['first', 'next', 'updatedAt', 'by'])
+          && stamped(request.resource.data) && count(request.resource.data.first) && count(request.resource.data.next)));
+      allow delete: if isAdmin();
+    }
+
+    // ---------- 人員、活動、積分 ----------
+    // 名冊上每人一份，{pid} 是人員編號，不會變；帳號（members）用 personId 對到這裡。
+    // 所有有效搜救員都讀得到，所以只能放姓名、期別、分數；電話、Gmail、效期放 peoplePrivate
+    match /people/{pid} {
+      allow read: if isValid();
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(['name', 'cohort', 'note', 'points', 'periodPoints', 'updatedAt'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 60
+        && (request.resource.data.get('cohort', null) == null || request.resource.data.cohort is int);
+      allow delete: if isAdmin();
+    }
+
+    // 效期、電話、緊急聯絡人：本人（過期也可以）和幹部以上讀得到；本人只能改電話與緊急聯絡人
+    match /peoplePrivate/{pid} {
+      function okContact(d) {
+        return d.phone is string && d.phone.size() <= 20
+          && d.emergency is map && d.emergency.keys().hasOnly(['name', 'phone', 'relation'])
+          && d.emergency.get('name', '') is string && d.emergency.get('name', '').size() <= 60
+          && d.emergency.get('phone', '') is string && d.emergency.get('phone', '').size() <= 20
+          && d.emergency.get('relation', '') is string && d.emergency.get('relation', '').size() <= 60;
+      }
+      allow read: if isStaff() || myPid() == pid;
+      // 已經綁了一個 Gmail，不能直接換成另一個，要先解除：兩個帳號搶同一人時，後寫的整批失敗
+      function sameEmail() {
+        return resource.data.get('email', null) in [null, '']
+          || request.resource.data.get('email', null) in [null, '', resource.data.email];
+      }
+      allow create, delete: if isAdmin();
+      allow update: if (isAdmin() && sameEmail())
+        || (myPid() == pid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['phone', 'emergency'])
+          && okContact(request.resource.data));
+    }
+
+    // 活動與積分：幹部以上登記。登記人、時間由規則核對，不能造假；之後不能改也不能刪，積分只能作廢
+    function leapYear(y) { return y % 4 == 0 && (y % 100 != 0 || y % 400 == 0); }
+    // 每天幾分，和 js/lib/points.js 的 RATES 相同
+    function rateOf(category) {
+      return {'mission': 2, 'official': 2, 'coach': 3, 'assistant': 2, 'follow': 1, 'retrain': 1, 'support': 1}[category];
+    }
+    // 積分要和它的活動完全對得上。活動可以在同一批寫入
+    function sameWork(d, a) {
+      return d.name == a.name && d.date == a.date && d.category == a.category && d.days == a.days;
+    }
+    function okWork(d) {
+      return d.by == myEmail() && d.at == request.time
+        && d.name is string && d.name.size() > 0 && d.name.size() <= 100
+        && d.date is string && d.date.matches('^[0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8])|02-29)$')
+        && (!d.date.matches('^.*-02-29$') || leapYear(int(d.date[0:4])))
+        && d.category in ['mission', 'official', 'coach', 'assistant', 'follow', 'retrain', 'support']
+        && d.days is int && d.days > 0 && d.days <= 60;
+    }
+    match /activities/{activityId} {
+      allow read: if isValid();
+      allow create: if isStaff()
+        && request.resource.data.keys().hasOnly(['name', 'date', 'category', 'days', 'by', 'at'])
+        && okWork(request.resource.data);
+    }
+    // 編號固定是「活動_人員」，同一場活動同一個人只會有一筆，重送也不會重複
+    match /points/{pointId} {
+      allow read: if isValid();
+      allow create: if isStaff()
+        && request.resource.data.keys().hasOnly(['personId', 'activityId', 'name', 'date', 'category', 'days', 'points', 'by', 'at', 'changedAt'])
+        && okWork(request.resource.data)
+        && pointId == request.resource.data.activityId + '_' + request.resource.data.personId
+        && request.resource.data.points == request.resource.data.days * rateOf(request.resource.data.category)
+        && existsAfter(/databases/$(database)/documents/activities/$(request.resource.data.activityId))
+        && sameWork(request.resource.data, getAfter(/databases/$(database)/documents/activities/$(request.resource.data.activityId)).data)
+        && request.resource.data.changedAt == request.time;
+      // 任務積分：核定出勤時每人每天一筆，不另外建活動，改和核定的出勤核對。帶隊官只能加自己案件的
+      function okMission(d) {
+        let a = getAfter(attendancePath(d.caseId, d.personId)).data;
+        return pointId == d.activityId + '_' + d.personId
+          // 編號最後固定是 1，所以一個人在一個案件裡，每天最多一筆：不管重新核定幾次、換類別、清空再補回都一樣。
+          // 作廢過要補回來、或改了類別，由幹部用這次核定的 rev 另外補一筆（js/lib/attendance.js 的 pointChanges）
+          && (d.activityId == 'mission~' + d.caseId + '~' + d.date + '~1'
+            || (isStaff() && d.activityId == 'mission~' + d.caseId + '~' + d.date + '~' + string(a.rev)))
+          && d.days == 1 && d.points == 2 && d.category in ['mission', 'official'] && d.category == a.category
+          && d.name == a.title && d.date in a.actual && d.changedAt == request.time
+          && dayStart(d.date) <= request.time;
+      }
+      allow create: if isMember()
+        && request.resource.data.keys().hasOnly(['personId', 'activityId', 'caseId', 'name', 'date', 'category', 'days', 'points', 'by', 'at', 'changedAt'])
+        && okWork(request.resource.data) && okMission(request.resource.data) && leads(request.resource.data.caseId);
+      // 作廢：只能一次，不能復原。後端靠 changedAt 找出要重算的人，所以一定要是伺服器時間。
+      // 帶隊官只能作廢自己案件的任務積分
+      allow update: if (isStaff() || ('caseId' in resource.data && leads(resource.data.caseId)))
+        && !('voidedAt' in resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['voidedAt', 'voidedBy', 'voidReason', 'changedAt'])
+        && request.resource.data.voidedAt == request.time
+        && request.resource.data.voidedBy == myEmail()
+        && request.resource.data.voidReason is string
+        && request.resource.data.voidReason.size() > 0 && request.resource.data.voidReason.size() <= 200
+        && request.resource.data.changedAt == request.time;
+    }
+
+    // 操作紀錄（改名冊、調整效期、作廢、結算、匯出）：只能新增，只有管理員看得到。
+    // 例外：投保名單的匯出紀錄，保險承辦人也看得到，才知道上次匯出後名單有沒有變
+    match /audit/{id} {
+      // 保險承辦人不一定是幹部，只能留下「查看了哪個召集的投保名單」這一種
+      function viewsInsured(d) {
+        return isInsurer() && d.action == 'insurance.view' && d.detail == {}
+          && exists(/databases/$(database)/documents/notices/$(d.target));
+      }
+      // 匯出投保名單：只有保險承辦人能寫（幹部也不行），內容只能是人數和 8 碼記號，不放個資
+      function exportsInsured(d) {
+        return isInsurer() && d.detail.keys().hasOnly(['count', 'mark']) && d.detail.keys().hasAll(['count', 'mark'])
+          && d.detail.count is int && d.detail.count > 0 && d.detail.count < 1000
+          && d.detail.mark is string && d.detail.mark.matches('^[0-9a-f]{8}$')
+          && exists(/databases/$(database)/documents/notices/$(d.target));
+      }
+      allow read: if isAdmin() || (isInsurer() && resource.data.action == 'insurance.export');
+      allow create: if (request.resource.data.action == 'insurance.export' ? exportsInsured(request.resource.data) : isStaff() || viewsInsured(request.resource.data))
+        && request.resource.data.keys().hasOnly(['at', 'by', 'action', 'target', 'detail'])
+        && request.resource.data.by == myEmail()
+        && request.resource.data.at == request.time
+        && request.resource.data.action is string
+        && request.resource.data.action.size() > 0 && request.resource.data.action.size() <= 60;
+    }
+
     // 成員名單：文件 ID 是小寫 email
     match /members/{email} {
       allow read: if isAdmin() || (signedIn() && email == myEmail());
       // 批次加入（via == 'batch'）只能建立、不能修改：既有成員的角色與名字不會被批次蓋掉；
-      // 批次只能加隊員或學員，不能直接加管理員
+      // 批次只能加隊員或學員，不能直接加管理員或幹部
       function validMember(email) {
         return isAdmin()
-          && request.resource.data.role in ['admin', 'member', 'trainee']
+          && request.resource.data.role in ['admin', 'staff', 'member', 'trainee']
           && (request.resource.data.get('expiresAt', null) == null || request.resource.data.expiresAt is timestamp)
           && email == email.lower()
           && email != OWNER();
@@ -48,8 +198,18 @@ service cloud.firestore {
           // 批次加入的學員一定要有還沒過的到期日
           || (request.resource.data.role == 'trainee' && request.resource.data.get('expiresAt', null) is timestamp
               && request.resource.data.expiresAt > request.time));
+      // 已經綁了一個人，不能直接換成另一個人，要先解除。
+      // 人員檔還記著這個 Gmail 時，人員編號也不能單獨消失：舊版 App 改身分是整份覆寫，會把綁定洗掉
+      function keepsBind(email) {
+        let pid = resource.data.get('personId', null);
+        let next = request.resource.data.get('personId', null);
+        let file = /databases/$(database)/documents/peoplePrivate/$(pid);
+        return pid == null || next == pid
+          || (next == null && (!existsAfter(file) || getAfter(file).data.get('email', null) != email));
+      }
       allow update: if validMember(email)
-        && request.resource.data.get('via', '') != 'batch';
+        && request.resource.data.get('via', '') != 'batch'
+        && keepsBind(email);
       allow delete: if isAdmin() && email != OWNER();
       // 本人登入時記下自己的 Google 帳號名字（googleName），讓管理員認得是誰；只能改這一欄
       allow update: if signedIn() && email == myEmail()
@@ -58,26 +218,821 @@ service cloud.firestore {
         && request.resource.data.googleName.size() <= 60;
     }
 
+    // Gmail 綁定申請：文件 ID 是申請人的小寫 email，名單外的人登入後也能送。內有手機與生日，只有本人和管理員讀得到。
+    // 本人只能送出（pending）和在「資料不符」後重送；結果、錯誤次數 attempts、人員編號只有後端和管理員能寫。
+    // 重送時 attempts 要原封不動（所以 App 要用 updateDoc，不能整份覆寫），本人也不能刪除，否則錯誤次數就能歸零
+    match /bindRequests/{email} {
+      function formKeys() { return ['name', 'cohort', 'phone', 'birthday', 'status', 'at']; }
+      function okForm(d) {
+        return d.status == 'pending' && d.at == request.time
+          && d.name is string && d.name.size() > 0 && d.name.size() <= 60
+          && d.cohort is int && d.cohort >= 0 && d.cohort <= 20
+          && d.phone is string && d.phone.matches('^09[0-9]{8}$')
+          && d.birthday is string && d.birthday.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+      }
+      allow get: if isAdmin() || (signedIn() && email == myEmail());
+      allow list: if isAdmin();
+      allow create: if signedIn() && email == myEmail()
+        && request.resource.data.keys().hasOnly(formKeys())
+        && okForm(request.resource.data);
+      allow update: if signedIn() && email == myEmail()
+        && resource.data.status == 'mismatch'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(formKeys())
+        && okForm(request.resource.data);
+      // 還綁著的帳號不能標成沒通過，要在同一批解除
+      function notBound() {
+        let m = /databases/$(database)/documents/members/$(email);
+        return !existsAfter(m) || getAfter(m).data.get('personId', null) == null;
+      }
+      allow update: if isAdmin() && request.resource.data.status in ['pending', 'linked', 'mismatch', 'manual', 'rejected']
+        && (request.resource.data.status != 'rejected' || notBound());
+      // 移出名單時留下的記號：本人不能自己申請回來，要找管理員
+      allow create: if isAdmin()
+        && request.resource.data.keys().hasOnly(['status', 'at'])
+        && request.resource.data.status == 'rejected' && request.resource.data.at == request.time
+        && notBound();
+      allow delete: if isAdmin();
+    }
+
+    // ---------- 召集、報名、保險、推播、出勤（只有正式案件有） ----------
+    // 寫入格式與每一批要一起寫哪些，見 rules-tests/calloutKit.mjs。每一批只處理一個人。
+    // 讀取次數上限是整批 20 份、單一寫入 10 份；核准那一批大約 9 份，核定出勤不論幾天都一樣多
+    // 一個案件可以召集好幾梯，每梯各自一份召集與報名（js/lib/callout.js）。第一梯的編號就是案件編號，
+    // 之後是「案件.2」「案件.3」；報名的編號同樣是「人員」「人員.2」。下面的 t 都是梯次編號。
+    // 名單（team）、聯絡資料、實際出勤（served）、補貼一個案件一份，各梯共用
+    function caseOf(t) { return t.split('[.]')[0]; }
+    function caseDoc(c) { return /databases/$(database)/documents/cases/$(c); }
+    function noticeDoc(t) { return /databases/$(database)/documents/notices/$(t); }
+    function signupPath(t, pid) { return signupIn(caseOf(t), t, pid); }
+    function signupIn(c, t, pid) { return /databases/$(database)/documents/cases/$(c)/signups/$(t == c ? pid : pid + t[c.size():t.size()]); }
+    function servedPath(c, pid) { return /databases/$(database)/documents/cases/$(c)/served/$(pid); }
+    function contactPath(c, pid) { return /databases/$(database)/documents/cases/$(c)/contacts/$(pid); }
+    function teamPath(c, pid) { return /databases/$(database)/documents/cases/$(c)/team/$(pid); }
+    function privatePath(pid) { return /databases/$(database)/documents/peoplePrivate/$(pid); }
+    function insurancePath(pid) { return /databases/$(database)/documents/insurance/$(pid); }
+    function minePath(pid) { return /databases/$(database)/documents/insuranceMine/$(pid); }
+    function filledPath(pid) { return /databases/$(database)/documents/insuranceStatus/$(pid); }
+    function attendancePath(c, pid) { return /databases/$(database)/documents/attendance/$(c + '_' + pid); }
+
+    // 以下幾個和上面的 isMember()、isStaff()、myPid() 意思相同，只是名單只讀一次：
+    // 規則對每一筆寫入最多算 1000 個運算式，同一個集合的每一條 allow 都算在內，核准與報名要省著用
+    function me() { return get(memberDoc()).data; }
+    // 是不是這個人本人（過期也算）
+    function isMe(pid) { return signedIn() && me().get('personId', null) == pid && (me().role in ['admin', 'staff', 'member'] || isOwner()); }
+    // 能管這個案件的召集：幹部以上，或帶隊官。結案後也算，因為出勤常在結案後才核定
+    function leads(c) { return isOwner() || (signedIn() && actsAs(me(), c, 'aclLeaders')); }
+    // 能不能再加人（替別人報名、核准還沒審核的）。結案後只有幹部可以，避免結案後才新增的簽名圖檔一直留著。
+    // 要讓帶隊官在結案後也能加，把這裡改成 return leads(c)，再改 js/insurance.js 的 mayAddPeople
+    function mayAddPeople(c) { return isStaff() || (leads(c) && get(caseDoc(c)).data.get('closedAtMs', null) == null); }
+    // 能填實際出勤：帶隊官，或記錄人
+    function records(c) { return leads(c) || (signedIn() && actsAs(me(), c, 'aclRecorders')); }
+    function actsAs(m, c, role) {
+      return m.role in ['admin', 'staff']
+        || (m.role == 'member' && m.get('personId', null) != null && m.personId in get(caseDoc(c)).data.get(role, []));
+    }
+    // 結案滿 30 天：非搜救員的聯絡與保險資料封存，只有管理員讀得到，不會刪除；重新開案就恢復。
+    // 案件已經刪除時讀不到案件，等於拒絕，也只剩管理員。畫面用的同一套規定在 js/lib/caseAccess.js 的 isArchived
+    function archived(c) {
+      let closed = get(caseDoc(c)).data.get('closedAtMs', null);
+      return closed != null && request.time.toMillis() >= closed + 2592000000;
+    }
+    function stamped(d) { return d.by == myEmail() && d.updatedAt == request.time; }
+    function text(s, min, max) { return s is string && s.size() >= min && s.size() <= max; }
+    // 可以空白的文字，比 text(s, 0, max) 省運算
+    function upTo(s, max) { return s is string && s.size() <= max; }
+    function count(n) { return n is int && n >= 0; }
+    function isGuest(pid) { return pid.matches('^guest-[A-Za-z0-9-]{1,40}$'); }
+
+    // 日期是 YYYY-MM-DD 的台灣日期。不存在的日期轉換時會出錯，等於拒絕
+    function isDay(s) { return s is string && s.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'); }
+    function utcDay(s) { return timestamp.date(int(s[0:4]), int(s[5:7]), int(s[8:10])); }
+    // 那一天的台灣 00:00
+    function dayStart(s) { return utcDay(s) - duration.value(8, 'h'); }
+    // 用逗號接起來的 n 個日期，每一個都真的存在。長度也要對，不然一格裡塞兩天也會過
+    function realDays(joined, n) {
+      let beforeLeap = joined.split('-02-29')[0]; // 2 月 29 日前面 4 個字是年
+      return joined.size() == 11 * n - 1
+        && joined.matches('^([0-9]{4}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|[12][0-9]))(,|$))+$')
+        && (!joined.matches('^.*-02-29.*$') || leapYear(int(beforeLeap[beforeLeap.size() - 4:beforeLeap.size()])));
+    }
+    // 日期清單：格式正確、由早到晚、不重複，最多 30 天。第一天是 d[0]，取消期限靠它判斷，所以一定要排好
+    function okDays(d) {
+      let n = d.size();
+      return d is list && n > 0 && n <= 30
+        && realDays(d.join(','), n)
+        && (n < 2 || d[0] < d[1]) && (n < 3 || d[1] < d[2]) && (n < 4 || d[2] < d[3]) && (n < 5 || d[3] < d[4]) && (n < 6 || d[4] < d[5])
+        && (n < 7 || daysRise7(d, n));
+    }
+    function daysRise7(d, n) {
+      return d[5] < d[6] && (n < 8 || d[6] < d[7]) && (n < 9 || d[7] < d[8]) && (n < 10 || d[8] < d[9]) && (n < 11 || d[9] < d[10])
+        && (n < 12 || d[10] < d[11]) && (n < 13 || d[11] < d[12]) && (n < 14 || d[12] < d[13]) && (n < 15 || d[13] < d[14])
+        && (n < 16 || daysRise16(d, n));
+    }
+    function daysRise16(d, n) {
+      return d[14] < d[15] && (n < 17 || d[15] < d[16]) && (n < 18 || d[16] < d[17]) && (n < 19 || d[17] < d[18]) && (n < 20 || d[18] < d[19])
+        && (n < 21 || d[19] < d[20]) && (n < 22 || d[20] < d[21]) && (n < 23 || d[21] < d[22]) && (n < 24 || d[22] < d[23]) && (n < 25 || d[23] < d[24])
+        && (n < 26 || d[24] < d[25]) && (n < 27 || d[25] < d[26]) && (n < 28 || d[26] < d[27]) && (n < 29 || d[27] < d[28]) && (n < 30 || d[28] < d[29]);
+    }
+
+    // 召集：和案件分開，還沒核准的人只看得到這裡的簡要資訊。草稿只有帶隊官與幹部看得到
+    match /notices/{trip} {
+      function need(g) { return g == null ? 0 : g.need; }
+      function okGroup(g) {
+        return g == null || (g.keys().hasOnly(['need', 'note']) && count(g.need) && g.need <= 999 && upTo(g.get('note', ''), 200));
+      }
+      // 欄位是固定的：失蹤者資料、金額放不進來。草稿可以不完整，發送出去的一定要完整
+      function okNotice(d) {
+        return d.keys().hasOnly(['title', 'area', 'meetAt', 'meetPlace', 'mapUrl', 'startDate', 'endDate', 'category', 'groups', 'capDays', 'leaderNames',
+            'whole', 'batch', 'info', 'audience', 'drill', 'status', 'cancelReason', 'approved', 'last', 'rev', 'updatedAt', 'by', 'caseId'])
+          && stamped(d) && upTo(d.get('cancelReason', ''), 200) && okMap(d.get('mapUrl', '')) && d.get('whole', false) is bool
+          && upTo(d.get('batch', ''), 20) && upTo(d.get('info', ''), 300)
+          && d.audience is list && d.audience.size() <= 200
+          && (d.drill == true ? d.audience.size() > 0 && !('all' in d.audience) : d.drill == false && d.audience == ['all'])
+          // approved 不在這裡檢查：新增時一定是 0，改內容時一定和原本相同（okChange），多檢查會超過運算上限
+          && d.leaderNames is list && d.leaderNames.size() <= 20
+          && okGroups(d.groups, d.status)
+          && (d.status == 'draft' ? okDraft(d) : complete(d));
+      }
+      // 集合地點的地圖網址，可以不填。全隊都會點，只收 Google 地圖（和 js/lib/callout.js 的 isMapUrl 相同）
+      function okMap(s) {
+        return s == '' || (text(s, 1, 500)
+          && s.matches('^https://(maps[.]app[.]goo[.]gl|goo[.]gl/maps|maps[.]google[.]com([.]tw)?|(www[.])?google[.]com([.]tw)?/maps)([/?#][^\\s]*)?$'));
+      }
+      function okGroups(all, status) {
+        let field = all.get('field', null);
+        let support = all.get('support', null);
+        let drone = all.get('drone', null);
+        return all.keys().hasOnly(['field', 'support', 'drone']) && okGroup(field) && okGroup(support) && okGroup(drone)
+          && (status == 'draft' || need(field) + need(support) + need(drone) > 0);
+      }
+      function okDraft(d) {
+        return upTo(d.title, 60) && upTo(d.area, 60) && upTo(d.meetPlace, 100)
+          && upTo(d.meetAt, 16) && upTo(d.startDate, 10) && upTo(d.endDate, 10)
+          && d.category in ['', 'mission', 'official'] && (d.get('capDays', null) == null || count(d.capDays));
+      }
+      // 和 js/lib/callout.js 的 noticeErrors 相同
+      function complete(d) {
+        // 只比前後，不用換成台灣時間，省下運算
+        let from = utcDay(d.startDate);
+        let to = utcDay(d.endDate);
+        let meet = utcDay(d.meetAt[0:10]);
+        return text(d.title, 1, 60) && text(d.area, 1, 60) && text(d.meetPlace, 1, 100)
+          && d.category in ['mission', 'official'] && count(d.capDays) && d.leaderNames.size() > 0
+          && isDay(d.startDate) && isDay(d.endDate) && to >= from && to - from < duration.value(30, 'd')
+          && d.meetAt.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}T([01][0-9]|2[0-3]):[0-5][0-9]$')
+          && meet <= to && meet >= from - duration.value(1, 'd');
+      }
+      // 草稿 → 發送 → 取消或結束；發出去就不能變回草稿，取消後不能復原。結案的案件不能發送。
+      // 案件還沒改成「只有參與的人看得到」之前不能發送，不然報名的人本來就看得到案情
+      function okStatus(d) {
+        return d.status == 'open' ? restricted() && ((resource != null && resource.data.status == 'open')
+            || (get(caseDoc(d.get('caseId', trip))).data.get('closedAtMs', null) == null && okLater(d)))
+          : d.status in ['draft', 'cancelled', 'ended'];
+      }
+      // 第二梯以後：第一梯要先發送過，而且同樣是（或不是）演練，因為出勤與補貼照第一梯的設定核定
+      function okLater(d) {
+        return !('caseId' in d) || follows(d, get(noticeDoc(d.caseId)).data);
+      }
+      function follows(d, main) { return main.status != 'draft' && main.drill == d.drill; }
+      // 核准人數只能跟著一份報名的變動改，last 是那個人的編號；加減多少由報名那條規則核對（counted）。
+      // 沒有這樣綁在一起的話，人數可以亂填，已核准的人會因為減不下去而無法取消
+      // 只改人數時內容沒有動，不用再檢查整份召集；改內容時不能同時改人數
+      function seatsOnly(d, b) { return d.diff(b).affectedKeys().hasOnly(['approved', 'last', 'rev', 'updatedAt', 'by']); }
+      function sameLast(d, b) { return d.get('last', null) == b.get('last', null); }
+      function okSeats(d, b) {
+        return stamped(d) && d.rev == b.rev + 1
+          && (sameLast(d, b) || (caseOf(d.last) == d.last && existsAfter(signupPath(trip, d.last)))) // 不能拿別梯的報名（人員.2）來充數
+          && (d.approved == b.approved || seatMoved(d, b, get(signupPath(trip, d.last)).data, getAfter(signupPath(trip, d.last)).data));
+      }
+      function seatMoved(d, b, was, now) {
+        return now.updatedAt == request.time && now.by == myEmail()
+          && (now.status == 'approved' ? was.status == 'pending' || was.group != now.group : was.status == 'approved')
+          && d.approved.diff(b.approved).affectedKeys().hasOnly(was.status == 'approved' ? [was.group, now.group] : [now.group]);
+      }
+      function okChange(d, b) {
+        return d.rev == b.rev + 1 && d.approved == b.approved && sameLast(d, b) && d.get('caseId', '') == b.get('caseId', '')
+          && (b.status == 'draft'
+            ? d.status in ['draft', 'open'] && (!d.drill || b.drill || isOwner() || me().role in ['admin', 'staff'])
+            : d.status != 'draft' && (b.status != 'cancelled' || d.status == 'cancelled') && d.drill == b.drill && d.audience == b.audience);
+      }
+      // 本人取消已核准的報名：只能把自己那一組的人數減一
+      function selfLeft(d, b) {
+        let pid = me().personId;
+        let was = get(signupPath(trip, pid)).data;
+        return d.diff(b).affectedKeys().hasOnly(['approved', 'last', 'rev', 'updatedAt', 'by'])
+          && stamped(d) && d.last == pid && d.rev == b.rev + 1
+          && was.status == 'approved' && getAfter(signupPath(trip, pid)).data.status == 'cancelled'
+          && d.approved.diff(b.approved).affectedKeys().hasOnly([was.group])
+          && d.approved[was.group] == b.approved[was.group] - 1 && d.approved[was.group] >= 0;
+      }
+      allow read: if isStaff()
+        || (isValid() && resource.data.status in ['open', 'cancelled', 'ended'] && resource.data.audience.hasAny(['all', myPid()]));
+      // 保險承辦人要看得到每一個已發送的召集，自己過期或不在演練名單裡也一樣
+      allow read: if isInsurer() && resource.data.status in ['open', 'cancelled', 'ended'];
+      allow get: if leads(caseOf(trip));
+      // 帶隊官列出同一個案件的第二梯以後（含草稿）
+      allow list: if leads(resource.data.caseId);
+      // 第二梯以後要寫是哪個案件，帶隊官才查得到同案的每一梯；之後不能改
+      allow create: if trip.matches('^[^.]+([.]([2-9]|[1-9][0-9]+))?$') && request.resource.data.get('caseId', trip) == caseOf(trip) && leads(request.resource.data.get('caseId', trip)) && okNotice(request.resource.data)
+        && request.resource.data.rev == 1 && !('last' in request.resource.data) && request.resource.data.status in ['draft', 'open'] && okStatus(request.resource.data)
+        && request.resource.data.approved == {'field': 0, 'support': 0, 'drone': 0}
+        && (!request.resource.data.drill || isOwner() || me().role in ['admin', 'staff']);
+      allow update: if leads(resource.data.get('caseId', trip)) ? (seatsOnly(request.resource.data, resource.data) ? okSeats(request.resource.data, resource.data)
+          : okNotice(request.resource.data) && okChange(request.resource.data, resource.data) && okStatus(request.resource.data))
+        : selfLeft(request.resource.data, resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // 報名。本人只能動自己的，不能碰核准結果與實際出勤；帶隊官核准時，名單、案件權限、人數要在同一批對得上
+    match /cases/{caseId}/signups/{sid} {
+      // 這份報名是誰的、哪一梯的。寫入時編號一定和內容的 personId 相符（okSignup；之後 personId 不能改）
+      function pid() { return sid.split('[.]')[0]; }
+      function trip() { return sid == pid() ? caseId : caseId + sid[pid().size():sid.size()]; }
+      function changed(d) { return d.diff(resource.data).affectedKeys(); }
+      function okSignup(d) {
+        return d.keys().hasOnly(['personId', 'name', 'group', 'dates', 'approvedDates', 'signedDates', 'status', 'signSeq', 'submitId', 'kind',
+            'reason', 'cancelReason', 'wantGroup', 'at', 'updatedAt', 'by'])
+          && d.personId == pid() && stamped(d) && text(d.name, 1, 60) && text(d.submitId, 1, 60)
+          && d.group in ['field', 'support', 'drone'];
+      }
+      // 第一次報名，或取消、移除後再報一次：從等待審核重新開始
+      function fresh(d) {
+        return okSignup(d) && d.status == 'pending' && d.approvedDates == [] && d.at == request.time && !d.keys().hasAny(['cancelReason', 'wantGroup'])
+          && (resource == null ? d.signSeq is int && d.signSeq >= 1 // 案件刪除後從備份還原，舊簽名還在，要從沒用過的號碼開始
+            : resource.data.status in ['cancelled', 'removed'] && !changed(d).hasAny(['personId']) && d.signSeq == resource.data.signSeq + 1);
+      }
+      // 這一批有新的簽名，內容就是這次報的日期
+      function signed(d, onBehalf) {
+        let id = trip() + '_' + pid() + '_' + string(d.signSeq);
+        let s = getAfter(/databases/$(database)/documents/signatures/$(id)).data;
+        return d.signedDates == d.dates && s.dates == d.dates && s.at == request.time && s.by == myEmail() && s.onBehalf == onBehalf
+          && existsAfter(/databases/$(database)/documents/signatureImages/$(id));
+      }
+      // 後勤不投保，不用保險資料也不用簽名；畫面用的同一套規定在 js/lib/callout.js 的 needsCover
+      // wantGroup 是已核准的後勤想換去的組，核准前 group 還是後勤，名單和人數都不變
+      function wanted(d) { return d.get('wantGroup', d.group); }
+      function covered(d) { return wanted(d) != 'support'; }
+      // 新的報名或新的日期：要投保的一起附上簽名；後勤沒有簽名，這裡只查日期存在、不重複，
+      // 順序等核准時由名單那份檢查（team），在這裡逐一比會超過運算上限
+      function proven(d, onBehalf) { return covered(d) ? insured() && signed(d, onBehalf) : d.signedDates == [] && plainDays(d.dates); }
+      function plainDays(l) { return l is list && l.size() > 0 && l.size() <= 30 && l.toSet().size() == l.size() && realDays(l.join(','), l.size()); }
+      // 有簽名時，日期的格式與順序由簽名那份檢查（signatures），這裡只看頭尾。已核准的日期則由名單那份檢查（team）
+      function inPeriod(d, n) { return d.dates[0] >= n.startDate && d.dates[d.dates.size() - 1] <= n.endDate; }
+      // 要全程參加的召集，本人報名要包含每一天；帶隊官加入的人不受限
+      function fullTrip(d, n) { return n.get('whole', false) == false || dayStart(n.endDate) - dayStart(n.startDate) == duration.value(d.dates.size() - 1, 'd'); }
+      function insured() { return getAfter(filledPath(pid())).data.filled == true; }
+      function reachable(p) { return text(p.phone, 1, 20) && text(p.emergency.name, 1, 60) && text(p.emergency.phone, 1, 20); }
+
+      // 本人報名或改日期都要符合的
+      function mayJoin(d) {
+        let n = get(noticeDoc(trip())).data;
+        return isMe(pid()) && (me().role in ['admin', 'staff'] || (me().role == 'member' && request.time < me().validUntil))
+          && n.status == 'open' && get(caseDoc(caseId)).data.get('closedAtMs', null) == null && n.audience.hasAny(['all', pid()]) && n.groups[wanted(d)].need > 0 && inPeriod(d, n) && fullTrip(d, n)
+          && (!covered(d) || insured()) && reachable(getAfter(privatePath(pid())).data) && existsAfter(contactPath(caseId, pid()));
+      }
+      function selfJoin(d) {
+        return mayJoin(d) && fresh(d) && d.kind == 'self' && !('reason' in d) && proven(d, false)
+          && d.name == get(/databases/$(database)/documents/people/$(pid())).data.name;
+      }
+      // 改日期：增加要重新簽，減少不用。後勤換到要投保的組，沒簽過的日期也要簽。已核准的維持核准，新日期等帶隊官再核准；核准過的日期與組別自己不能改；
+      // 後勤可以申請換到要投保的組，第一次申請一定要重新簽名（不管以前簽過沒有）
+      function selfEdit(d, b) {
+        return b.status in ['pending', 'approved'] && okSignup(d) && mayJoin(d)
+          && changed(d).hasOnly(['group', 'wantGroup', 'dates', 'signedDates', 'signSeq', 'submitId', 'updatedAt', 'by'])
+          && (!('wantGroup' in d) || (b.status == 'approved' && b.group == 'support' && d.wantGroup in ['field', 'drone']))
+          && (b.status == 'pending' || (d.group == b.group && d.dates.hasAll(b.approvedDates)))
+          && (d.signSeq == b.signSeq ? (!('wantGroup' in d) || 'wantGroup' in b) && d.signedDates == b.signedDates && fewer(d, b) && (!covered(d) || b.signedDates.hasAll(d.dates))
+            : d.signSeq == b.signSeq + 1 && proven(d, false));
+      }
+
+      // 召集的核准人數，這一批前後差多少
+      function counted(g, delta) {
+        return getAfter(noticeDoc(trip())).data.approved[g] == get(noticeDoc(trip())).data.approved[g] + delta
+          && (delta == 0 || getAfter(noticeDoc(trip())).data.last == pid());
+      }
+      // 之前已經有實際出勤的人，離開後可以保留名單與案件權限
+      function worked() { return exists(servedPath(caseId, pid())) && get(servedPath(caseId, pid())).data.actual.size() > 0; }
+      // 已經從這一梯的名單移出。沒有別梯了，就要一起移出案件；帶隊官與記錄人不是靠報名取得權限，取消報名不影響
+      function gone() {
+        return existsAfter(teamPath(caseId, pid())) ? !(trip() in getAfter(teamPath(caseId, pid())).data.trips) : outOfCase();
+      }
+      function outOfCase() {
+        let c = getAfter(caseDoc(caseId)).data;
+        return (!(pid() in c.get('aclPeople', [])) || pid() in c.get('aclLeaders', []) || pid() in c.get('aclRecorders', []));
+      }
+      function ends(d, b, status) {
+        return b.status in ['pending', 'approved'] && stamped(d)
+          && changed(d).hasOnly(['status', 'cancelReason', 'updatedAt', 'by'])
+          && d.status == status && text(d.cancelReason, 1, 200);
+      }
+      // 本人取消：還沒核准隨時可以；核准後只到第一個核准日的前一天。之前已經有實際出勤的人可以保留案件權限
+      function selfCancel(d, b) {
+        return isMe(pid()) && ends(d, b, 'cancelled')
+          && (b.status == 'pending' || (request.time < dayStart(b.approvedDates[0]) && (gone() || worked()) && counted(b.group, -1)));
+      }
+
+      // 帶隊官替別人加入，之後還要另外核准。過期的人也可以加，只是沒有補貼；非搜救員要寫原因
+      function leaderAdd(d) {
+        let n = get(noticeDoc(trip())).data;
+        return mayAddPeople(caseId) && fresh(d) && n.status in ['open', 'ended'] && inPeriod(d, n)
+          // 過期的帶隊官不能把自己加進來，要由別人加
+          && (me().get('personId', null) != pid() || isValid())
+          && proven(d, true)
+          && (d.kind == 'guest' ? okGuest(d) : d.kind == 'added' && okAdded(d));
+      }
+      function okGuest(d) {
+        return isGuest(pid()) && text(d.reason, 1, 200) && reachable(getAfter(contactPath(caseId, pid())).data);
+      }
+      function okAdded(d) {
+        let p = get(privatePath(pid())).data;
+        return !isGuest(pid()) && d.name == get(/databases/$(database)/documents/people/$(pid())).data.name && reachable(p)
+          && text(d.get('reason', ''), 0, 200);
+      }
+
+      // 日期沒有增加
+      function fewer(d, b) {
+        return d.dates is list && d.dates.size() > 0 && b.dates.hasAll(d.dates) && d.dates.toSet().size() == d.dates.size();
+      }
+      // 核准、換組、核准新日期。日期只能從本人報名的裡面挑；要投保的組還要簽過名。審過之後換組的申請要清掉
+      function approves(d, b) {
+        return (b.status == 'approved' ? leads(caseId) : b.status == 'pending' && mayAddPeople(caseId)) && stamped(d)
+          && changed(d).hasOnly(['status', 'group', 'wantGroup', 'dates', 'approvedDates', 'updatedAt', 'by'])
+          && !('wantGroup' in d) && d.status == 'approved' && d.group in ['field', 'support', 'drone']
+          && fewer(d, b) && d.dates.hasAll(d.approvedDates) && d.approvedDates.size() > 0
+          && getAfter(teamPath(caseId, pid())).data.trips[trip()] == {'group': d.group, 'dates': d.approvedDates}
+          && (!covered(d) || (insured() && b.signedDates.hasAll(d.dates)))
+          // 非搜救員沒有 App 權限，不能放進案件的權限名單
+          && (d.kind == 'guest') != (pid() in getAfter(caseDoc(caseId)).data.get('aclPeople', []))
+          && get(noticeDoc(trip())).data.status in ['open', 'ended']
+          && (b.status == 'pending' ? counted(d.group, 1)
+            : b.group == d.group ? counted(d.group, 0) : counted(d.group, 1) && counted(b.group, -1));
+      }
+      // 不同意新增的日期或換組：縮回去，已核准的不受影響
+      function trims(d, b) {
+        return leads(caseId) && b.status in ['pending', 'approved'] && stamped(d) && changed(d).hasOnly(['dates', 'wantGroup', 'updatedAt', 'by']) && !('wantGroup' in d)
+          && fewer(d, b) && d.dates.hasAll(b.approvedDates);
+      }
+      // 移除：案件權限一起收回；已經有實際出勤的人可以保留
+      function removes(d, b) {
+        return leads(caseId) && ends(d, b, 'removed')
+          && (b.status == 'pending' || (counted(b.group, -1) && (gone() || worked())));
+      }
+      function joins(d) { return d.kind == 'self' ? selfJoin(d) : leaderAdd(d); }
+      function updates(d, b, keys) {
+        return b.status in ['cancelled', 'removed'] ? joins(d)
+          : d.status == 'cancelled' ? selfCancel(d, b)
+          : d.status == 'removed' ? removes(d, b)
+          : d.status == 'approved' && keys.hasAny(['status', 'approvedDates', 'group']) ? approves(d, b)
+          : (isMe(pid()) && selfEdit(d, b)) || trims(d, b);
+      }
+
+      // 保險承辦人要知道誰、哪幾天需要投保；非搜救員的姓名也只有這裡有
+      allow read: if isMe(pid()) || records(caseId) || isInsurer();
+      allow create: if joins(request.resource.data);
+      // 規則對每一筆寫入最多算 1000 個運算式，所以先看這次改的是什麼，只檢查那一種
+      allow update: if updates(request.resource.data, resource.data, changed(request.resource.data));
+      // 只能跟著案件一起刪（同一批，或案件先刪）。單獨刪的話，核准人數會對不上，那個人也不能再報名
+      allow delete: if isAdmin() && !existsAfter(caseDoc(caseId));
+    }
+
+    // 已核准的名單，參與這個案件的人都看得到；內容一定和核准的報名相同
+    // trips 是每一梯的組別與日期 { 梯次編號: { group, dates } }，last 是這次改的那一梯，規則靠它核對報名
+    match /cases/{caseId}/team/{pid} {
+      function signupAfter(t) { return getAfter(signupIn(caseId, t, pid)).data; }
+      function joins(d, before) {
+        let s = signupAfter(d.last);
+        return caseOf(pid) == pid && leads(caseId) && s.status == 'approved' && d.name == s.name && caseOf(d.last) == caseId
+          && onlyTrip(d, before) && d.trips[d.last] == {'group': s.group, 'dates': s.approvedDates} && okDays(s.approvedDates);
+      }
+      function onlyTrip(d, before) { return d.keys().hasOnly(['name', 'trips', 'last']) && d.trips.diff(before).affectedKeys().hasOnly([d.last]); }
+      function leaves(t) { return (isMe(pid) || leads(caseId)) && signupAfter(t).status in ['cancelled', 'removed']; }
+      allow read: if isStaff() || (isMember() && myPid() != null && myPid() in get(caseDoc(caseId)).data.aclPeople);
+      allow get: if isMe(pid); // 本人取消報名時，要知道自己還在不在別梯
+      allow create: if joins(request.resource.data, {});
+      // 離開其中一梯：只拿掉那一梯。沒有別梯了就要刪掉，除非已經有實際出勤（留著空的名單，之前記錯的才能更正）
+      allow update: if request.resource.data.last in request.resource.data.trips ? joins(request.resource.data, resource.data.trips)
+        : leaves(request.resource.data.last) && onlyTrip(request.resource.data, resource.data.trips)
+          && request.resource.data.name == resource.data.name
+          && (request.resource.data.trips.size() > 0 || (exists(servedPath(caseId, pid)) && get(servedPath(caseId, pid)).data.actual.size() > 0));
+      allow delete: if isAdmin() || (resource.data.trips.size() == 1 && leaves(resource.data.trips.keys()[0]));
+    }
+
+    // 實際出勤：每天到哪一組，一個人在一個案件一份，不分梯次，所以同一天只會有一筆。
+    // 第一次核准時建一份空的，之後記錄人才能記。還在名單上才能開始記；離開的人，之前記錯的仍要能更正
+    match /cases/{caseId}/served/{pid} {
+      allow read: if isMe(pid) || records(caseId) || isInsurer();
+      allow create: if leads(caseId) && stamped(request.resource.data)
+        && request.resource.data.keys().hasOnly(['name', 'actual', 'updatedAt', 'by']) && request.resource.data.actual == {}
+        && request.resource.data.name == getAfter(teamPath(caseId, pid)).data.name;
+      function logs(d) {
+        return records(caseId) && d.diff(resource.data).affectedKeys().hasOnly(['actual', 'actualBy', 'updatedAt'])
+          && (resource.data.actual.size() > 0 || exists(teamPath(caseId, pid)))
+          && d.actualBy == myEmail() && d.updatedAt == request.time
+          && d.actual is map && d.actual.size() <= 60 && d.actual.values().hasOnly(['field', 'support', 'drone'])
+          && (d.actual.size() == 0 || realDays(d.actual.keys().join(','), d.actual.size()));
+      }
+      allow update: if logs(request.resource.data);
+      allow delete: if isAdmin() && !existsAfter(caseDoc(caseId));
+    }
+
+    // 電話、緊急聯絡人、效期：從 peoplePrivate 抄一份給帶隊官看，內容一定和原本的相同。
+    // 帶隊官只能填非搜救員的，其他人的由本人、幹部或後端抄
+    match /cases/{caseId}/contacts/{pid} {
+      function copied(d, p) {
+        return d.keys().hasOnly(['phone', 'emergency', 'expiry', 'validFrom', 'trip'])
+          && d.phone == p.phone && d.emergency == p.emergency
+          && d.get('expiry', null) == p.get('expiry', null) && d.get('validFrom', null) == p.get('validFrom', null);
+      }
+      function okGuestContact(d) {
+        return d.keys().hasOnly(['phone', 'emergency', 'trip']) && text(d.phone, 1, 20)
+          && d.emergency.keys().hasOnly(['name', 'phone', 'relation'])
+          && text(d.emergency.name, 1, 60) && text(d.emergency.phone, 1, 20) && text(d.emergency.get('relation', ''), 0, 60);
+      }
+      // 報名還有效，或移除前已經有出勤（核定補貼要看效期）
+      // trip 是憑哪一梯的報名，沒有就是第一梯
+      function active(d) {
+        return signupOf(d).status in ['pending', 'approved']
+          || (exists(servedPath(caseId, pid)) && get(servedPath(caseId, pid)).data.actual.size() > 0);
+      }
+      function signupOf(d) {
+        let path = signupIn(caseId, d.get('trip', caseId), pid);
+        return caseOf(d.get('trip', caseId)) == caseId && existsAfter(path) ? getAfter(path).data : {'status': ''};
+      }
+      allow get: if (leads(caseId) || isInsurer()) && (isAdmin() || !isGuest(pid) || !archived(caseId));
+      // 整份名單裡可能有非搜救員，封存後就不能一次讀
+      allow list: if (leads(caseId) || isInsurer()) && (isAdmin() || !archived(caseId));
+      // 本人不能報名後又把電話或緊急聯絡人清空
+      function filled(d) { return text(d.phone, 1, 20) && text(d.emergency.name, 1, 60) && text(d.emergency.phone, 1, 20); }
+      allow create, update: if (isStaff() || (isMe(pid) && filled(request.resource.data))) && !isGuest(pid) && active(request.resource.data)
+        && copied(request.resource.data, getAfter(privatePath(pid)).data);
+      allow create, update: if isGuest(pid) && leads(caseId) && active(request.resource.data) && okGuestContact(request.resource.data);
+      // 一個案件一份、每一梯共用。規則查不到這個人還報了哪幾梯，所以取消報名時留著，刪案件時才由管理員清掉
+      allow delete: if isAdmin();
+    }
+
+    // 補貼單價：發送召集時由幹部從設定抄一份，之後調整設定不影響舊案件。一般隊員與記錄人看不到
+    match /cases/{caseId}/finance/{id} {
+      allow read: if leads(caseId);
+      allow create: if isStaff() && id == 'rate'
+        && request.resource.data.keys().hasOnly(['first', 'next', 'at', 'by'])
+        && request.resource.data.at == request.time && request.resource.data.by == myEmail()
+        && request.resource.data.first == get(/databases/$(database)/documents/settings/allowance).data.first
+        && request.resource.data.next == get(/databases/$(database)/documents/settings/allowance).data.next;
+      allow delete: if isAdmin();
+    }
+
+    // 補貼：只有帶隊官與幹部看得到，本人也看不到自己的。金額要等於單價算出來的，天數不超過上限與可補貼的出勤天數。
+    // dates 是補貼哪幾天，由早到晚，每一天都要有出勤而且在效期內。
+    // paid 是那幾天的組別（日期 → 組別），要和出勤相同、不能有後勤
+    match /cases/{caseId}/allowances/{pid} {
+      function okAllowance(d) {
+        let a = getAfter(attendancePath(caseId, pid)).data;
+        let r = get(/databases/$(database)/documents/cases/$(caseId)/finance/rate).data;
+        return d.keys().hasOnly(['days', 'dates', 'paid', 'amount', 'rev', 'by', 'at', 'log'])
+          && d.by == myEmail() && d.at == request.time && d.rev == a.rev
+          && count(d.days) && d.days <= get(noticeDoc(caseId)).data.capDays && d.days <= a.actual.values().removeAll(['support']).size()
+          && d.amount == (d.days == 0 ? 0 : r.first + (d.days - 1) * r.next)
+          && (d.days == 0 ? d.dates == [] && d.paid == {} : okPaid(d, a.actual) && inDate(getAfter(contactPath(caseId, pid)).data, d.dates));
+      }
+      function okPaid(d, actual) {
+        return d.dates.size() == d.days && okDays(d.dates) && dayStart(d.dates[d.days - 1]) <= request.time
+          && actual.keys().hasAll(d.dates) && d.paid.keys().toSet() == d.dates.toSet()
+          && !d.paid.diff(actual).affectedKeys().hasAny(d.dates) && !('support' in d.paid.values());
+      }
+      // 不知道效期就沒有補貼。日期已經排好，頭尾都在效期內就是每一天都在。和實際出勤日比，不看召集期間（帶隊官可以改）
+      function inDate(c, days) {
+        return isDay(c.get('expiry', null)) && c.expiry >= days[days.size() - 1] && (c.get('validFrom', null) == null || c.validFrom <= days[0]);
+      }
+      // 重新核定時，把改之前的天數與金額接在紀錄後面，不能改也不能漏
+      function keepsLog(d, b) {
+        let last = d.log[d.log.size() - 1];
+        return d.log == b.log.concat([last]) && last == {'days': b.days, 'dates': b.dates, 'amount': b.amount, 'by': b.by, 'at': b.at};
+      }
+      allow read: if leads(caseId);
+      allow create: if leads(caseId) && okAllowance(request.resource.data) && request.resource.data.log == [];
+      allow update: if leads(caseId) && okAllowance(request.resource.data) && keepsLog(request.resource.data, resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // 核定的出勤：內容等於記下來的實際出勤（served），案名、類別、補貼上限照第一梯。演練與非搜救員不核定；重新核定時 rev 加一，兩個人同時核定只有一個成功
+    match /attendance/{id} {
+      function okAttendance(d) {
+        let s = getAfter(servedPath(d.caseId, d.personId)).data;
+        let n = get(noticeDoc(d.caseId)).data;
+        return d.keys().hasOnly(['personId', 'caseId', 'title', 'category', 'actual', 'days', 'rev', 'by', 'at'])
+          && d.by == myEmail() && d.at == request.time
+          && d.actual == s.actual && d.days == d.actual.size() && !isGuest(d.personId)
+          && n.drill == false && n.status != 'draft' && d.title == n.title && d.category == n.category;
+      }
+      function mayFinalize(d) { return id == d.caseId + '_' + d.personId && leads(d.caseId) && okAttendance(d); }
+      allow read: if isValid() || isMe(resource.data.personId);
+      allow create: if mayFinalize(request.resource.data) && request.resource.data.rev == 1;
+      // 已經有補貼的，重新核定時要一起更新，不然出勤改了、舊金額還留著
+      function paidAgain(d) {
+        let path = /databases/$(database)/documents/cases/$(d.caseId)/allowances/$(d.personId);
+        return !existsAfter(path) || getAfter(path).data.rev == d.rev;
+      }
+      allow update: if mayFinalize(request.resource.data) && request.resource.data.rev == resource.data.rev + 1 && paidAgain(request.resource.data)
+        && request.resource.data.caseId == resource.data.caseId;
+    }
+
+    // ---------- 保險資料與簽名 ----------
+    // 完整資料（insurance）只有保險承辦人讀得到，連本人都只看得到另一份的末四碼（insuranceMine）；
+    // insuranceStatus 只有「填了沒」。三份在同一批寫，內容要相符
+    // 這一批裡，自己剛寫過這個人的完整資料
+    function wroteInsurance(pid) {
+      return getAfter(insurancePath(pid)).data.get('by', null) == myEmail() && getAfter(insurancePath(pid)).data.get('updatedAt', null) == request.time;
+    }
+    function mayClear(pid) { return isMe(pid) || isInsurer() || isAdmin(); }
+    match /insurance/{pid} {
+      // 已經存在的非搜救員資料：不能換到別的案件（會躲過封存），封存後只有管理員能改、能刪
+      function guestOpen() {
+        return resource == null || !isGuest(pid) || isAdmin() || !archived(resource.data.caseId);
+      }
+      function sameCase(d) { return resource == null || !isGuest(pid) || d.get('caseId', null) == resource.data.get('caseId', null); }
+      function okId(s) { return s is string && s.matches('^[A-Z][1289A-D][0-9]{8}$'); }
+      function okFull(d) {
+        return d.keys().hasOnly(['idNo', 'birthday', 'beneficiary', 'beneficiaryId', 'caseId', 'trip', 'updatedAt', 'by'])
+          && stamped(d) && okId(d.idNo) && okId(d.beneficiaryId) && d.idNo != d.beneficiaryId
+          && isDay(d.birthday) && dayStart(d.birthday) < request.time && text(d.beneficiary, 1, 60)
+          && getAfter(filledPath(pid)).data.filled == true && getAfter(filledPath(pid)).data.at == request.time
+          && matchesMine(d, getAfter(minePath(pid)).data);
+      }
+      function matchesMine(d, m) {
+        return m.last4 == d.idNo[6:10] && m.beneficiaryLast4 == d.beneficiaryId[6:10] && m.birthday == d.birthday && m.beneficiary == d.beneficiary;
+      }
+      allow get: if isInsurer() && guestOpen();
+      allow list: if isInsurer() && isAdmin();
+      allow create, update: if (isMe(pid) || isInsurer()) && guestOpen() && sameCase(request.resource.data) && okFull(request.resource.data);
+      // 承辦人可以先存一部分，但不能標成已填
+      allow create, update: if isInsurer() && guestOpen() && sameCase(request.resource.data)
+        && request.resource.data.keys().hasOnly(['idNo', 'birthday', 'beneficiary', 'beneficiaryId', 'caseId', 'trip', 'updatedAt', 'by'])
+        && (!existsAfter(filledPath(pid)) || getAfter(filledPath(pid)).data.filled == false);
+      // 帶隊官代填：只限這個案件的報名者，而且完全沒有資料。寫完就讀不回來，也不能再改
+      allow create: if okFull(request.resource.data) && request.resource.data.caseId is string
+        && caseOf(pid) == pid && caseOf(tripOf(request.resource.data)) == request.resource.data.caseId
+        && leads(request.resource.data.caseId)
+        && getAfter(signupIn(request.resource.data.caseId, tripOf(request.resource.data), pid)).data.status in ['pending', 'approved'];
+      allow delete: if mayClear(pid) && guestOpen() && !existsAfter(minePath(pid)) && !existsAfter(filledPath(pid));
+    }
+    match /insuranceMine/{pid} {
+      allow get: if isMe(pid) || (isInsurer() && (isAdmin() || !isGuest(pid) || resource == null || !archived(get(insurancePath(pid)).data.caseId)));
+      allow list: if isInsurer() && isAdmin();
+      allow create, update: if wroteInsurance(pid) && getAfter(filledPath(pid)).data.filled == true
+        && request.resource.data.keys().hasOnly(['last4', 'birthday', 'beneficiary', 'beneficiaryLast4', 'consentAt', 'consentVersion'])
+        && request.resource.data.consentVersion is int
+        // 承辦人更正資料時，保留本人原本的同意時間
+        && (request.resource.data.consentAt == request.time || (isInsurer() && resource != null && request.resource.data.consentAt == resource.data.consentAt));
+      allow delete: if mayClear(pid) && !existsAfter(insurancePath(pid));
+    }
+    match /insuranceStatus/{pid} {
+      allow get: if isValid() || isMe(pid);
+      allow list: if isStaff() || isInsurer();
+      allow create, update: if request.resource.data.keys().hasOnly(['filled', 'at']) && request.resource.data.at == request.time
+        && (request.resource.data.filled == true ? wroteInsurance(pid) : request.resource.data.filled == false && isInsurer());
+      allow delete: if mayClear(pid) && !existsAfter(insurancePath(pid));
+    }
+
+    // 簽名、待發通知、代填的保險資料：caseId 是案件，第二梯以後另外有 trip
+    function tripOf(d) { return d.get('trip', d.caseId); }
+    // 投保同意與簽名：和報名同一批新增，之後誰都不能改、不能刪。編號是「梯次_人員_第幾次」，重送會是「已存在」
+    match /signatures/{id} {
+      function okSignature(d) {
+        let s = getAfter(signupIn(d.caseId, tripOf(d), d.personId)).data;
+        return d.keys().hasOnly(['caseId', 'trip', 'personId', 'dates', 'consentVersion', 'consentText', 'onBehalf', 'by', 'at'])
+          && d.by == myEmail() && d.at == request.time && d.consentVersion is int && d.consentVersion > 0 && text(d.consentText, 1, 5000)
+          && okDays(d.dates)
+          && stamped(s) && s.personId == d.personId && s.signedDates == d.dates && caseOf(tripOf(d)) == d.caseId && id == tripOf(d) + '_' + d.personId + '_' + string(s.signSeq)
+          && (d.onBehalf == true ? leads(d.caseId) : d.onBehalf == false && isMe(d.personId));
+      }
+      allow read: if isInsurer() || isMe(resource.data.personId);
+      allow create: if isMember() && okSignature(request.resource.data)
+        && existsAfter(/databases/$(database)/documents/signatureImages/$(id));
+    }
+    // 簽名的圖檔另外放，案件結案或刪除後管理員可以刪；同意的文字與日期留著
+    match /signatureImages/{id} {
+      function signature() { return get(/databases/$(database)/documents/signatures/$(id)).data; }
+      allow get: if isInsurer() || isMe(signature().personId);
+      allow list: if isInsurer();
+      allow create: if isMember()
+        && request.resource.data.keys().hasOnly(['caseId', 'image'])
+        && text(request.resource.data.image, 1, 300 * 1024)
+        && request.resource.data.image.matches('^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$')
+        && getAfter(/databases/$(database)/documents/signatures/$(id)).data.by == myEmail()
+        && getAfter(/databases/$(database)/documents/signatures/$(id)).data.at == request.time
+        && getAfter(/databases/$(database)/documents/signatures/$(id)).data.caseId == request.resource.data.caseId;
+      allow delete: if isAdmin() && (!exists(caseDoc(resource.data.caseId)) || get(caseDoc(resource.data.caseId)).data.get('closedAtMs', null) != null);
+    }
+
+    // ---------- 家屬表單 ----------
+    // 案件代號，文件編號就是代號（隨機 24 碼）。後端用它把 Google 表單的回覆對到案件。
+    // 只能新增與停用：停用後不能恢復，也不能改給別的案件。結案後不能新增
+    match /familyLinks/{code} {
+      function openCase(c) { let d = get(caseDoc(c)).data; return d.get('closedAtMs', null) == null && d.meta.get('status', '') != '結案'; }
+      allow read: if leads(resource.data.caseId);
+      allow create: if isMember() && code.matches('^[a-kmnp-z2-9]{24}$')
+        && request.resource.data.keys().hasOnly(['caseId', 'active', 'at', 'by'])
+        && request.resource.data.active == true && request.resource.data.by == myEmail() && request.resource.data.at == request.time
+        && text(request.resource.data.caseId, 1, 200) && leads(request.resource.data.caseId) && openCase(request.resource.data.caseId);
+      allow update: if isMember() && leads(resource.data.caseId) && resource.data.active == true
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active', 'offAt', 'offBy'])
+        && request.resource.data.active == false && request.resource.data.offBy == myEmail() && request.resource.data.offAt == request.time;
+      allow delete: if isAdmin();
+    }
+    // 家屬填的內容，等帶隊官或幹部確認。只有後端能新增；App 只能標記採用或不採用，內容誰都不能改。
+    // 結案滿 30 天只剩管理員讀得到，和非搜救員的聯絡資料一樣。刪除只能跟著案件
+    match /cases/{caseId}/intake/{id} {
+      function marked(d) {
+        return d.diff(resource.data).affectedKeys().hasOnly(['status', 'picked', 'reviewedBy', 'reviewedAt'])
+          && d.reviewedBy == myEmail() && d.reviewedAt == request.time && d.picked is list
+          && (d.status == 'adopted' ? d.picked.size() > 0 && d.picked.size() <= 30
+            : d.status == 'rejected' && d.picked.size() == 0 && resource.data.status != 'adopted');
+      }
+      allow read: if isMember() && (isAdmin() || (leads(caseId) && !archived(caseId)));
+      allow update: if isMember() && mayAddPeople(caseId) && marked(request.resource.data);
+      allow delete: if isAdmin() && !existsAfter(caseDoc(caseId));
+    }
+
+    // ---------- 推播 ----------
+    // 開啟通知的手機，{fid} 是安裝編號。同一支手機換帳號登入時，可以改成自己的
+    match /devices/{fid} {
+      allow read: if isAdmin() || (isMember() && resource.data.email == myEmail());
+      allow create, update: if isMember()
+        && request.resource.data.keys().hasOnly(['email', 'at', 'label'])
+        && request.resource.data.email == myEmail() && request.resource.data.at == request.time
+        && text(request.resource.data.get('label', ''), 0, 200);
+      // 本來就沒登記也算成功，登出時才不會卡住
+      allow delete: if isAdmin() || (isMember() && (resource == null || resource.data.email == myEmail()));
+    }
+
+    // 待發通知：只能新增，內容只有種類、案件、人員編號，文字由後端組。編號固定，同一件事不會通知兩次。
+    // 綁定、展延、到期（bind、extend、expiring）只由後端產生，後端不受這裡限制
+    match /pushJobs/{id} {
+      function okJob(d) {
+        return d.keys().hasOnly(['type', 'caseId', 'trip', 'personId', 'status', 'at', 'by'])
+          && d.status == 'pending' && d.at == request.time && d.by == myEmail() && caseOf(tripOf(d)) == d.caseId;
+      }
+      function forAll(d) {
+        let n = getAfter(noticeDoc(tripOf(d))).data;
+        return !('personId' in d) && leads(d.caseId)
+          && (d.type == 'cancel' ? n.status == 'cancelled' : n.status == 'open' || (d.type == 'change' && n.status == 'ended'))
+          && (d.type != 'change' || id == 'change~' + tripOf(d) + '~' + string(n.rev));
+      }
+      // 給某一個人的，或某一個人送出的：要和報名的變動在同一批
+      function forOne(d) {
+        let s = getAfter(signupIn(d.caseId, tripOf(d), d.personId)).data;
+        let head = d.type + '~' + tripOf(d) + '~' + d.personId + '~';
+        return s.updatedAt == request.time
+          && (d.type == 'result' ? leads(d.caseId) && s.status in ['pending', 'approved', 'removed']
+              // 重新報名會換 signSeq，核准與換組會換召集的 rev，所以每個結果的編號都不同
+              && id == head + string(s.signSeq) + '~' + string(getAfter(noticeDoc(tripOf(d))).data.rev)
+            : isMe(d.personId) && id == head + string(s.signSeq)
+              && (d.type == 'signup' ? s.status in ['pending', 'approved'] : s.status == 'cancelled'));
+      }
+      allow get: if isAdmin() || leads(resource.data.caseId);
+      allow list: if isAdmin();
+      allow create: if isMember() && okJob(request.resource.data)
+        && (request.resource.data.type in ['call', 'cancel'] ? id == request.resource.data.type + '~' + tripOf(request.resource.data) && forAll(request.resource.data)
+          : request.resource.data.type == 'change' ? forAll(request.resource.data)
+          : request.resource.data.type in ['result', 'signup', 'withdraw'] && forOne(request.resource.data));
+      allow delete: if isAdmin();
+    }
+
     // 案件：成員可讀寫，只有管理員能刪除。
     // {root} 是 cases（正式）或 trainingCases（練習），兩邊規則相同，誰能用由 canUse(root) 決定；
     // 其他最上層集合（members、logs、logTexts）的 canUse 一定是 false，不會因為這段多開權限。
     // 所以這段裡每一條 allow 都必須先檢查 canUse(root)（包括管理員刪除），否則會連到 members、logs、logTexts
+    //
+    // 切換成 restricted 之後（settings/access），正式案件只有參與的人（aclPeople）和幹部以上看得到，練習資料不受影響：
+    //   參與者改內容；帶隊官（aclLeaders）另外能改名單與結案；結案（closedAtMs）後非幹部只能在 30 天內改行後檢討；
+    //   開案與重新開案只有幹部以上。畫面用的同一套規定在 js/lib/caseAccess.js。
+    //   每次改案件或路線都要在同一批附上自己的修改歷史（案件的 lastRev 指到它）；還沒切換時舊版 App 沒附也能存
+    // 讀取次數：每次請求最多讀名單、切換設定、案件（改之前、之後）、修改歷史（照片原圖多一份，取消報名多兩份），同一份只算一次，整批寫入也一樣
     match /{root}/{caseId} {
-      allow read: if canUse(root);
-      allow create, update: if canUse(root)
-        && request.resource.data.id == caseId
-        && request.resource.data.meta.name is string
-        && request.resource.data.meta.name.size() > 0;
+      // 名單的人員編號在不在這個案件裡。沒有編號、案件還沒設定參與者都不算
+      function joined(c) { return myPid() != null && myPid() in c.aclPeople; }
+      function caseNow() { return get(/databases/$(database)/documents/cases/$(caseId)).data; }
+      // 底下的路線、照片等：看得到、改得動
+      function canSee(root) {
+        return canUse(root) && (root != 'cases' || isStaff() || !restricted() || joined(caseNow()));
+      }
+      function canEdit(root) {
+        return canUse(root) && (root != 'cases' || isStaff() || !restricted()
+          || (joined(caseNow()) && caseNow().get('closedAtMs', null) == null));
+      }
+
+      function aclKeys() { return ['aclLeaders', 'aclRecorders', 'aclPeople', 'aclNames']; }
+      function changedKeys() { return request.resource.data.diff(resource.data).affectedKeys(); }
+      // 名單的格式：參與者包含所有帶隊官與記錄人，至少一位帶隊官（只有幹部能整個清空）
+      function okAcl(d) {
+        return d.aclPeople is list && d.aclLeaders is list && d.get('aclRecorders', []) is list && d.get('aclNames', {}) is map
+          && !(null in d.aclPeople)
+          && d.aclPeople.hasAll(d.aclLeaders) && d.aclPeople.hasAll(d.get('aclRecorders', []))
+          && (d.aclLeaders.size() > 0 || (d.aclPeople.size() == 0 && isStaff()));
+      }
+      // 結案時間要是現在（手機和伺服器差 5 分鐘內）
+      function okClosedAt(d) {
+        return d.closedAtMs is int
+          && d.closedAtMs > request.time.toMillis() - 300000 && d.closedAtMs < request.time.toMillis() + 300000;
+      }
+      function staffUpdate(d) {
+        return (!changedKeys().hasAny(aclKeys()) || okAcl(d))
+          && (!changedKeys().hasAny(['closedAtMs']) || d.get('closedAtMs', null) == null || okClosedAt(d));
+      }
+      function staffCreate(d) {
+        return (!d.keys().hasAny(aclKeys()) || okAcl(d)) && (!('closedAtMs' in d) || okClosedAt(d));
+      }
+      function openCaseUpdate(d) {
+        return !changedKeys().hasAny(aclKeys().concat(['closedAtMs']))
+          || (myPid() in resource.data.aclLeaders
+            && (!changedKeys().hasAny(aclKeys()) || okAcl(d))
+            && (!changedKeys().hasAny(['closedAtMs']) || okClosedAt(d)));
+      }
+      // 本人取消已核准的報名：只能把自己移出參與者，而且報名要在同一批取消。帶隊官與記錄人不從這裡離開
+      function leaveCase(d) {
+        let was = resource.data;
+        let pid = me().personId;
+        let names = d.get('aclNames', {});
+        return d.aclPeople.size() < was.aclPeople.size() && d.aclPeople == was.aclPeople.removeAll([pid])
+          && changedKeys().hasOnly(['aclPeople', 'aclNames', 'lastRev', 'updatedAt', 'updatedBy'])
+          && !(pid in was.aclLeaders) && !(pid in was.get('aclRecorders', []))
+          && names.diff(was.get('aclNames', {})).affectedKeys().hasOnly([pid]) && !(pid in names)
+          // 名單那份只有在取消或移除最後一梯時才刪得掉
+          && exists(teamPath(caseId, pid)) && !existsAfter(teamPath(caseId, pid));
+      }
+      function closedCaseUpdate() {
+        return changedKeys().hasOnly(['debrief', 'updatedAt', 'updatedBy', 'lastRev'])
+          && request.time.toMillis() < resource.data.closedAtMs + 2592000000;
+      }
+      function memberUpdate(d) {
+        return restricted()
+          ? joined(resource.data) && (resource.data.get('closedAtMs', null) == null ? (leaveCase(d) || openCaseUpdate(d)) : closedCaseUpdate())
+          // 還沒切換：和以前一樣，只是不能先把自己加進名單，也不會被整份覆寫洗掉名單
+          : !changedKeys().hasAny(aclKeys().concat(['closedAtMs']));
+      }
+      // 這一批裡有沒有自己新寫的修改歷史。時間等於這次請求的時間＝這次才建立的，不能拿以前的紀錄充數
+      function revAfter(rev) { return getAfter(/databases/$(database)/documents/cases/$(caseId)/history/$(rev)).data; }
+      function myRev(rev) {
+        return rev is string && rev.matches('^[A-Za-z0-9]{1,40}$') && revAfter(rev).by == myEmail() && revAfter(rev).at == request.time;
+      }
+      // 案件的 lastRev：有改就一定要指到這次的紀錄（舊版整份覆寫會拿掉它，切換前允許）；沒改的話，切換後不收
+      function okRev(d) {
+        return changedKeys().hasAny(['lastRev'])
+          ? (d.get('lastRev', null) == null ? !restricted() : myRev(d.lastRev) && okKind(revAfter(d.lastRev).kind))
+          : !restricted();
+      }
+      // 紀錄寫的種類要和實際改的一致
+      function okKind(kind) {
+        return changedKeys().hasAny(['closedAtMs']) ? kind == (request.resource.data.get('closedAtMs', null) == null ? 'reopen' : 'close')
+          : changedKeys().hasAny(aclKeys()) ? kind == 'access'
+          : kind in ['edit', 'restore'];
+      }
+      // 改路線：同一批要有案件的新紀錄。管理員刪案件時會先清掉路線，不用附
+      function loggedRoute(root) {
+        return root != 'cases' || !restricted()
+          || myRev(getAfter(/databases/$(database)/documents/cases/$(caseId)).data.get('lastRev', null));
+      }
+      function okCase(d) {
+        return d.id == caseId && d.meta.name is string && d.meta.name.size() > 0;
+      }
+
+      // 直接看 resource.data，隊員用 aclPeople array-contains 自己的編號查清單才會通過
+      allow read: if canUse(root) && (root != 'cases' || isStaff() || !restricted() || joined(resource.data));
+      allow create: if canUse(root) && okCase(request.resource.data)
+        && (root != 'cases' || (isStaff() ? staffCreate(request.resource.data)
+          // 還沒切換時隊員也能開案，但不能順便指定帶隊官或結案時間
+          : !restricted() && !request.resource.data.keys().hasAny(aclKeys().concat(['closedAtMs'])))
+          && ('lastRev' in request.resource.data ? myRev(request.resource.data.lastRev) : !restricted()));
+      allow update: if canUse(root) && okCase(request.resource.data)
+        && (root != 'cases' || ((isStaff() ? staffUpdate(request.resource.data) : memberUpdate(request.resource.data)) && okRev(request.resource.data)));
       allow delete: if canUse(root) && isAdmin();
+
+      // 修改歷史（js/lib/caseHistory.js）：只有正式案件有。只能和案件的修改一起新增，誰能改由案件那條規則決定；
+      // 不能改；案件還在就不能刪，管理員刪案件時可以在同一批或之後刪
+      match /history/{revId} {
+        function okHistory(d) {
+          return d.keys().hasOnly(['by', 'byName', 'at', 'kind', 'changes', 'routes', 'truncated'])
+            && d.by == myEmail() && d.at == request.time
+            && d.byName is string && d.byName.size() <= 60
+            && d.kind in ['edit', 'restore', 'access', 'close', 'reopen']
+            && d.changes is list && d.routes is list && d.changes.size() + d.routes.size() > 0
+            // 內容寫得對不對規則比對不了，只能確認是誰、什麼時候；畫面會一併顯示帳號
+            && d.get('truncated', true) == true;
+        }
+        allow read: if canSee(root);
+        allow create: if canUse(root) && root == 'cases' && okHistory(request.resource.data)
+          && getAfter(/databases/$(database)/documents/cases/$(caseId)).data.get('lastRev', null) == revId;
+        allow delete: if canUse(root) && isAdmin() && !existsAfter(/databases/$(database)/documents/$(root)/$(caseId));
+      }
 
       // 搜救路線：每條一份，避免多人同時編輯互相覆蓋
       match /routes/{routeId} {
-        allow read: if canUse(root);
-        allow create, update: if canUse(root)
+        allow read: if canSee(root);
+        allow create, update: if canEdit(root) && loggedRoute(root)
           && request.resource.data.points is list
           && request.resource.data.points.size() >= 2
           && request.resource.data.points.size() <= 2000;
-        allow delete: if canUse(root);
+        allow delete: if canEdit(root) && (isAdmin() || loggedRoute(root));
       }
 
       // 照片：壓縮圖與縮圖直接存在文件裡（bytes），限制大小避免塞爆
@@ -93,22 +1048,22 @@ service cloud.firestore {
         return d.image is bytes && d.image.size() <= 700 * 1024;
       }
       match /photos/{photoId} {
-        allow read: if canUse(root);
-        allow create: if canUse(root)
+        allow read: if canSee(root);
+        allow create: if canEdit(root)
           && ((!('split' in request.resource.data) && okImage(request.resource.data))
             || (request.resource.data.get('split', false) == true && !('image' in request.resource.data)))
           && request.resource.data.thumb is bytes
           && request.resource.data.thumb.size() <= 80 * 1024
           && request.resource.data.by == myEmail()
           && okPhotoName();
-        // 上傳者（by）與上傳者名字（byName）只有管理員能改（補舊照片的名字），其他人只能改說明、敏感標記等
-        allow update: if canUse(root)
+        // 上傳者（by）與上傳者名字（byName）只有幹部以上能改（補舊照片的名字），其他人只能改說明、敏感標記等
+        allow update: if canEdit(root)
           && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['image', 'thumb', 'split'])
           && okPhotoName()
-          && (isAdmin() || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['by', 'byName']));
-        allow delete: if canUse(root) && (isAdmin() || resource.data.by == myEmail());
+          && (isStaff() || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['by', 'byName']));
+        allow delete: if canEdit(root) && (isStaff() || resource.data.by == myEmail());
       }
-      // 新格式照片的原圖：建立後不能改。管理員還原備份補原圖時，上傳者可以是原本那位（之後本人才刪得掉）。
+      // 新格式照片的原圖：建立後不能改。幹部以上還原備份補原圖時，上傳者可以是原本那位（之後本人才刪得掉）。
       // 別人的照片缺原圖時，隊員不能自己放一張進去（同 ID 的 photos 是別人的就拒絕；補傳時會先送原圖，所以允許 photos 還不在）。
       // 刪照片時兩份一起刪，原圖本來就不在也要能刪（resource == null），不然整批會被拒絕
       match /photoFull/{photoId} {
@@ -116,35 +1071,35 @@ service cloud.firestore {
           let p = /databases/$(database)/documents/$(root)/$(caseId)/photos/$(photoId);
           return !existsAfter(p) || getAfter(p).data.by == myEmail();
         }
-        allow read: if canUse(root);
-        allow create: if canUse(root)
+        allow read: if canSee(root);
+        allow create: if canEdit(root)
           && request.resource.data.keys().hasOnly(['image', 'by'])
           && okImage(request.resource.data)
-          && ((request.resource.data.by == myEmail() && minePhoto()) || (isAdmin() && request.resource.data.by is string));
-        allow delete: if canUse(root) && (isAdmin() || resource == null || resource.data.by == myEmail());
+          && ((request.resource.data.by == myEmail() && minePhoto()) || (isStaff() && request.resource.data.by is string));
+        allow delete: if canEdit(root) && (isStaff() || resource == null || resource.data.by == myEmail());
       }
 
-      // 握手範圍（基地台視域）：遮罩壓縮後存在文件裡；成員可新增，只有管理員能刪除。
+      // 握手範圍（基地台視域）：遮罩壓縮後存在文件裡；成員可新增，只有幹部以上能刪除。
       // 建立後只能改連線時間 at（手機實際握手的時間，事後常要補填）；名稱、遮罩、格網、基地台、上傳者都不能動
       match /handshakes/{handshakeId} {
         function validAt(d) {
           return !('at' in d) || d.at == null
             || (d.at is string && d.at.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$'));
         }
-        allow read: if canUse(root);
-        allow create: if canUse(root)
+        allow read: if canSee(root);
+        allow create: if canEdit(root)
           && request.resource.data.mask is bytes
           && request.resource.data.mask.size() <= 700 * 1024
           && request.resource.data.name is string
           && validAt(request.resource.data)
           && request.resource.data.by == myEmail();
-        allow update: if canUse(root)
+        allow update: if canEdit(root)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['at'])
           && validAt(request.resource.data);
-        allow delete: if canUse(root) && isAdmin();
+        allow delete: if canEdit(root) && isStaff();
       }
 
-      // 匯入的航跡：上傳前已精簡到 1 萬點內；只能改顏色、隊伍、日期，只有上傳者或管理員能刪
+      // 匯入的航跡：上傳前已精簡到 1 萬點內；只能改顏色、隊伍、日期，只有上傳者或幹部以上能刪
       match /tracks/{trackId} {
         // 顏色（#rrggbb）、隊伍（任務分組的隊名）、日期（YYYY-MM-DD）都可以不填；隊伍與日期可以留空
         function trackTagsOk(d) {
@@ -152,18 +1107,18 @@ service cloud.firestore {
             && (!('team' in d) || (d.team is string && d.team.size() <= 60))
             && (!('date' in d) || (d.date is string && d.date.matches('^([0-9]{4}-[0-9]{2}-[0-9]{2})?$')));
         }
-        allow read: if canUse(root);
-        allow create: if canUse(root)
+        allow read: if canSee(root);
+        allow create: if canEdit(root)
           && request.resource.data.name is string
           && request.resource.data.data is map
           && request.resource.data.pointCount is int
           && request.resource.data.pointCount <= 10000
           && request.resource.data.by == myEmail()
           && trackTagsOk(request.resource.data);
-        allow update: if canUse(root)
+        allow update: if canEdit(root)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['color', 'team', 'date'])
           && trackTagsOk(request.resource.data);
-        allow delete: if canUse(root) && (isAdmin() || resource.data.by == myEmail());
+        allow delete: if canEdit(root) && (isStaff() || resource.data.by == myEmail());
       }
     }
 

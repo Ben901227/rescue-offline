@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { memberMatches, countByRole, logErrorCount, logErrors, logScope, loadMoreLogs, openLog, logMatches, countLogs, paginate } from '../js/lib/adminLists.js';
+import { addBlocked, memberMatches, countByRole, logErrorCount, logErrors, logScope, loadMoreLogs, openLog, logMatches, countLogs, paginate } from '../js/lib/adminLists.js';
 
 const members = [
   { email: 'a@x.com', role: 'admin', name: '王小明' },
@@ -19,8 +19,8 @@ test('memberMatches：名字、Google 名字、email 都能搜，大小寫不拘
 });
 
 test('countByRole', () => {
-  assert.deepEqual(countByRole(members), { all: 3, admin: 1, member: 1, trainee: 1 });
-  assert.deepEqual(countByRole(null), { all: 0, admin: 0, member: 0, trainee: 0 });
+  assert.deepEqual(countByRole(members), { all: 3, admin: 1, staff: 0, member: 1, trainee: 1 });
+  assert.deepEqual(countByRole(null), { all: 0, admin: 0, staff: 0, member: 0, trainee: 0 });
 });
 
 test('logErrorCount', () => {
@@ -127,4 +127,17 @@ test('查看：內容來自手機快取時要提示可能是舊的', async () =>
   assert.match((await openLog({ text: 't' }, { listCached: true })).note, /可能是舊的/);
   await assert.rejects(openLog(l, { read: snap(false) }), /雲端沒有這份記錄/);
   await assert.rejects(openLog(l, { read: snap(true) }), /連不到雲端/);
+});
+
+test('addBlocked：「加入成員」不能把已在名單上的人降級，同角色或升級可以', () => {
+  const who = (role) => ({ email: 'a@x.com', role });
+  assert.equal(addBlocked(undefined, 'member'), null);
+  assert.equal(addBlocked(who('member'), 'member'), null);
+  assert.equal(addBlocked(who('member'), 'staff'), null);
+  assert.equal(addBlocked(who('trainee'), 'member'), null);
+  assert.equal(addBlocked(who('trainee'), 'trainee'), null);
+  assert.match(addBlocked(who('staff'), 'member'), /已經是幹部.*名單/);
+  assert.match(addBlocked(who('admin'), 'staff'), /已經是管理員.*名單/);
+  assert.match(addBlocked(who('admin'), 'member'), /已經是管理員/);
+  for (const r of ['member', 'staff', 'admin']) assert.match(addBlocked(who(r), 'trainee'), /先移除再加入/);
 });

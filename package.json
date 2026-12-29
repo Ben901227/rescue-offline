@@ -10,6 +10,7 @@
     "hooks": "node tools/install-hooks.mjs",
     "prepare": "node tools/install-hooks.mjs",
     "hashes": "node tools/shell-hashes.mjs",
+    "bump": "node tools/bump-version.mjs",
     "serve": "python3 -m http.server 5173",
     "test:rules": "firebase emulators:exec --only firestore --project demo-rescue \"node --test rules-tests/*.test.mjs\""
   },

@@ -10,10 +10,11 @@ const BLOCK = /\/\/ HASHES 開始[\s\S]*?\/\/ HASHES 結束/;
 export const shellFiles = (sw) =>
   [...sw.match(/const SHELL = \[([\s\S]*?)\];/)[1].replace(/^\s*\/\/.*$/gm, '').matchAll(/'([^']+)'/g)].map((m) => m[1]);
 
-export function hashedSw(sw = readFileSync(new URL('sw.js', root), 'utf8')) {
+// edited：還沒寫入檔案的新內容 { 檔名: 內容 }
+export function hashedSw(sw = readFileSync(new URL('sw.js', root), 'utf8'), edited = {}) {
   const list = shellFiles(sw);
   const lines = list.map((f) => {
-    const body = readFileSync(new URL(f === './' ? 'index.html' : f, root));
+    const body = edited[f] ?? readFileSync(new URL(f === './' ? 'index.html' : f, root));
     return `  '${f}': '${createHash('sha256').update(body).digest('hex').slice(0, 16)}',`;
   });
   return sw.replace(BLOCK, () => `// HASHES 開始（npm run hashes 自動產生，不要手改）\nconst HASHES = {\n${lines.join('\n')}\n};\n// HASHES 結束`);

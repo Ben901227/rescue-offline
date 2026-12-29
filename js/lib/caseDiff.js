@@ -1,10 +1,12 @@
 // 儲存案件時只送有改的欄位，並找出隊友也改了的欄位。純邏輯，測試在 tests/caseDiff.test.mjs。
 // 物件一層一層比（meta.name、ipp.pls.note…），陣列整欄比（每日紀錄、分組、裝備清單沒有可靠的 id，不逐筆合併）。
 
+import { ACCESS_KEYS } from './caseAccess.js';
+
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const blank = (v) => v == null || v === '';
-// 這些由儲存時另外處理，不算使用者改的欄位
-const SKIP = new Set(['id', 'routes', 'updatedAt', 'updatedBy', '_sync', '_localEdit', '_pendingUpload', '_base']);
+// 這些由儲存時另外處理，不算使用者改的欄位（參與者名單、結案時間只由各自的按鈕改）
+const SKIP = new Set(['id', 'routes', 'updatedAt', 'updatedBy', '_sync', '_localEdit', '_pendingUpload', '_base', ...ACCESS_KEYS]);
 
 // 欄位順序不同、或「沒有這一欄」和「空白」都算一樣
 export function sameValue(a, b) {
@@ -38,9 +40,10 @@ export const baseOf = (rec) => (rec?._localEdit ? rec._base || null : rec);
 // 這次儲存要送哪些欄位。
 //   base：開頁時的版本（null：不知道）；next：表單的內容；current：目前的版本（雲端或手機上的）
 //   norm：表單開啟時對內容做的整理（例如舊格式轉新格式）。base、current 也照樣整理再比，才不會把整理當成修改
+//   together：這些最上層欄位當成一組（例如通報人），裡面一欄衝突就整組一起算，不會混成兩個人的資料
 // 回傳 { changes, conflicts, seen }：conflicts 是 changes 裡隊友這段期間也改過、而且改得不一樣的；
 //   seen 是衝突欄位目前的內容，用來判斷詢問期間對方有沒有再改
-export function planSave({ base, next, current, norm = (x) => x }) {
+export function planSave({ base, next, current, norm = (x) => x, together = [] }) {
   const now = norm(current);
   const was = base && norm(base);
   // 不知道開頁時的版本：和目前的比，不同的都列為要確認；目前有、表單沒有的不刪
@@ -68,7 +71,7 @@ export function planSave({ base, next, current, norm = (x) => x }) {
   });
   // 座標的緯度、經度算同一欄，才不會保留對方的經度、卻用自己的緯度
   const isCoord = (c) => ['lat', 'lng'].includes(c.path.at(-1));
-  const group = (c) => (isCoord(c) ? c.path.slice(0, -1) : c.path).join('\n') + (isCoord(c) ? '\n@' : '');
+  const group = (c) => (together.includes(c.path[0]) ? c.path[0] : (isCoord(c) ? c.path.slice(0, -1) : c.path).join('\n') + (isCoord(c) ? '\n@' : ''));
   const groups = new Set(clash.map(group));
   const conflicts = changes.filter((c) => groups.has(group(c)));
   return { changes, conflicts, seen: JSON.stringify(conflicts.map((c) => [c.path, at(now, c.path)])) };

@@ -21,7 +21,7 @@ export function memberMatches(m, { q = '', role = 'all' } = {}) {
 }
 
 export function countByRole(list) {
-  const out = { all: 0, admin: 0, member: 0, trainee: 0 };
+  const out = { all: 0, admin: 0, staff: 0, member: 0, trainee: 0 };
   for (const m of list || []) {
     out.all++;
     if (m?.role in out) out[m.role]++;
@@ -100,4 +100,13 @@ export function countLogs(logs, now = Date.now()) {
     if (logMatches(l, { filter: 'week', now })) out.week++;
   }
   return out;
+}
+
+// 「加入成員」表單填到已在名單上的人：身分會變低時回傳不能加入的原因，其他情況回傳 null。
+// 表單預設是隊員，只想補名字時很容易把幹部降級；要降級請用名單上的按鈕（會先問一次）
+const RANK = { trainee: 0, member: 1, staff: 2, admin: 3 };
+const LABEL = { admin: '管理員', staff: '幹部', member: '隊員' };
+export function addBlocked(cur, role) {
+  if (!cur || RANK[role] >= RANK[cur.role]) return null;
+  return role === 'trainee' ? `已經是${LABEL[cur.role]}，要改成學員請先移除再加入` : `已經是${LABEL[cur.role]}，要換身分請用下面名單上的按鈕`;
 }

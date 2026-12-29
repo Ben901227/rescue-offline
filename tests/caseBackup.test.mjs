@@ -302,3 +302,18 @@ test('新格式的照片（原圖另外存）：備份檔和舊格式一樣；�
   assert.ok(missingParts(file).includes('photos'));
   assert.ok(contentsLines(file).some((l) => l.startsWith('照片 1 筆') && l.includes('有 1 筆讀不到原圖')));
 });
+
+// 案件權限欄位：備份不帶，還原時才不會把舊名單或舊的結案時間蓋回去
+const ACCESS = { aclPeople: ['p1'], aclLeaders: ['p1'], aclRecorders: [], aclNames: { p1: '林大山' }, closedAtMs: 1 };
+
+test('備份檔不含參與者名單與結案時間，說明檔有寫', () => {
+  const file = roundTrip(buildCaseBackup({ ...localCase(), ...ACCESS }, fullParts(), info));
+  for (const k of Object.keys(ACCESS)) assert.ok(!(k in file), k);
+  assert.match(readmeText({ items: [], ...info }), /參與者名單/);
+});
+
+test('匯入的檔案自己帶了參與者名單：讀進來時拿掉', () => {
+  const file = { ...roundTrip(buildCaseBackup(localCase(), fullParts(), info)), ...ACCESS };
+  const back = parseBackup(file);
+  for (const k of Object.keys(ACCESS)) assert.ok(!(k in back.caseData), k);
+});

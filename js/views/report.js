@@ -2,7 +2,7 @@
 //   assist（預設）：協勤紀錄草稿，給總會申請民力協勤補助；不含個資、不放失聯者與敏感照片
 //   archive：存檔版，案件全部資料，只在隊內存檔
 // 頁面本身就是 PDF 的列印版面；「列印／儲存為 PDF」叫出瀏覽器列印，「下載 Word」用 vendor/docx 產生 .docx。
-// 只有管理員能進來；入口在案件目錄的「⋯」選單。
+// 幹部以上能進來；入口在案件目錄的「⋯」選單。
 import * as log from '../log.js';
 import { esc, nl2br, toast, downloadFile } from '../ui.js';
 import { icon } from '../icons.js';
@@ -13,7 +13,7 @@ import { toDocx, THUMB_ONLY } from '../export/docx.js';
 import { renderPdf } from '../export/pdfRender.js';
 import { HELD } from '../config.js';
 import { isLoaded } from '../lib/liveCase.js';
-import { isAdmin, freshRoutes, state as cloud } from '../cloud.js';
+import { isStaff, freshRoutes, state as cloud } from '../cloud.js';
 import { listPhotosForExport, photoUrl, releaseUrls } from '../photos.js';
 import { APP_VERSION } from '../version.js';
 
@@ -108,10 +108,10 @@ function reportHtml(m) {
 export async function render(el) {
   const token = ++renderToken;
   const stale = () => token !== renderToken;
-  if (!isAdmin()) {
+  if (!isStaff()) {
     // 剛開啟 App 時角色還在讀取，讀到後 app.js 會重畫這頁
     const checking = cloud.user && !cloud.role && cloud.status !== 'signed-out';
-    el.innerHTML = `<div class="card empty"><p>${checking ? '確認管理員權限中…' : '只有管理員可以匯出案件'}</p><a class="btn" href="#/list">回案件目錄</a></div>`;
+    el.innerHTML = `<div class="card empty"><p>${checking ? '確認權限中…' : '只有幹部和管理員可以匯出案件'}</p><a class="btn" href="#/list">回案件目錄</a></div>`;
     return;
   }
   const params = new URLSearchParams(location.hash.split('?')[1] || '');

@@ -4,7 +4,12 @@ import { esc, toast, confirmBox } from '../ui.js';
 import { icon } from '../icons.js';
 import { db } from '../db.js';
 import { validateCase } from '../lib/caseSchema.js';
-import { saveAndUpload } from '../cloud.js';
+import { saveAndUpload, caps } from '../cloud.js';
+import { showAccess, accessHref, readOnlyBanner } from './caseaccess.js';
+import { showAttendance, attendanceHref } from './attendance.js';
+import { canUseLine, linechatHref } from './linechat.js';
+import { familyCard, showFamilyCount } from './familyform.js';
+import { hasHistory, historyHref } from './history.js';
 import { ringsOf, parseRings } from '../lib/mapLabels.js';
 
 const newId = () => `i${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -34,6 +39,34 @@ export async function render(el, app) {
     el.innerHTML = `<div class="card empty"><p>尚未選擇案件</p><a class="btn primary" href="#/list">選擇案件</a></div>`;
     return;
   }
+  const can = caps(c);
+  const attend = showAttendance(c)
+    ? `<section class="card"><h2>出勤</h2><div class="link-list"><a href="${attendanceHref(c.id)}">確認誰實際到了哪幾天<span aria-hidden="true">›</span></a></div></section>`
+    : '';
+  const people = showAccess(c)
+    ? `<section class="card"><h2>參與的人</h2><div class="link-list"><a href="${accessHref(c)}">帶隊官、記錄人、參與的人${can.close ? '，以及結案' : can.reopen ? '，以及重新開案' : ''}<span aria-hidden="true">›</span></a></div></section>`
+    : '';
+  const history = hasHistory(c)
+    ? `<section class="card"><h2>修改歷史</h2><div class="link-list"><a href="${historyHref(c)}">誰在什麼時候改了什麼${can.restore ? '，也可以還原' : ''}<span aria-hidden="true">›</span></a></div></section>`
+    : '';
+  const line = canUseLine(c)
+    ? `<section class="card"><h2>LINE 整理</h2><div class="link-list"><a href="${linechatHref(c)}">遮蔽群組對話的個資，整理成每日紀錄<span aria-hidden="true">›</span></a></div></section>`
+    : '';
+  const family = familyCard(c);
+  if (!can.edit) {
+    el.innerHTML = `<div class="stack">
+      <h1 style="font-size:1.3rem">案件設定</h1>
+      <p class="muted">${esc(c.meta.title || c.meta.name)}</p>
+      ${readOnlyBanner(c)}
+      ${people}
+      ${attend}
+      ${family}
+      ${can.read ? history : ''}
+      <div class="btn-row">${can.debrief ? `<a class="btn" href="#/edit?id=${encodeURIComponent(c.id)}&sec=debrief">補寫行後檢討</a>` : ''}<a class="btn" href="#/summary">回案件摘要</a><a class="btn" href="#/list">切換案件</a></div>
+    </div>`;
+    showFamilyCount(el, c);
+    return;
+  }
   const editHref = (sec) => `#/edit?id=${encodeURIComponent(c.id)}${sec ? `&sec=${sec}` : ''}`;
   el.innerHTML = `
     <div class="stack">
@@ -49,6 +82,11 @@ export async function render(el, app) {
           <a href="${editHref('')}">全部欄位<span aria-hidden="true">›</span></a>
         </div>
       </section>
+      ${people}
+      ${attend}
+      ${line}
+      ${family}
+      ${history}
       <section class="card" id="ringCard">
         <h2>IPP 距離圈</h2>
         <p class="muted small">搜索中、暫停的案件，地圖上會以 IPP 為圓心畫這些圈。填半徑（公里），用逗號隔開；留空就不畫。</p>
@@ -62,6 +100,7 @@ export async function render(el, app) {
       <div class="btn-row"><a class="btn" href="#/list">切換案件</a><a class="btn" href="#/settings">${icon('settings')}一般設定</a></div>
     </div>`;
 
+  showFamilyCount(el, c);
   let ringBase = await db.get('cases', c.id); // 開頁時的版本，儲存時用來判斷隊友有沒有也改
   const ringBtn = el.querySelector('#saveRings');
   ringBtn.onclick = async () => {

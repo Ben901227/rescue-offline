@@ -46,12 +46,13 @@ export const db = {
   async keys(name) { return wrap((await store(name)).getAllKeys()); },
   async get(name, key) { return wrap((await store(name)).get(key)); },
   async put(name, value, key) { return wrap((await store(name, 'readwrite')).put(value, key)); },
-  // 讀出、改、寫回在同一個交易裡，中間不會被別的寫入插隊。fn(現在的值) 回傳新的值，回傳 undefined 就不寫。回傳有沒有寫
+  // 讀出、改、寫回在同一個交易裡，中間不會被別的寫入插隊（另一個視窗也是）。
+  // fn(現在的值) 回傳新的值；回傳 undefined 就不寫，null 是刪掉。回傳有沒有改
   async update(name, key, fn) {
     const s = await store(name, 'readwrite');
     const next = fn(await wrap(s.get(key)));
     if (next === undefined) return false;
-    await wrap(s.put(next));
+    await wrap(next === null ? s.delete(key) : s.keyPath ? s.put(next) : s.put(next, key));
     return true;
   },
   async delete(name, key) { return wrap((await store(name, 'readwrite')).delete(key)); },

@@ -11,10 +11,23 @@ import * as settings from './views/settings.js';
 import * as edit from './views/editor.js';
 import * as admin from './views/admin.js';
 import * as casesettings from './views/casesettings.js';
+import * as caseaccess from './views/caseaccess.js';
+import * as caseHistory from './views/history.js';
 import * as directory from './views/directory.js';
 import * as report from './views/report.js';
 import * as backup from './views/backup.js';
-import { checkUpdate, applyUpdate } from './update.js';
+import * as people from './views/people.js';
+import * as bind from './views/bind.js';
+import * as insurance from './views/insurance.js';
+import * as callout from './views/callout.js';
+import * as signups from './views/signups.js';
+import { staysWithoutCase } from './lib/calloutView.js';
+import * as attendance from './views/attendance.js';
+import * as linechat from './views/linechat.js';
+import * as familyform from './views/familyform.js';
+import { flushSignups, pendingSignups } from './insurance.js';
+import { flushServed, pendingServed } from './servedOutbox.js';
+import { startUpdateUi, mustUpdate, pageChanged } from './updateUi.js';
 import * as cloud from './cloud.js';
 import { HELD } from './config.js';
 import { cloudReachable, prepareSwitch, startSwitch, switchFailed } from './projectSwitch.js';
@@ -23,7 +36,7 @@ import { startTour, openTourMenu } from './tour.js';
 import { toast, confirmBox } from './ui.js';
 import { holdUrls } from './photos.js';
 
-const views = { summary, map, gps, tasks, cases, settings, edit, admin, case: casesettings, list: directory, report, backup };
+const views = { summary, map, gps, tasks, cases, settings, edit, admin, case: casesettings, list: directory, report, backup, access: caseaccess, history: caseHistory, people: people.list, person: people.person, activity: people.activity, bind, insurance: insurance.mine, insured: insurance.list, callout: callout.detail, notice: callout.editor, signups, attendance, linechat, family: familyform };
 const viewEl = document.getElementById('view');
 
 const app = {
@@ -90,8 +103,11 @@ function putPhotos(photos, before, src) {
 }
 
 let routeSeq = 0;
+let shownCase = null; // 目前畫面是哪個案件的
 async function route({ keepScroll = false } = {}) {
   if (gated()) return; // 測試站的擋頁還在，確認是測試人員後才畫
+  if (!keepScroll) pageChanged();
+  if (mustUpdate()) return; // 版本太舊，更新後才畫
   const seq = ++routeSeq;
   const y = window.scrollY; // 要在清空畫面前記下，清空後高度變小會被歸零
   const tab = (location.hash.match(/^#\/(\w+)/) || [])[1];
@@ -112,16 +128,33 @@ async function route({ keepScroll = false } = {}) {
   document.querySelectorAll('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tabName));
   active = views[name];
   if (!inPlace) window.scrollTo(0, 0);
-  if (!app.current && !['cases', 'gps', 'settings', 'edit', 'admin', 'list', 'report', 'backup'].includes(name)) {
+  shownCase = ['summary', 'map', 'tasks', 'case'].includes(name) ? app.current?.id : null;
+  if (!app.current && !['cases', 'gps', 'settings', 'edit', 'admin', 'list', 'report', 'backup', 'access', 'history', 'people', 'person', 'activity', 'bind', 'insurance', 'insured', 'callout', 'notice', 'signups', 'attendance', 'linechat', 'family'].includes(name)) {
     viewEl.innerHTML = `<div class="card empty"><p>尚未選擇案件</p><a class="btn primary" href="#/list">選擇案件</a></div>`;
     return;
   }
+  // 確定不在參與名單：不顯示案情，定位頁當作沒有選案件
+  const locked = cloud.shutOut(app.current);
+  if (locked && ['summary', 'map', 'tasks', 'case'].includes(name)) {
+    active = null; // 沒有畫那一頁，換頁時不用收拾
+    viewEl.className = '';
+    viewEl.innerHTML = caseaccess.lockedHtml();
+    return;
+  }
   const before = new Set(photoBoxes());
-  const done = active.render(viewEl, app);
+  const done = active.render(viewEl, locked && name === 'gps' ? { ...app, current: null } : app);
   putPhotos(photos, before, src); // 馬上畫好的頁面；要等資料的頁面在下面再放一次
   await done;
   if (seq === routeSeq) putPhotos(photos, before, src);
+  peopleNotice();
   if (keepScroll && seq === routeSeq) window.scrollTo(0, y); // 等待期間換頁或又重畫了，就不要動捲動位置
+}
+
+// 效期展延或快到期的提醒，放在首頁（摘要、案件目錄）最上面。重畫會清掉，所以每次畫好都放一次
+function peopleNotice() {
+  const seq = routeSeq;
+  if (active !== summary && active !== directory) return;
+  people.showHomeNotice(viewEl, () => seq === routeSeq).catch((e) => log.warn('人員', '讀取效期提醒失敗', e.code || e.message));
 }
 
 function updateNet() {
@@ -148,33 +181,9 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').catch((e) => log.error('離線功能', '背景程式註冊失敗，離線可能無法使用', e.message));
 }
 
-// 有網路時檢查是否有新版，有的話在頂部提示
-let updateDismissed = false;
-async function showUpdateBar() {
-  if (updateDismissed) return;
-  const u = await checkUpdate();
-  const bar = document.getElementById('updateBar');
-  bar.hidden = u.status !== 'update';
-  document.body.classList.toggle('has-update', !bar.hidden);
-  if (u.status === 'update') document.getElementById('updateText').textContent = `有新版本（${u.latest}），目前 ${u.current}`;
-}
-document.getElementById('updateBtn').addEventListener('click', async (e) => {
-  e.target.disabled = true;
-  e.target.textContent = '更新中…';
-  if (!(await applyUpdate())) {
-    e.target.disabled = false;
-    e.target.textContent = '再試一次';
-    document.getElementById('updateText').textContent = '更新失敗，請稍後再試（需要穩定的網路）';
-  }
-});
-document.getElementById('updateLater').addEventListener('click', () => {
-  updateDismissed = true;
-  document.getElementById('updateBar').hidden = true;
-  document.body.classList.remove('has-update');
-});
-window.addEventListener('online', showUpdateBar);
-document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && showUpdateBar());
-showUpdateBar();
+// 有網路時檢查是否有新版：平常在上方提示，版本太舊就請對方先更新。
+// 放在讀資料之前：後面出錯、App 沒開完時，還是可以更新到修好的版本
+startUpdateUi({ onBlock: clearView, onOpen: () => route().then(intro) });
 
 // 版本有變（更新完成或第一次開啟）時記一筆
 const lastVersion = await kv.get('lastVersion').catch(() => null);
@@ -190,6 +199,14 @@ let currentTab = () => (location.hash.match(/^#\/(\w+)/) || [])[1] || 'summary';
 const SAFE_RERENDER = ['summary', 'tasks', 'cases', 'list'];
 // 背景更新時保持捲動位置，不要把正在看的人跳回頂端
 window.addEventListener('cloud-data', () => SAFE_RERENDER.includes(currentTab()) && route({ keepScroll: true }));
+// 正在看的案件因為不再參與而從手機移除：回目錄並說明，不要默默換成別的案件
+window.addEventListener('case-dropped', async (e) => {
+  if (e.detail !== shownCase) return;
+  shownCase = null;
+  await app.reload();
+  app.go('list');
+  toast('你已不在這個案件的參與名單，手機上的資料已移除', 7000);
+});
 // 換過雲端專案、還沒重新登入：上方一直提示（同步頁本身就有登入按鈕，不用再提示）
 // 離線沿用舊專案（HELD）時，等真的連得上網路才提示切換
 let cloudBarLater = false;
@@ -228,15 +245,14 @@ if (HELD) {
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && check());
 }
 let introDone = false;
-const updateGate = () => renderGate({
-  onOpen: () => route().then(intro),
-  // 擋頁下面不留案件內容，也停掉地圖、定位
-  onClose: () => {
-    active?.destroy?.();
-    active = null;
-    viewEl.innerHTML = '';
-  },
-});
+// 擋頁下面不留案件內容，也停掉地圖、定位
+function clearView() {
+  routeSeq++;
+  active?.destroy?.();
+  active = null;
+  viewEl.innerHTML = '';
+}
+const updateGate = () => renderGate({ onOpen: () => route().then(intro), onClose: clearView });
 window.addEventListener('online', updateGate);
 window.addEventListener('offline', updateGate);
 // 停在同步頁時斷線或連上，卡片上的說明要馬上跟著改
@@ -245,19 +261,56 @@ window.addEventListener('online', redrawSync);
 window.addEventListener('offline', redrawSync);
 let lastCloud = '';
 let lastRole = cloud.state.role;
+let lastRights = '';
+let lastLost = 0;
 cloud.onChange((s) => {
   updateGate();
   showCloudBar();
   // 練習模式（學員、或隊員打開練習模式）：上方一直顯示「練習」
   document.getElementById('practiceChip').hidden = !(s.user && s.role && cloud.inPractice());
-  const key = `${s.user?.email}|${s.role}|${s.status}|${s.practice}|${cloud.loginMsg}`;
+  const key = `${s.user?.email}|${s.role}|${s.status}|${s.practice}|${cloud.loginMsg}|${s.restricted}|${s.personId}|${s.lost.length}`;
   if (key === lastCloud) return;
   lastCloud = key;
-  // 管理員頁面在角色讀到之前會先顯示「只有管理員」，角色確定後重畫
+  // 能看、能改的範圍變了，或有沒上傳的修改要提醒：案件目錄、摘要、任務頁跟著更新（角色確定後才算，免得剛開 App 多畫一次）
+  const rights = s.role && s.restricted ? `${s.role}|${s.personId}` : '';
+  const rightsChanged = rights !== lastRights || s.lost.length !== lastLost;
+  lastRights = rights;
+  lastLost = s.lost.length;
+  // 管理員頁面在角色讀到之前會先顯示沒有權限，角色確定後重畫
   const roleChanged = s.role !== lastRole;
   lastRole = s.role;
-  if (currentTab() === 'cases' || (roleChanged && ['report', 'admin', 'backup', 'settings'].includes(currentTab()))) route({ keepScroll: true });
+  if (currentTab() === 'cases' || (rightsChanged && SAFE_RERENDER.includes(currentTab())) || (roleChanged && ['report', 'admin', 'backup', 'settings', 'people', 'person', 'activity', 'insurance', 'insured', 'attendance'].includes(currentTab()))) route({ keepScroll: true });
+  else if (roleChanged) peopleNotice();
 });
+// 還沒送達的報名和離線記的出勤：確認身分後、連上網路、回到 App 時各試一次。
+// 訊號弱時手機不一定會通知「連上了」，所以還有待送的就每隔一段時間再試，間隔從 30 秒拉長到 5 分鐘
+let signupTimer = null;
+let signupWait = 0;
+async function sendSignups() {
+  clearTimeout(signupTimer);
+  signupTimer = null;
+  await flushSignups().catch((e) => log.warn('報名', '補送報名時發生問題', e.code || e.name));
+  await flushServed().catch((e) => log.warn('出勤', '補送出勤時發生問題', e.code || e.name));
+  await retrySignups();
+}
+async function retrySignups() {
+  if (signupTimer) return;
+  const waiting = [...(await pendingSignups().catch(() => [])).filter((x) => !x.error), ...(await pendingServed().catch(() => [])).filter((x) => !x.clash)];
+  if (!waiting.length) return void (signupWait = 0);
+  if (signupTimer || document.visibilityState !== 'visible') return;
+  signupWait = Math.min(signupWait * 2 || 30, 300);
+  signupTimer = setTimeout(sendSignups, signupWait * 1000);
+}
+window.addEventListener('signup-outbox', retrySignups);
+window.addEventListener('served-outbox', retrySignups);
+let signupsFor = null;
+cloud.onChange((s) => {
+  const who = s.role ? s.user?.email : null;
+  if (who && who !== signupsFor) sendSignups();
+  signupsFor = who;
+});
+window.addEventListener('online', sendSignups);
+document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && sendSignups());
 updateGate();
 cloud.start(app);
 
@@ -287,13 +340,13 @@ cloud.start(app);
   later();
 }
 
-if (!app.current && !/^#\/(cases|list)/.test(location.hash)) app.go(app.cases.length ? 'list' : 'cases');
+if (!app.current && !staysWithoutCase(location.hash)) app.go(app.cases.length ? 'list' : 'cases');
 else await route();
 
 // 從教學網頁的「在 App 裡帶我看一次」進來（./?tour=route#/map）：開始那段導覽，並把參數從網址拿掉
-// 測試站的擋頁還在時先不開，等確認是測試人員、進了 App 再開
+// 測試站的擋頁還在、或版本太舊被擋住時先不開，等確認是測試人員、進了 App 再開
 async function intro() {
-  if (introDone || gated()) return;
+  if (introDone || gated() || mustUpdate()) return;
   introDone = true;
   const tourParam = new URLSearchParams(location.search).get('tour');
   if (tourParam) {

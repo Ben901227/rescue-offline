@@ -14,6 +14,7 @@ import { validateCase } from './caseSchema.js';
 import { encode } from './fsCodec.js';
 import { slimTracks, pointCount } from './gpx.js';
 import { cleanTeam, cleanDate } from './trackTags.js';
+import { ACCESS_KEYS } from './caseAccess.js';
 
 export const BACKUP_FORMAT = 'rescue-case-backup';
 export const BACKUP_VERSION = 1;
@@ -25,10 +26,15 @@ export const PRIVACY_NOTICE = '內容含失聯者與通報人個資、敏感照�
 export const NEVER_INCLUDED = [
   '各手機自己的資料：地圖上自己打的點、檢查清單的勾選、自己補的標記座標、只存在別支手機沒分享的航跡',
   '成員名單與使用記錄',
+  '案件參與者名單與結案時間（還原成新案件後要重新設定）',
+  '修改歷史',
+  '召集、報名、聯絡資料與補貼',
+  '家屬表單的連結與待審資料',
   '離線地圖圖磚、計算握手範圍用的 DEM／TIFF 原始檔',
 ];
 
-const LOCAL_KEYS = ['_sync', '_pendingUpload', '_localEdit', '_base', '_backup'];
+// 參與者名單、結案時間不放進備份：還原時沿用雲端現在的，還原成新案件就重新設定
+const LOCAL_KEYS = ['_sync', '_pendingUpload', '_localEdit', '_base', '_backup', ...ACCESS_KEYS];
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
 const clean = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
 
@@ -251,7 +257,7 @@ export function readmeText({ exportedAt = new Date(), exportedBy = '', appVersio
     `注意：${PRIVACY_NOTICE}`,
     '',
     '每個 .json 是一個案件，格式說明見 App 的 cases/schema.md；附帶的航跡、握手範圍、照片放在 _backup 欄位。',
-    '還原：管理員在 App 的「管理」頁按「匯入案件 JSON」，選這個 zip（一次匯入全部）或單一個 .json。',
+    '還原：幹部或管理員到 App 的「設定」，按「匯出與匯入案件」（管理員是「管理成員與使用記錄」），在「匯入案件 JSON」選這個 zip（一次匯入全部）或單一個 .json。',
     '',
     `這份備份有 ${items.length} 個案件：`,
     ...items.flatMap((it) => [`- ${it.file}　${it.name}`, ...it.lines.map((l) => `    ${l}`)]),

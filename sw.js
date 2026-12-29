@@ -1,5 +1,8 @@
-// 改了任何 App 檔案就把版本號 +1，再執行 npm run hashes。手機下次連線時會更新快取。
-const VERSION = 'v0.0.91';
+// 改了任何 App 檔案就執行 npm run bump（自動加版號、更新雜湊）。手機下次連線時會更新快取。
+const VERSION = 'v0.1.4';
+// 還能用的最低版本：比它舊的手機連上網路時會被擋住，要先更新（v0.1.1 起的 App 才看得懂）。
+// 平常不用動。只有舊版會弄壞資料、或讀不懂新格式時才調高，而且不能高於 VERSION。
+const MIN_APP = 'v0.1.0';
 const SHELL_CACHE = `shell-${VERSION}`;
 const TILE_CACHE = 'tiles-v1';
 const TILE_HOSTS = ['tile.happyman.idv.tw', 'wmts.nlsc.gov.tw'];
@@ -21,12 +24,55 @@ const SHELL = [
   'js/tiles.js',
   'js/version.js',
   'js/update.js',
+  'js/updateUi.js',
+  'js/lib/minVersion.js',
   'js/log.js',
   'js/lib/logFormat.js',
   'js/lib/adminLists.js',
   'js/lib/logUpload.js',
   'js/lib/foldState.js',
+  'js/people.js',
+  'js/bind.js',
+  'js/backend.js',
   'js/lib/people.js',
+  'js/lib/points.js',
+  'js/lib/bindMatch.js',
+  'js/lib/callout.js',
+  'js/lib/attendance.js',
+  'js/lib/allowance.js',
+  'js/lib/insurance.js',
+  'js/lib/insuredExport.js',
+  'js/lib/calloutView.js',
+  'js/lib/restValue.js',
+  'js/sensitive.js',
+  'js/insurance.js',
+  'js/callout.js',
+  'js/push.js',
+  'js/lib/pushView.js',
+  'js/views/push.js',
+  'js/signatureCleanup.js',
+  'vendor/firebase/messaging.js',
+  'js/signaturePad.js',
+  'js/views/insurance.js',
+  'js/views/callout.js',
+  'js/views/signups.js',
+  'js/attendance.js',
+  'js/servedOutbox.js',
+  'js/views/attendance.js',
+  'js/linechat.js',
+  'js/lineAi.js',
+  'js/lib/lineAi.js',
+  'js/lib/lineChat.js',
+  'js/lib/lineMask.js',
+  'js/lib/lineRecord.js',
+  'js/views/linechat.js',
+  'js/familyForm.js',
+  'js/lib/familyForm.js',
+  'js/lib/familyReview.js',
+  'js/views/familyform.js',
+  'js/lib/bindView.js',
+  'js/lib/roster.js',
+  'js/lib/xlsx.js',
   'js/icons.js',
   'js/mapPicker.js',
   'js/lib/path.js',
@@ -37,7 +83,10 @@ const SHELL = [
   'js/projectSwitch.js',
   'js/carry.js',
   'js/lib/carry.js',
+  'js/lib/caseAccess.js',
   'js/lib/caseDiff.js',
+  'js/lib/caseHistory.js',
+  'js/lib/historyText.js',
   'js/lib/drafts.js',
   'js/gate.js',
   'js/cloud.js',
@@ -73,10 +122,14 @@ const SHELL = [
   'js/views/cases.js',
   'js/views/settings.js',
   'js/views/casesettings.js',
+  'js/views/caseaccess.js',
+  'js/views/history.js',
   'js/views/directory.js',
   'js/views/editor.js',
   'js/views/report.js',
   'js/views/backup.js',
+  'js/views/people.js',
+  'js/views/bind.js',
   'js/caseBackup.js',
   'js/lib/caseBackup.js',
   'js/lib/zip.js',
@@ -105,82 +158,132 @@ const SHELL = [
 
 // HASHES 開始（npm run hashes 自動產生，不要手改）
 const HASHES = {
-  './': '3e656ae4dfd61792',
-  'index.html': '3e656ae4dfd61792',
-  'guide.html': '888eab1d9724852c',
+  './': '7c5ba8e861d66d50',
+  'index.html': '7c5ba8e861d66d50',
+  'guide.html': 'c8184fc2bf18ae63',
   'manifest.webmanifest': '226050f8eb992580',
-  'css/app.css': '235956a150d7cec3',
+  'css/app.css': 'b524f4cc2c882f70',
   'js/boot.js': '214e5945dff582ca',
-  'js/app.js': '24224c3759a8b678',
-  'js/db.js': 'c6c9a37bfcde16ba',
+  'js/app.js': '9bed8d9b0ccd8714',
+  'js/db.js': '2bf88847ed29b5bc',
   'js/memberCheck.js': 'a76d7f630747fea0',
   'js/lib/memberAccess.js': 'd1c71fbb57af4f24',
-  'js/ui.js': '57e3265c6cf7cdfa',
+  'js/ui.js': '2a997b34d19dea35',
   'js/geo.js': '8747a487943fd124',
   'js/markers.js': '47697f15a7bc6778',
   'js/tiles.js': 'ca85275788e2e470',
-  'js/version.js': '2dd4441cf2378132',
-  'js/update.js': '4ebf442563aec65b',
+  'js/version.js': 'f83d6e83e5ec720c',
+  'js/update.js': 'c73ad596291facc4',
+  'js/updateUi.js': '7b61391792a92d1b',
+  'js/lib/minVersion.js': '4e3f72ac2060bebf',
   'js/log.js': '06b5659b818f4d7a',
   'js/lib/logFormat.js': '24f5e9cfd21e178a',
-  'js/lib/adminLists.js': '7ba758675e576014',
+  'js/lib/adminLists.js': '73fa502a6e8ef617',
   'js/lib/logUpload.js': 'b424ddd20a4448cf',
   'js/lib/foldState.js': '225255c659afa3f7',
+  'js/people.js': 'db1857d1a1d4a6bd',
+  'js/bind.js': '44081e568c6674a8',
+  'js/backend.js': 'a9d70eef0f4817dd',
   'js/lib/people.js': '4e571d2d01d35c14',
+  'js/lib/points.js': 'fccfb85e6f83707d',
+  'js/lib/bindMatch.js': '1ccdafa971383c7b',
+  'js/lib/callout.js': 'c1591b7585091e09',
+  'js/lib/attendance.js': 'c121885d884e87d2',
+  'js/lib/allowance.js': '71240520c493cef7',
+  'js/lib/insurance.js': 'bb450782dccdb776',
+  'js/lib/insuredExport.js': '2f8e31da6d6af70f',
+  'js/lib/calloutView.js': 'c2ed6fb51bcabb28',
+  'js/lib/restValue.js': '9883437187c2acb1',
+  'js/sensitive.js': '7fd41570ce174ac8',
+  'js/insurance.js': 'c3d5ca16632206de',
+  'js/callout.js': 'a22bb999c184046f',
+  'js/push.js': '2db294b5269e2823',
+  'js/lib/pushView.js': '0398dd535a2052cc',
+  'js/views/push.js': 'f5d0c520f6ac9cdc',
+  'js/signatureCleanup.js': '8cc9adbf0ae25d79',
+  'vendor/firebase/messaging.js': '40c72b873e097409',
+  'js/signaturePad.js': 'f4e58cee60a52604',
+  'js/views/insurance.js': 'ed47072ab30d11c2',
+  'js/views/callout.js': 'e417e98c32f995aa',
+  'js/views/signups.js': '8b33824d1e7dd07f',
+  'js/attendance.js': '399cb4a997bd7fef',
+  'js/servedOutbox.js': '1dd9b0513ce5786d',
+  'js/views/attendance.js': 'f855678250151472',
+  'js/linechat.js': '0b01662074993798',
+  'js/lineAi.js': 'f15037770d078f4a',
+  'js/lib/lineAi.js': 'dd2e047c99476fd0',
+  'js/lib/lineChat.js': '4d836f167c5234bd',
+  'js/lib/lineMask.js': '53aac504abf53f76',
+  'js/lib/lineRecord.js': 'f7feb24c08f1c3e9',
+  'js/views/linechat.js': 'eafaff0d793acbc4',
+  'js/familyForm.js': '669fff148ba2473e',
+  'js/lib/familyForm.js': '4c07834bb89549c7',
+  'js/lib/familyReview.js': '6bf096eb4e9cf043',
+  'js/views/familyform.js': '23addcbf1f9930fc',
+  'js/lib/bindView.js': '118bd8b870aaafac',
+  'js/lib/roster.js': '1e33ee692b694475',
+  'js/lib/xlsx.js': '19081b1737651df5',
   'js/icons.js': '3bb268592ef33970',
   'js/mapPicker.js': 'eba3292f28ab2d25',
   'js/lib/path.js': '55395d8ca5eed3c0',
-  'js/lib/route.js': '48af60baab0fe89d',
+  'js/lib/route.js': '76b49ce81d99679a',
   'js/lib/liveCase.js': '451ca3637469055a',
-  'js/config.js': '1a038db4f4391dab',
+  'js/config.js': 'dcb292e0f520a2a6',
   'js/lib/site.js': '0f493051d33bcaa3',
   'js/projectSwitch.js': '4884da8ba7f30036',
   'js/carry.js': '7165e9edc35b7636',
-  'js/lib/carry.js': '3bc08d2c325173da',
-  'js/lib/caseDiff.js': '184beccb12e9ee45',
-  'js/lib/drafts.js': '5a7c7dcb12470012',
+  'js/lib/carry.js': '4825599c0587d7b8',
+  'js/lib/caseAccess.js': 'a7c84a74890a84b3',
+  'js/lib/caseDiff.js': '970fb3a894527cf7',
+  'js/lib/caseHistory.js': '64780456cbedbe0a',
+  'js/lib/historyText.js': 'ae567351e6f95b7a',
+  'js/lib/drafts.js': 'cb8fba62d7209322',
   'js/gate.js': '3eba9429476d456e',
-  'js/cloud.js': 'ff1ee60935211085',
-  'js/photos.js': 'e016302f1dda54d5',
-  'js/lib/photoStore.js': '1532de1a7e9e778e',
-  'js/handshakes.js': '4b52e637709ba324',
+  'js/cloud.js': '4ad930d4e61ac6ee',
+  'js/photos.js': 'bb1aad66b657cb29',
+  'js/lib/photoStore.js': 'ff9af00342d3160c',
+  'js/handshakes.js': '66c16777eca26982',
   'js/handshakeWorker.js': '033a033ee557bd13',
   'js/handshakeLayer.js': '1d3bdb2bb114fb42',
   'js/handshakeTileWorker.js': 'ba0bd54a9a18b159',
   'js/lib/handshakeOrder.js': 'b3ee4e6359de2d8b',
   'js/lib/handshakeTile.js': '4707bbad6079ebc2',
-  'js/tour.js': '6d593f9ff4191581',
-  'js/lib/tours.js': '7c070ce0719a19ab',
+  'js/tour.js': 'fde85c8dcc1c3043',
+  'js/lib/tours.js': '91497ba86f51eaf9',
   'js/lib/viewshed.js': '99717fd3a78688d7',
   'js/lib/terrarium.js': 'a8672524fae38160',
   'js/lib/mask.js': '1cfb75f8757426ad',
   'vendor/geotiff/geotiff.js': 'cb5c9731bfee1f8b',
   'js/lib/fsCodec.js': '512802d814e19eb4',
-  'js/views/admin.js': '547e5087f2fa369a',
-  'js/lib/memberImport.js': '0e6164af737ad857',
-  'vendor/firebase/firebase.js': '6e87f4b530490e38',
+  'js/views/admin.js': '23bc223c119af2d4',
+  'js/lib/memberImport.js': 'a067f30e758fa02d',
+  'vendor/firebase/firebase.js': 'd66fd758ff2e4923',
   'js/lib/twd97.js': '5c490bfb41671cc4',
   'js/lib/mapLabels.js': '19619f8d338054ce',
   'js/lib/gpx.js': '36646bbe8603e09f',
   'js/lib/trackTags.js': '16a82e75a41dc557',
   'js/lib/trackDraw.js': 'd2aeebb28c192e78',
-  'js/tracks.js': '53d574bd95eebd1b',
+  'js/tracks.js': '7ed6c889efba1c44',
   'js/lib/caseSchema.js': '1dd20058c8b0942e',
-  'js/views/summary.js': '736fbcaa24ba64b6',
-  'js/views/map.js': '923794e174e61602',
+  'js/views/summary.js': 'd3f0c94aef8ea17f',
+  'js/views/map.js': '2be4759f086e4de3',
   'js/views/gps.js': 'd116ce258cdf1241',
-  'js/views/tasks.js': '6537af571f1da91b',
-  'js/views/cases.js': 'b5a09892bdfce1be',
-  'js/views/settings.js': '07db21f14fdd53ca',
-  'js/views/casesettings.js': 'c97712be4880fdb0',
-  'js/views/directory.js': '77b7c223bcb791a4',
-  'js/views/editor.js': 'dd6a65350382032d',
-  'js/views/report.js': '4ec04b829b91e5b5',
-  'js/views/backup.js': '2c9149ebc80d74df',
-  'js/caseBackup.js': '98fefa9129179767',
-  'js/lib/caseBackup.js': '8b170002f6b1295f',
+  'js/views/tasks.js': '6cdfe25c369752dc',
+  'js/views/cases.js': 'd30a3e46400ed826',
+  'js/views/settings.js': '75d6d2b2498f934d',
+  'js/views/casesettings.js': '61e91ea5cf25f2e1',
+  'js/views/caseaccess.js': '63f19cb8b4ebc076',
+  'js/views/history.js': '1b4e96ba30c310dd',
+  'js/views/directory.js': '18864ebde484d71a',
+  'js/views/editor.js': '144076ce0d9a00a8',
+  'js/views/report.js': 'd191de1897061bf7',
+  'js/views/backup.js': 'bed6dce518db685a',
+  'js/views/people.js': 'e9ef8e99b15fbd37',
+  'js/views/bind.js': '04fbdccdb5cf3509',
+  'js/caseBackup.js': 'a8531c97f150be70',
+  'js/lib/caseBackup.js': '00e5c36eae725e5f',
   'js/lib/zip.js': 'e31042348464528d',
-  'js/lib/report.js': '1c982942585bc929',
+  'js/lib/report.js': '2b8ba533646ccb23',
   'js/lib/linkify.js': 'ee83bf787b4e9e42',
   'js/export/docx.js': '42cc4d12f3a442d3',
   'js/export/pdf.js': 'fac636c9d77ce636',
@@ -266,4 +369,51 @@ self.addEventListener('fetch', (e) => {
   // App 本身的網址（/、index.html、#/…）一律回 index.html；其他頁面（例如 guide.html）照常回應
   const isApp = req.mode === 'navigate' && !/\.html?$/.test(url.pathname.replace(/index\.html?$/, ''));
   return e.respondWith(shell(isApp ? new Request('index.html') : req));
+});
+
+// ---------- 推播 ----------
+// 後端（gas/推播.js）送來 { data: { title, body, url, tag } }。收到就一定要顯示：iPhone 收到卻沒顯示會被停掉通知。
+const appUrl = (url) => new URL(typeof url === 'string' && url.startsWith('#/') ? url : '#/', self.registration.scope).href;
+self.addEventListener('push', (e) => {
+  let d = {};
+  try {
+    d = e.data.json().data || {};
+  } catch {
+    // 內容讀不到也要顯示
+  }
+  const text = (v, other) => (typeof v === 'string' && v ? v : other);
+  const tag = text(d.tag, '');
+  e.waitUntil(self.registration.showNotification(text(d.title, '有新的通知'), {
+    body: text(d.body, '打開 App 查看'),
+    icon: 'icons/icon-192.png',
+    data: { url: text(d.url, '#/') },
+    ...(tag ? { tag, renotify: true } : {}), // 同一件事重複送到時只留一則
+  }));
+});
+
+// 請已經開著的 App 自己切頁，不重新載入，沒存的內容才不會不見。沒有回應（還在載入）回傳 false
+const askToOpen = (client, url) => new Promise((resolve) => {
+  const { port1, port2 } = new MessageChannel();
+  const done = (ok) => {
+    clearTimeout(timer);
+    port1.close();
+    resolve(ok);
+  };
+  const timer = setTimeout(() => done(false), 1500);
+  port1.onmessage = () => done(true);
+  client.postMessage({ type: 'open', url }, [port2]);
+});
+
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const href = appUrl(e.notification.data?.url);
+  const page = (u) => u.split(/[?#]/)[0].replace(/index\.html$/, '');
+  e.waitUntil((async () => {
+    const open = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true })).filter((c) => page(c.url) === page(href));
+    const app = open.find((c) => c.focused) || open[0];
+    if (!app) return self.clients.openWindow(href);
+    await app.focus().catch(() => {});
+    if (await askToOpen(app, new URL(href).hash)) return;
+    await app.navigate(href).catch(() => self.clients.openWindow(href));
+  })());
 });

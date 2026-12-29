@@ -6,3 +6,7 @@ test-data/
 .claude/
 firebase-debug.log
 firestore-debug.log
+# scripts/build-gas.mjs 的輸出
+gas/dist/
+# npx wrangler 的暫存（含帳號資訊）
+.wrangler/

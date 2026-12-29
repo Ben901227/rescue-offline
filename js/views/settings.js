@@ -3,8 +3,10 @@ import { reportText } from '../log.js';
 import { icon } from '../icons.js';
 import { APP_VERSION, APP_CHANNEL, APP_DATE } from '../version.js';
 import { checkUpdate, applyUpdate } from '../update.js';
-import { state as cloud, signOut, isAdmin, roleChipHtml } from '../cloud.js';
-
+import { state as cloud, signOut, isAdmin, isStaff, isTrainee, isInsurer, roleChipHtml } from '../cloud.js';
+import { pendingSignups } from '../insurance.js';
+import { hasUnsent } from '../attendance.js';
+import { pushCardHtml, bindPushCard } from './push.js';
 
 export async function render(el, app) {
   const c = app.current;
@@ -18,10 +20,21 @@ export async function render(el, app) {
         <p>${cloud.user ? `目前登入：<b>${esc(cloud.user.email)}</b>${roleChipHtml(cloud.role)}` : '尚未登入（到「案件」→「同步與登入」登入）'}</p>
         <p class="muted small" style="margin-top:4px">登入時只分享 email，App 不會存取你的 Google 雲端硬碟。</p>
         <div class="btn-row" style="margin-top:10px">
-          ${isAdmin() ? `<a class="btn" href="#/admin">${icon('settings')}管理成員與使用記錄</a>` : ''}
+          ${isStaff() ? `<a class="btn" href="#/admin">${icon('settings')}${isAdmin() ? '管理成員與使用記錄' : '匯出與匯入案件'}</a>` : ''}
           <button class="btn danger" id="signOutBtn" ${cloud.user ? '' : 'disabled'}>登出</button>
         </div>
       </section>
+      ${cloud.role && !isTrainee() ? `<section class="card" id="peopleCard">
+        <h2>人員與積分</h2>
+        <nav class="link-list" aria-label="人員與積分">
+          <a href="#/person">我的資料（效期、積分、電話）<span aria-hidden="true">›</span></a>
+          <a href="#/insurance">我的保險資料<span aria-hidden="true">›</span></a>
+          ${isInsurer() ? '<a href="#/insured">投保名單（保險承辦人）<span aria-hidden="true">›</span></a>' : ''}
+          <a href="#/people">人員名單<span aria-hidden="true">›</span></a>
+          ${isStaff() ? '<a href="#/activity">登記活動<span aria-hidden="true">›</span></a>' : ''}
+        </nav>
+      </section>` : ''}
+      ${pushCardHtml()}
       <section class="card" id="themeCard">
         <h2>外觀</h2>
         <div class="seg" role="group" aria-label="顯示模式">
@@ -52,8 +65,12 @@ export async function render(el, app) {
       <a class="btn" style="width:100%" href="guide.html">${icon('help')}使用教學</a>
       <p class="muted small" style="text-align:center"><a href="#/list">← 回案件目錄</a></p>
     </div>`;
+  bindPushCard(el);
   el.querySelector('#signOutBtn').onclick = async () => {
-    if (!(await confirmBox('登出後，這支手機上的雲端案件與照片會一併清除（離線準備要重做）。確定登出？'))) return;
+    const waiting = (await pendingSignups()).filter((x) => !x.error).length;
+    const lose = waiting ? `還有 ${waiting} 筆報名沒有送達，登出後會刪掉，等於沒有報名。建議先連上網路，等報名送達再登出。` : '';
+    const unsent = (await hasUnsent()) ? '這支手機還有修改沒有送達（例如離線記的出勤），登出後會不見。建議先連上網路，等一下再登出；「案件」頁有提醒的話，請先處理。' : '';
+    if (!(await confirmBox(`${lose}${unsent}登出後，這支手機上的雲端案件與照片會一併清除（離線準備要重做）。確定登出？`))) return;
     await signOut();
     toast('已登出');
     app.go('cases');

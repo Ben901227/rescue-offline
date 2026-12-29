@@ -13,6 +13,7 @@ test('身分證號：檢查碼正確才算', () => {
   assert.deepEqual(checkText(`編號 ${ID}。`), ['身分證或居留證號']);
   assert.deepEqual(checkText('A1' + '23456780'), []);
   assert.deepEqual(checkText('a1' + '23456789'), ['身分證或居留證號']);
+  assert.deepEqual(checkText('A100000001 b200000004'), []); // 測試用的虛構證號
   assert.deepEqual(checkText('AA' + '00000009'), ['身分證或居留證號']); // 舊式居留證
 });
 
@@ -21,7 +22,8 @@ test('手機號碼：各種寫法都抓，虛構的放行', () => {
     '0987.' + '123.456', '(0987)' + '123456', '09-87' + '123456', '0987-12' + '-34-56', '+8860987' + '123456', '+886 (0)987' + '123456', '０９８７' + '１２３４５６', '_0987' + '123456', '.0987' + '123456', '0987–' + '123–456']) {
     assert.deepEqual(checkText(p), ['手機號碼'], p);
   }
-  assert.deepEqual(checkText('0912-345-678、0987-654-321、0900-000-000'), []);
+  assert.deepEqual(checkText('0912-345-678、0987-654-321、0900-000-000、0900-000-009'), []);
+  assert.deepEqual(checkText('0900-00' + '0-010'), ['手機號碼']);
   assert.deepEqual(checkText('121.' + PHONE + ' 1' + PHONE + ' ' + PHONE + '12'), []);
 });
 
@@ -36,8 +38,8 @@ test('自訂字詞', () => {
 });
 
 test('檔案類型與位置', () => {
-  for (const p of ['a.gpx', 'x/B.KMZ', 'list.csv', 'photo.jpg', 'a.tar.gz', 'b.webm', 'c.svg', 'cases/案件備份_x.json', 'js/a.png', 'private/a.json', 'docs/a.md']) assert.equal(checkPath(p).length, 1, p);
-  for (const p of ['js/app.js', 'icons/icon-180.png', 'vendor/leaflet/images/layers.png', 'docs/backup.md', 'cases/template.json', 'README.md']) assert.deepEqual(checkPath(p), [], p);
+  for (const p of ['a.gpx', 'x/B.KMZ', 'list.csv', 'photo.jpg', 'a.tar.gz', 'b.webm', 'c.svg', 'cases/案件備份_x.json', 'js/a.png', 'gas/a.json', 'private/a.json', 'docs/a.md']) assert.equal(checkPath(p).length, 1, p);
+  for (const p of ['js/app.js', 'icons/icon-180.png', 'vendor/leaflet/images/layers.png', 'docs/backup.md', 'cases/template.json', 'gas/appsscript.json', 'README.md']) assert.deepEqual(checkPath(p), [], p);
 });
 
 test('diff：只取新增的行，內容像標頭也不會看錯', () => {

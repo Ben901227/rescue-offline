@@ -1,14 +1,19 @@
-// 管理頁（只有管理員）：成員名單、各手機的使用記錄、案件備份的匯出與匯入。
-// 真正的權限檢查在 firestore.rules；這裡只是不讓非管理員看到操作介面。
+// 管理頁：成員名單、各手機的使用記錄、清空練習資料（只有管理員）；案件備份的匯出與匯入（幹部以上）。
+// 真正的權限檢查在 firestore.rules；這裡只是不讓沒有權限的人看到操作介面。
 import { esc, toast, copyText, pickFile, sheet, closeSheet, confirmBox } from '../ui.js';
 import { icon } from '../icons.js';
-import { state, isAdmin, listMembers, setMember, removeMember, addMembers, listLogs, newerLogs, logText, clearPractice } from '../cloud.js';
+import { state, isAdmin, isStaff, ROLE_LABEL as ROLE, listMembers, setMember, addMembers, listLogs, newerLogs, logText, clearPractice } from '../cloud.js';
 import { parseMemberText, planImport, decodeMemberFile, MAX_BATCH, NOT_SENT, batchSummary } from '../lib/memberImport.js';
 import { runImport } from './backup.js';
 import { fmtStamp } from '../lib/logFormat.js';
-import { memberMatches, countByRole, logErrors, logScope, loadMoreLogs, logMatches, countLogs, paginate } from '../lib/adminLists.js';
+import { removeAccount } from '../bind.js';
+import { bindAdmin } from './bind.js';
+import { rateAdmin } from './attendance.js';
+import { pushAdmin } from './push.js';
+import { addBlocked, memberMatches, countByRole, logErrors, logScope, loadMoreLogs, logMatches, countLogs, paginate } from '../lib/adminLists.js';
 
-const ROLE = { admin: '管理員', member: '隊員', trainee: '學員' };
+// 名單上的按鈕：按了改成哪個身分。管理員只有第一位，其他原有的管理員可以改成幹部
+const NEXT_ROLE = { admin: ['staff', '改成幹部'], staff: ['member', '改成隊員'], member: ['staff', '設為幹部'] };
 const pad = (n) => String(n).padStart(2, '0');
 const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 // 學員到期日：預設 7 天後；到期日當天 23:59 前都還能用
@@ -21,14 +26,33 @@ const expiryText = (m) => {
 };
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+// 備份與還原：幹部和管理員都有
+const BACKUP_SECTIONS = () => `<section class="card">
+      <h2>匯出案件備份</h2>
+      <p class="muted small">把案件資料完整帶走：每個案件一個 JSON（含路線、航跡、握手範圍、照片），之後可以用下面的「匯入案件 JSON」放回來。單一案件：到案件目錄按案件右邊的「⋯」→「匯出備份檔」。</p>
+      <div class="btn-row" style="margin-top:10px"><a class="btn" href="#/backup">${icon('download', { size: 18 })}匯出全部案件</a></div>
+    </section>
+    <section class="card">
+      <h2>匯入案件 JSON</h2>
+      <p class="muted small">把案件檔搬進雲端：這裡匯出的備份檔（單一 JSON 或全部案件的 zip），或舊的案件 JSON 都可以。同代號的案件，案件資料與路線會被覆蓋；已經在雲端的航跡、握手範圍、照片不會動，只補上缺的。</p>
+      <div class="btn-row" style="margin-top:10px"><button type="button" class="btn" id="importBtn">選擇 JSON 或 zip 檔</button></div>
+    </section>`;
+
 export async function render(el, app) {
-  if (!state.user || !isAdmin()) {
-    el.innerHTML = `<div class="card empty"><p>只有管理員可以使用這一頁。</p><a class="btn" href="#/settings">回一般設定</a></div>`;
+  if (!state.user || !isStaff()) {
+    // 剛開啟 App 時角色還在讀取，讀到後 app.js 會重畫這頁
+    const checking = state.user && !state.role && state.status !== 'signed-out';
+    el.innerHTML = `<div class="card empty"><p>${checking ? '確認權限中…' : '只有幹部和管理員可以使用這一頁。'}</p><a class="btn" href="#/settings">回一般設定</a></div>`;
     return;
   }
   const root = document.createElement('div');
   root.className = 'stack';
   el.replaceChildren(root);
+  if (!isAdmin()) {
+    root.innerHTML = `<h1 style="font-size:1.3rem">匯出與匯入案件</h1>${BACKUP_SECTIONS()}`;
+    root.querySelector('#importBtn').onclick = () => runImport(app);
+    return;
+  }
   root.innerHTML = `
     <h1 style="font-size:1.3rem">管理</h1>
     <section class="card">
@@ -42,9 +66,10 @@ export async function render(el, app) {
         <div class="fld"><label for="mName">名字（選填）</label><input type="text" id="mName" placeholder="例如：王小明"><small>只用來在這份名單上認出是誰，不影響登入與權限</small></div>
         <div class="seg" role="group" aria-label="角色">
           <button type="button" class="btn small" data-role="member" aria-pressed="true">隊員</button>
-          <button type="button" class="btn small" data-role="admin" aria-pressed="false">管理員</button>
+          <button type="button" class="btn small" data-role="staff" aria-pressed="false">幹部</button>
           <button type="button" class="btn small" data-role="trainee" aria-pressed="false">學員</button>
         </div>
+        <p class="muted small" id="staffHint" hidden>幹部看得到全部案件，也能匯出和還原案件、刪除別人的照片和航跡；不能管理名單、刪除案件或看使用記錄。</p>
         <div class="fld" id="expiryFld" hidden><label for="mExpiry">學員可以用到哪一天</label><input type="date" id="mExpiry" min="${ymd(new Date())}"><small>學員只看得到上課用的練習資料，看不到正式案件。過了這天就不能再用</small></div>
         <button type="submit" class="btn primary">${icon('plus', { size: 18 })}加入成員</button>
       </form>
@@ -62,6 +87,14 @@ export async function render(el, app) {
         <button type="button" class="btn small" data-step="1">下一頁</button>
       </nav>
     </section>
+    <section class="card" id="bindBox"></section>
+    <section class="card">
+      <h2>名冊、積分與效期</h2>
+      <p class="muted small">名冊和上面的成員名單不同：成員名單決定誰能登入，名冊記的是每個人的期別、積分和效期。</p>
+      <div class="btn-row" style="margin-top:10px"><a class="btn" href="#/people">人員名單、結算</a><a class="btn" href="#/activity">登記活動</a></div>
+    </section>
+    <section class="card" id="rateBox"></section>
+    <section class="card" id="pushBox" hidden></section>
     <section class="card">
       <h2>練習資料（上課用）</h2>
       <p class="muted small">學員看到和修改的都是另一份練習資料，和正式案件完全分開。想先準備上課用的範例案件，到「案件」頁打開「練習模式」再新增。上完課可以在這裡一次清空。</p>
@@ -84,16 +117,7 @@ export async function render(el, app) {
       </nav>
       <div class="btn-row" id="logMoreRow" style="margin-top:10px" hidden><button type="button" class="btn" id="logMore">載入更多</button></div>
     </section>
-    <section class="card">
-      <h2>匯出案件備份</h2>
-      <p class="muted small">把案件資料完整帶走：每個案件一個 JSON（含路線、航跡、握手範圍、照片），之後可以用下面的「匯入案件 JSON」放回來。單一案件：到案件目錄按案件右邊的「⋯」→「匯出備份檔」。</p>
-      <div class="btn-row" style="margin-top:10px"><a class="btn" href="#/backup">${icon('download', { size: 18 })}匯出全部案件</a></div>
-    </section>
-    <section class="card">
-      <h2>匯入案件 JSON</h2>
-      <p class="muted small">把案件檔搬進雲端：這裡匯出的備份檔（單一 JSON 或全部案件的 zip），或舊的案件 JSON 都可以。同代號的案件，案件資料與路線會被覆蓋；已經在雲端的航跡、握手範圍、照片不會動，只補上缺的。</p>
-      <div class="btn-row" style="margin-top:10px"><button type="button" class="btn" id="importBtn">選擇 JSON 或 zip 檔</button></div>
-    </section>`;
+${BACKUP_SECTIONS()}`;
 
   let role = 'member';
   root.querySelectorAll('[data-role]').forEach((b) => {
@@ -102,6 +126,7 @@ export async function render(el, app) {
       root.querySelectorAll('[data-role]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
       const fld = root.querySelector('#expiryFld');
       fld.hidden = role !== 'trainee';
+      root.querySelector('#staffHint').hidden = role !== 'staff';
       if (role === 'trainee' && !root.querySelector('#mExpiry').value) root.querySelector('#mExpiry').value = defaultExpiry();
     };
   });
@@ -137,11 +162,11 @@ export async function render(el, app) {
 
   // 成員名單：讀一次，搜尋、篩選、分頁都在手機上做
   const memState = { list: null, q: '', role: 'all', page: 1, error: '' };
-  const MEM_FILTERS = [['all', '全部'], ['admin', '管理員'], ['member', '隊員'], ['trainee', '學員']];
+  const MEM_FILTERS = [['all', '全部'], ['admin', '管理員'], ['staff', '幹部'], ['member', '隊員'], ['trainee', '學員']];
   const memberRow = (m) => `<li>
-            <div style="flex:1;min-width:0"><b>${esc(m.name || m.googleName || m.email.split('@')[0])}</b>${!m.name && m.googleName ? ' <span class="muted small" style="white-space:nowrap">（Google 名字）</span>' : ''} <span class="chip ${m.role === 'admin' ? 'warn' : m.role === 'trainee' ? 'practice' : 'muted'}">${ROLE[m.role] || m.role}</span>${m.tester ? ' <span class="chip">測試人員</span>' : ''}
+            <div style="flex:1;min-width:0"><b>${esc(m.name || m.googleName || m.email.split('@')[0])}</b>${!m.name && m.googleName ? ' <span class="muted small" style="white-space:nowrap">（Google 名字）</span>' : ''} <span class="chip ${['admin', 'staff'].includes(m.role) ? 'warn' : m.role === 'trainee' ? 'practice' : 'muted'}">${ROLE[m.role] || m.role}</span>${m.tester ? ' <span class="chip">測試人員</span>' : ''}
               <br><span class="muted small mono">${esc(m.email)}</span>${m.role === 'trainee' ? `<br><span class="muted small">${esc(expiryText(m))}</span>` : ''}</div>
-            ${m.owner ? '<span class="muted small">第一位管理員</span>' : `${m.role === 'trainee' ? '' : `<button type="button" class="btn small" data-act="role" data-email="${esc(m.email)}" data-role="${m.role}" data-name="${esc(m.name || '')}" data-gname="${esc(m.googleName || '')}" data-tester="${m.tester ? 1 : ''}">${m.role === 'admin' ? '改成隊員' : '設為管理員'}</button>`}
+            ${m.owner ? '<span class="muted small">第一位管理員</span>' : `${NEXT_ROLE[m.role] && m.email !== state.user.email.toLowerCase() ? `<button type="button" class="btn small" data-act="role" data-email="${esc(m.email)}" data-from="${m.role}" data-next="${NEXT_ROLE[m.role][0]}">${NEXT_ROLE[m.role][1]}</button>` : ''}
               <button type="button" class="btn small danger" data-act="remove" data-email="${esc(m.email)}" aria-label="移除 ${esc(m.email)}">${icon('x')}</button>`}
           </li>`;
   const renderMembers = () => {
@@ -151,7 +176,7 @@ export async function render(el, app) {
     const counts = countByRole((memState.list || []).filter((m) => memberMatches(m, { q: memState.q })));
     drawFilters(
       root.querySelector('#memFilter'),
-      MEM_FILTERS.map(([k, label]) => `<button type="button" class="btn small" data-mrole="${k}" aria-pressed="${k === memState.role}">${label} ${counts[k]}</button>`).join('')
+      MEM_FILTERS.map(([k, label]) => `<button type="button" class="btn small" data-mrole="${k}" aria-pressed="${k === memState.role}"><span>${label} <span class="cnt">${counts[k]}</span></span></button>`).join('')
     );
     root.querySelector('#memSearch').closest('.list-tools').hidden = !!memState.error;
     if (memState.error) {
@@ -284,17 +309,22 @@ export async function render(el, app) {
     if (!EMAIL_RE.test(mail)) return toast('請輸入正確的 email');
     const exp = root.querySelector('#mExpiry').value;
     if (role === 'trainee' && exp && endOfDay(exp) < new Date()) return toast('到期日不能是過去的日期');
-    const cur = (await listMembers().catch(() => [])).find((m) => m.email === mail);
-    // 已經在名單上的隊員、管理員不能在這裡被降成學員，避免一個手滑就讓人看不到正式案件
-    if (role === 'trainee' && cur && cur.role !== 'trainee') return toast(`${mail} 已經是${ROLE[cur.role]}，要改成學員請先移除再加入`, 5000);
+    const go = e.submitter || e.target.querySelector('[type=submit]');
+    if (go) go.disabled = true; // 送出中不能再按，不然會重複加入
     try {
-      await setMember(mail, { role, name: root.querySelector('#mName').value.trim(), expiresAt: role === 'trainee' && exp ? endOfDay(exp) : null, googleName: cur?.googleName, tester: cur?.tester });
+      // 向伺服器要最新名單：讀不到就不加入，不然可能把已在名單上的人降級
+      const cur = (await listMembers({ fresh: true })).find((m) => m.email === mail);
+      const blocked = addBlocked(cur, role);
+      if (blocked) return toast(`${mail} ${blocked}`, 5000);
+      await setMember(mail, { role, name: root.querySelector('#mName').value.trim(), expiresAt: role === 'trainee' && exp ? endOfDay(exp) : null }, { from: cur?.role });
       root.querySelector('#mEmail').value = '';
       root.querySelector('#mName').value = '';
-      toast(`已加入 ${mail}`);
+      toast(cur ? `已更新 ${mail}` : `已加入 ${mail}`);
       drawMembers();
     } catch (err) {
       toast(`加入失敗：${err.message}`, 5000);
+    } finally {
+      if (go) go.disabled = false;
     }
   };
 
@@ -302,17 +332,37 @@ export async function render(el, app) {
     const b = e.target.closest('[data-act]');
     if (!b) return;
     const mail = b.dataset.email;
+    const working = () => {
+      b.disabled = true;
+      b.setAttribute('aria-busy', 'true');
+    };
     try {
       if (b.dataset.act === 'remove') {
         if (!(await confirmBox(`把 ${mail} 移出成員名單？對方之後就看不到任何案件。`))) return;
-        await removeMember(mail);
-        toast('已移除');
+        working();
+        const result = await removeAccount(mail);
+        if (result === 'ok') toast('已移除');
+        else {
+          const note = sheet(`<h2>已移出名單，但有一點要留意</h2>
+            <p style="overflow-wrap:anywhere"><b>${esc(mail)}</b> 不能自己申請回來。</p>
+            <p style="margin-top:8px">名冊上找不到他，或有同名的人，所以沒辦法擋住他改用別的 Gmail 申請。之後在「綁定申請」的「已綁定」看到他，請按「解除」。</p>
+            <div class="btn-row" style="margin-top:14px"><button type="button" class="btn primary" id="rmOk">知道了</button></div>`);
+          note.querySelector('#rmOk').onclick = closeSheet;
+          note.querySelector('#rmOk').focus();
+        }
+        redrawBinds();
       } else {
-        await setMember(mail, { role: b.dataset.role === 'admin' ? 'member' : 'admin', name: b.dataset.name, googleName: b.dataset.gname, tester: !!b.dataset.tester });
-        toast('已更新角色');
+        // 降級先問一次；管理員改掉之後，App 裡沒有按鈕可以改回來
+        if (b.dataset.from === 'admin' && !(await confirmBox(`把 ${mail} 從管理員改成幹部？對方就不能再管理名單、刪除案件或看使用記錄，在 App 裡也不能再改回管理員。`))) return;
+        if (b.dataset.from === 'staff' && !(await confirmBox(`把 ${mail} 從幹部改成隊員？對方就不能再匯出、還原案件，或刪除別人的照片和航跡。`))) return;
+        working();
+        await setMember(mail, { role: b.dataset.next }, { from: b.dataset.from });
+        toast(`已改成${ROLE[b.dataset.next]}`);
       }
       drawMembers();
     } catch (err) {
+      b.disabled = false;
+      b.removeAttribute('aria-busy');
       toast(`操作失敗：${err.message}`, 5000);
     }
   };
@@ -337,8 +387,11 @@ export async function render(el, app) {
 
   root.querySelector('#importBtn').onclick = () => runImport(app);
 
+  const redrawBinds = bindAdmin(root.querySelector('#bindBox'), { onChange: drawMembers });
   drawMembers();
   drawLogs();
+  rateAdmin(root.querySelector('#rateBox'));
+  pushAdmin(root.querySelector('#pushBox'));
 }
 
 // 批次加入：貼上文字或選檔 → 預覽（會新增／已在名單／格式不對／沒有 email）→ 確認後逐筆寫入並回報結果
@@ -355,7 +408,7 @@ function batchSheet(onDone) {
     <div id="bOut" class="stack" style="margin-top:12px" aria-live="polite"></div>`);
   const out = s.querySelector('#bOut');
   const text = s.querySelector('#bText');
-  // 這批的角色：隊員或學員（不能批次加管理員）。換角色後舊的預覽就不準了
+  // 這批的角色：隊員或學員（不能批次加幹部或管理員）。換角色後舊的預覽就不準了
   let brole = 'member';
   const exp = s.querySelector('#bExpiry');
   const roleName = () => ROLE[brole];
