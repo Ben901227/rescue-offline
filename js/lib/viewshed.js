@@ -2,7 +2,8 @@
 //   由觀測點那一列往上、往下逐列推，每格的「地平線高度」用靠近觀測點的兩個鄰格內插；
 //   地形高度先扣掉地球曲率與大氣折射（係數 0.85714，同 GDAL 預設）。
 
-export const VIEWSHED_DEFAULTS = { observerHeight: 1, targetHeight: 1, maxDistance: 30000 };
+export const VIEWSHED_DEFAULTS = { observerHeight: 15, targetHeight: 1, maxDistance: 40000 };
+export const isDefaultParams = (params) => Object.entries(VIEWSHED_DEFAULTS).every(([k, value]) => params[k] === value);
 
 const EARTH_DIAMETER = 12741994;
 

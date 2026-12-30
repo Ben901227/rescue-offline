@@ -2,6 +2,7 @@
 // 底部「案件」分頁或頂部案件名稱進入；登入與離線準備在「同步與登入」頁（cases.js）。
 import { esc, sheet, closeSheet, toast, ask, confirmBox } from '../ui.js';
 import { icon } from '../icons.js';
+import { deleteLocalPoints } from '../markers.js';
 import { db, kv } from '../db.js';
 import { caseStatus, foundDays } from '../lib/caseSchema.js';
 import { isLoaded } from '../lib/liveCase.js';
@@ -196,7 +197,7 @@ export async function render(el, app) {
     });
     s.querySelector('#del')?.addEventListener('click', async () => {
       if (!(await confirmBox(`刪除「${c.meta.name}」以及本機的打點、航跡、勾選？`))) return;
-      await Promise.all([db.delete('cases', c.id), db.deleteByCase('tracks', c.id), db.deleteByCase('points', c.id), kv.del(`checklist:${c.id}`), kv.del(`coords:${c.id}`)]);
+      await Promise.all([db.delete('cases', c.id), db.deleteByCase('tracks', c.id), deleteLocalPoints(c), kv.del(`checklist:${c.id}`), kv.del(`coords:${c.id}`)]);
       if ((await kv.get('currentCase')) === c.id) await kv.del('currentCase');
       await app.reload();
       draw();

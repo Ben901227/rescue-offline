@@ -14,6 +14,7 @@ import { renderPdf } from '../export/pdfRender.js';
 import { HELD } from '../config.js';
 import { isLoaded } from '../lib/liveCase.js';
 import { isStaff, freshRoutes, state as cloud } from '../cloud.js';
+import { listMarks } from '../marks.js';
 import { listPhotosForExport, photoUrl, releaseUrls } from '../photos.js';
 import { APP_VERSION } from '../version.js';
 
@@ -133,6 +134,11 @@ export async function render(el) {
   }
   const c = normalizeCase(raw);
   // 照片讀取失敗時傳 null，檔案裡會註明「照片未讀取」，不會誤寫成「沒有照片」
+  let shared = { marksPartial: type === 'archive' && c._sync?.source === 'cloud' };
+  if (shared.marksPartial && cloud.user) {
+    try { shared = await listMarks(c.id); }
+    catch (err) { log.warn('匯出', '讀取標記失敗', err.message); }
+  }
   let photos = null;
   let photosPartial = false;
   if (cloud.user && c._sync?.source === 'cloud') {
@@ -147,7 +153,7 @@ export async function render(el) {
   if (stale()) return;
   let model;
   try {
-    model = T.build(c, photos, { exportedAt: new Date(), exportedBy: cloud.user?.email || '', version: APP_VERSION, photosPartial, routesPartial });
+    model = T.build(c, photos, { exportedAt: new Date(), exportedBy: cloud.user?.email || '', version: APP_VERSION, photosPartial, routesPartial, ...shared });
   } catch (e) {
     log.error('匯出', '整理案件內容失敗', e.message);
     el.innerHTML = `<div class="card empty"><p>整理案件內容失敗：${esc(e.message)}</p><a class="btn" href="#/list">回案件目錄</a></div>`;

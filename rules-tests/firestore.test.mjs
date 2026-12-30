@@ -274,7 +274,7 @@ test('握手範圍：連線時間可在建立時填，事後只能改連線時�
   assert.equal(after.mask.toUint8Array().length, 10);
 });
 
-test('航跡：點數上限、只能用自己的名義上傳、只能改顏色、只能刪自己的', async () => {
+test('航跡：點數上限、只能用自己的名義上傳、可改名稱與顏色、只能刪自己的', async () => {
   const ref = (who) => doc(as(who), 'cases', 'c1', 'tracks', 't1');
   const track = (by, pointCount = 2) => encode({ name: 'D2', data: { tracks: [{ name: '', points: [[23.9, 121.3, null], [23.91, 121.31, 2800]] }], waypoints: [] }, pointCount, by });
   await assertFails(setDoc(ref(MEMBER), track(ADMIN)));
@@ -283,11 +283,11 @@ test('航跡：點數上限、只能用自己的名義上傳、只能改顏色�
   await assertSucceeds(setDoc(ref(MEMBER), track(MEMBER)));
   await assertSucceeds(getDoc(ref(ADMIN)));
   await assertFails(setDoc(ref(MEMBER), track(MEMBER, 3)));
-  // 顏色：隊員都能改，只能改顏色、格式要對
+  // 顏色：隊員都能改，可改名稱與顏色、格式要對
   await assertSucceeds(setDoc(ref(MEMBER), { color: '#2563eb' }, { merge: true }));
   await assertSucceeds(setDoc(ref(ADMIN), { color: '#E11D48' }, { merge: true }));
   await assertFails(setDoc(ref(MEMBER), { color: 'red' }, { merge: true }));
-  await assertFails(setDoc(ref(MEMBER), { color: '#2563eb', name: '改名' }, { merge: true }));
+  await assertSucceeds(setDoc(ref(MEMBER), { color: '#2563eb', name: '改名' }, { merge: true }));
   await assertFails(setDoc(ref(STRANGER), { color: '#2563eb' }, { merge: true }));
   await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'members', 'm2@example.com'), { role: 'member' }));
   await assertFails(deleteDoc(doc(as('m2@example.com'), 'cases', 'c1', 'tracks', 't1')));
@@ -314,7 +314,7 @@ test('航跡：隊伍與日期隊員都能改，格式要對，不能順便改�
   await assertFails(setDoc(ref(MEMBER), { date: '2026/10/12' }, { merge: true }));
   await assertFails(setDoc(ref(MEMBER), { date: 20261012 }, { merge: true }));
   await assertFails(setDoc(ref(MEMBER), { team: 'x'.repeat(61) }, { merge: true }));
-  await assertFails(setDoc(ref(MEMBER), { team: '第一組', name: '改名' }, { merge: true }));
+  await assertSucceeds(setDoc(ref(MEMBER), { team: '第一組', name: '改名' }, { merge: true }));
   await assertFails(setDoc(ref(MEMBER), { team: '第一組', by: ADMIN }, { merge: true }));
   await assertFails(setDoc(ref(MEMBER), { team: '第一組', pointCount: 1 }, { merge: true }));
   await assertFails(setDoc(ref(STRANGER), { team: '第一組' }, { merge: true }));
@@ -526,4 +526,65 @@ test('案件部分更新：離線排隊，連線後只改自己的欄位；案�
   await enableNetwork(mine);
   assert.equal(await second, 'permission-denied', '規則先擋下，所以不是 not-found（js/cloud.js 的 gone 會再讀一次確認）');
   assert.equal((await getDoc(doc(other, 'cases', 'c1'))).exists(), false);
+});
+
+test('全隊標記限制欄位，原始來源不授予刪除權', async () => {
+  const at = (who) => doc(as(who), 'cases/c1/marks/m1');
+  const m = { by: MEMBER, origBy: OTHER, created: new Date().toISOString(), type: 'poi', lat: 25, lng: 121, name: '入口', note: '' };
+  for (const bad of [{ by: OTHER }, { type: 'ipp' }, { lat: 91 }, { lat: '25' }, { lng: -181 }, { name: '' }, { extra: 1 }, { created: 42 }, { note: 'x'.repeat(1001) }]) {
+    await assertFails(setDoc(at(MEMBER), { ...m, ...bad }));
+  }
+  await assertSucceeds(setDoc(at(MEMBER), m));
+  await assertSucceeds(updateDoc(at(OTHER), { name: '集合處', lat: 24, note: '東側' }));
+  for (const patch of [{ by: ADMIN }, { created: 'x' }, { origBy: ADMIN }, { origBy: deleteField() }, { name: deleteField() }]) await assertFails(updateDoc(at(ADMIN), patch));
+  await assertFails(deleteDoc(at(OTHER)));
+  await assertSucceeds(deleteDoc(at(MEMBER)));
+});
+
+test('照片座標成對，解除關聯後才能清空', async () => {
+  const ref = (who) => doc(as(who), 'cases/c1/photos/p');
+  const data = { by: MEMBER, split: true, thumb: bytes(3), markId: 'm1' };
+  await assertFails(setDoc(ref(MEMBER), data));
+  await assertSucceeds(setDoc(ref(MEMBER), { ...data, lat: 25, lng: 121 }));
+  await assertSucceeds(updateDoc(ref(OTHER), { caption: '入口', lat: 24, lng: 120 }));
+  for (const patch of [{ lat: 'x' }, { lng: null }, { markId: '' }, { lat: null, lng: null }]) await assertFails(updateDoc(ref(OTHER), patch));
+  await assertSucceeds(updateDoc(ref(OTHER), { lat: null, lng: null, markId: deleteField() }));
+});
+
+test('允許改航跡名及恢復配色，舊長檔名不擋其他修改', async () => {
+  const ref = (who) => doc(as(who), 'cases/c1/tracks/a');
+  await assertSucceeds(setDoc(ref(MEMBER), { by: MEMBER, data: {}, pointCount: 1, name: 'a'.repeat(200) }));
+  await assertSucceeds(updateDoc(ref(OTHER), { color: '#abcdef' }));
+  await assertSucceeds(updateDoc(ref(OTHER), { color: deleteField() }));
+  await assertSucceeds(updateDoc(ref(OTHER), { name: '第一組 上午' }));
+  for (const name of ['', 'x'.repeat(121), deleteField()]) await assertFails(updateDoc(ref(MEMBER), { name }));
+});
+
+test('離線建立標記與兩張附圖，另一人刪點後不復活、照片不消失', async () => {
+  const db = as(MEMBER);
+  const admin = as(ADMIN);
+  const mark = doc(db, 'cases/c1/marks/demo');
+  const team = doc(admin, mark.path);
+  const place = { lat: 25, lng: 121 };
+  await disableNetwork(db);
+  const writes = [setDoc(mark, { ...place, name: '路口', note: '', type: 'mark', by: MEMBER, created: new Date().toISOString() })];
+  for (const id of ['a', 'b']) {
+    const ref = doc(db, 'cases/c1/photos/' + id);
+    writes.push(setDoc(ref, { ...place, by: MEMBER, image: bytes(16), thumb: bytes(4), markId: mark.id }));
+    assert.equal((await getDocFromCache(ref)).data().markId, mark.id);
+  }
+  await enableNetwork(db);
+  await Promise.all(writes);
+  await updateDoc(team, { lat: 26 });
+  await disableNetwork(db);
+  const editing = assertFails(updateDoc(mark, { name: '改名' }));
+  await deleteDoc(team);
+  await enableNetwork(db);
+  await editing;
+  assert.equal((await getDoc(team)).exists(), false);
+  for (const id of ['a', 'b']) {
+    const photo = (await getDoc(doc(admin, 'cases/c1/photos/' + id))).data();
+    assert.equal(photo.lat, 25);
+    assert.equal(photo.markId, mark.id);
+  }
 });

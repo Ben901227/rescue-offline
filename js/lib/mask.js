@@ -76,3 +76,8 @@ export function maskAt({ grid, bits }, x, y) {
   const i = cy * grid.w + cx;
   return (bits[i >> 3] & (1 << (i & 7))) !== 0;
 }
+
+export const MAX_MASK_BYTES = 700 * 1024;
+export function assertUploadSize(length) {
+  if (length > MAX_MASK_BYTES) throw new Error('範圍太大，無法上傳。請縮短最大距離再計算');
+}

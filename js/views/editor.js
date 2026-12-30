@@ -17,7 +17,7 @@ import { isClosed } from '../lib/caseAccess.js';
 import { readOnlyBanner } from './caseaccess.js';
 import { copyRate } from '../attendance.js';
 import * as log from '../log.js';
-import { watchPhotos, PARTIAL_TEXT, personLabel, deletePhoto, setSensitive, photoImg, swapHtml, sensLabel, openLightbox, releaseUrls, pickAndUpload } from '../photos.js';
+import { photoPending, editPhotoSheet, watchPhotos, PARTIAL_TEXT, personLabel, deletePhoto, setSensitive, photoImg, swapHtml, sensLabel, openLightbox, releaseUrls, pickAndUpload } from '../photos.js';
 
 const MARKER_TYPES = ['ipp', 'camp', 'cp', 'poi'];
 
@@ -514,8 +514,9 @@ export async function render(el, app) {
   let partial = false;
   let photos = null; // 還沒讀到是 null，畫面留著「讀取中」
   const photoItem = (p) => `<li><button type="button" class="thumb" data-photo-view="${esc(p.id)}" aria-label="放大${sensLabel(p)}">${photoImg(p)}</button>
-              <span style="flex:1;min-width:0">${p.sensitive ? '<span class="chip warn">敏感</span> ' : ''}${esc(p.caption || '')}
+              <span style="flex:1;min-width:0">${photoPending(p) ? '<span class="chip">待同步</span>' : ''}${p.sensitive ? '<span class="chip warn">敏感</span> ' : ''}${esc(p.caption || '')}
               <br><span class="muted small">${esc((p.created || '').slice(0, 10))}・${esc(personLabel(p))}</span></span>
+              ${can?.edit ? `<button type="button" class="btn small" data-photo-edit="${esc(p.id)}">編輯</button>` : ''}
               <button type="button" class="btn small" data-photo-sens="${esc(p.id)}" aria-pressed="${p.sensitive ? 'true' : 'false'}" aria-label="${p.sensitive ? '取消敏感標記' : '標為敏感照片'}" title="${p.sensitive ? '取消敏感標記' : '標為敏感照片'}">${icon('eyeOff')}</button>
               <button type="button" class="btn small danger" data-photo-del="${esc(p.id)}" aria-label="刪除照片">${icon('x')}</button></li>`;
 
@@ -581,13 +582,17 @@ export async function render(el, app) {
     });
   }
   root.addEventListener('click', async (e) => {
-    const pb = e.target.closest('[data-photo-add],[data-photo-view],[data-photo-del],[data-photo-sens]');
+    const pb = e.target.closest('[data-photo-add],[data-photo-edit],[data-photo-view],[data-photo-del],[data-photo-sens]');
     if (!pb) return;
     const find = (id) => (photos || []).find((x) => x.id === id);
     if (pb.dataset.photoView) {
       const p = find(pb.dataset.photoView);
       const group = (x) => (x.kind === 'subject' ? 'subject' : x.kind === 'route' ? 'route' : 'scene');
       return p && openLightbox(p, photos.filter((x) => group(x) === group(p)));
+    }
+    if (pb.dataset.photoEdit) {
+      const p = find(pb.dataset.photoEdit);
+      return p && can?.edit && editPhotoSheet(original.id, p);
     }
     if (pb.dataset.photoSens) {
       const p = find(pb.dataset.photoSens);

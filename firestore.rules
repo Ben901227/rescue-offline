@@ -1047,6 +1047,31 @@ service cloud.firestore {
       function okImage(d) {
         return d.image is bytes && d.image.size() <= 700 * 1024;
       }
+      function validPosition(d) {
+        return d.lat is number && d.lat >= -90 && d.lat <= 90
+          && d.lng is number && d.lng >= -180 && d.lng <= 180;
+      }
+      function okPhotoPlace(d) {
+        return (!('markId' in d) && d.get('lat', null) == null && d.get('lng', null) == null)
+          || (validPosition(d) && (!('markId' in d) || text(d.markId, 1, 40)));
+      }
+      match /marks/{markId} {
+        function validMark(d) {
+          return d.keys().hasOnly(['name', 'type', 'note', 'lat', 'lng', 'by', 'byName', 'origBy', 'created'])
+            && text(d.name, 1, 80) && upTo(d.note, 1000) && validPosition(d)
+            && d.type in ['mark', 'poi', 'camp', 'cp', 'signal']
+            && upTo(d.get('byName', ''), 60)
+            && (!('origBy' in d) || text(d.origBy, 1, 320))
+            && d.created is string
+            && d.created.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{3}Z$');
+        }
+        allow read: if canSee(root);
+        allow create: if canEdit(root) && request.resource.data.by == myEmail()
+          && text(markId, 1, 40) && validMark(request.resource.data);
+        allow update: if canEdit(root) && changedKeys().hasOnly(['name', 'type', 'note', 'lat', 'lng'])
+          && validMark(request.resource.data);
+        allow delete: if canEdit(root) && (isStaff() || resource.data.by == myEmail());
+      }
       match /photos/{photoId} {
         allow read: if canSee(root);
         allow create: if canEdit(root)
@@ -1055,11 +1080,12 @@ service cloud.firestore {
           && request.resource.data.thumb is bytes
           && request.resource.data.thumb.size() <= 80 * 1024
           && request.resource.data.by == myEmail()
-          && okPhotoName();
+          && okPhotoName() && okPhotoPlace(request.resource.data);
         // 上傳者（by）與上傳者名字（byName）只有幹部以上能改（補舊照片的名字），其他人只能改說明、敏感標記等
         allow update: if canEdit(root)
           && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['image', 'thumb', 'split'])
           && okPhotoName()
+          && (!changedKeys().hasAny(['lat', 'lng', 'markId']) || okPhotoPlace(request.resource.data))
           && (isStaff() || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['by', 'byName']));
         allow delete: if canEdit(root) && (isStaff() || resource.data.by == myEmail());
       }
@@ -1116,7 +1142,8 @@ service cloud.firestore {
           && request.resource.data.by == myEmail()
           && trackTagsOk(request.resource.data);
         allow update: if canEdit(root)
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['color', 'team', 'date'])
+          && changedKeys().hasOnly(['color', 'team', 'date', 'name'])
+          && (!changedKeys().hasAny(['name']) || text(request.resource.data.name, 1, 120))
           && trackTagsOk(request.resource.data);
         allow delete: if canEdit(root) && (isStaff() || resource.data.by == myEmail());
       }

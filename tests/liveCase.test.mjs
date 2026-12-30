@@ -39,11 +39,11 @@ test('還沒下載和真的沒有路線分得開', () => {
 });
 
 test('記號只會由「沒讀過」變成「讀過」，案件內容更新時沿用', () => {
-  const none = { routes: false, tracks: false, handshakes: false };
+  const none = { routes: false, tracks: false, handshakes: false, marks: false };
   assert.deepEqual(nextLoaded(undefined, {}), none);
   assert.deepEqual(nextLoaded({ routes: [] }, {}), none, '本機案件剛變成雲端案件');
   assert.deepEqual(nextLoaded(cloud(ALL_LOADED), {}), ALL_LOADED);
-  assert.deepEqual(nextLoaded(cloud(none), { routes: new Map(), tracksOk: true, handshakesOk: true }), ALL_LOADED);
+  assert.deepEqual(nextLoaded(cloud(none), { routes: new Map(), tracksOk: true, handshakesOk: true, marksOk: true }), ALL_LOADED);
   assert.deepEqual(nextLoaded(cloud(ALL_LOADED), {}, { trust: false }), none, '換雲端專案後還沒核對');
 });
 

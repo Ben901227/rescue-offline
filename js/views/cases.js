@@ -28,7 +28,9 @@ export async function render(el, app) {
   const token = ++renderToken;
   const [tiles, est] = await Promise.all([cachedTileCount().catch(() => 0), navigator.storage?.estimate?.().catch(() => null)]);
   const cur = app.current?._sync?.source === 'cloud' ? app.current : null;
-  const ready = !!cur && Object.keys(ALL_LOADED).every((k) => isLoaded(cur, k));
+  const labels = { routes: '路線', tracks: '航跡', handshakes: '握手範圍', marks: '全隊標記' };
+  const missing = cur ? Object.keys(ALL_LOADED).filter((k) => !isLoaded(cur, k)).map((k) => labels[k]) : [];
+  const ready = !!cur && !missing.length;
   const persisted = await navigator.storage?.persisted?.().catch(() => false);
   if (token !== renderToken) return;
 
@@ -48,7 +50,7 @@ export async function render(el, app) {
         <ul class="todo">
           ${step(standalone, standalone ? '已從主畫面開啟' : isIOS ? '在 Safari 按「分享」→「加入主畫面」，之後從主畫面圖示開啟' : '在瀏覽器選單選「安裝應用程式」或「加到主畫面」')}
           ${step(app.cases.length, app.cases.length ? '已有案件資料' : canCreate() ? '同步或新增案件資料' : '同步案件資料')}
-          ${cur ? step(ready, ready ? `「${cur.meta.name}」的路線、航跡、握手範圍已下載` : `「${cur.meta.name}」的路線、航跡、握手範圍還沒下載完，請登入並連上網路`) : ''}
+          ${cur ? step(ready, ready ? `「${cur.meta.name}」的路線、航跡、握手範圍、全隊標記已下載` : `「${cur.meta.name}」的${missing.join('、')}還沒下載完，請登入並連上網路`) : ''}
           ${step(tiles, tiles ? `已存 ${tiles} 張離線圖磚` : '到「地圖」按下載鈕，存好離線底圖')}
           ${step(persisted, persisted ? '已啟用持久儲存' : '持久儲存未啟用（系統空間不足時可能被清除；加到主畫面通常可避免）')}
         </ul>

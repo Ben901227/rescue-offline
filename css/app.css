@@ -296,6 +296,9 @@ textarea { min-height: 120px; font-family: ui-monospace, Menlo, monospace; font-
 .pin.signal { background: #ca8a04; border-radius: 5px; }
 .pin.mark { background: #0891b2; }
 .pin.gps { background: #db2777; width: 16px; height: 16px; border-width: 2px; }
+.waypoint-hit { display: grid; place-items: center; }
+.waypoint-hit .pin.wpt { width: 10px; height: 10px; }
+.leaflet-tooltip.waypoint-label { font-size: 12px; padding: 1px 4px; width: max-content; max-width: 12em; white-space: normal; overflow-wrap: anywhere; }
 .pin.wpt { background: #4b5563; width: 14px; height: 14px; border-width: 2px; }
 .pin.wpts { width: 30px; height: 30px; background: #4b5563; border-width: 2px; display: grid; place-items: center; color: #fff; font-size: 12px; line-height: 1; }
 .me-dot { width: 18px; height: 18px; border-radius: 50%; background: #2563eb; border: 3px solid #fff; box-shadow: 0 0 0 6px rgba(37,99,235,.25); }
@@ -771,3 +774,14 @@ fieldset.fld { border: 0; padding: 0; margin-inline: 0; min-width: 0; }
 .lc-edit-err:not(:empty) { color: var(--danger); font-weight: 600; margin: 6px 0; }
 textarea.lc-draft { font: inherit; line-height: 1.6; min-height: 280px; }
 #lcRange .fld, #lcEdit .fld, #lcDraft > .fld { margin-top: 12px; }
+
+.map-tools #coordBtn { font-size: .82rem; line-height: 1.2; }
+.shared-mark { max-height: 42vh; overflow: auto; overflow-wrap: anywhere; }
+.shared-mark .thumbs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.thumb:has(.pending-photo) { position: relative; }
+.pending-photo { position: absolute; bottom: 0; left: 0; right: 0; color: var(--text); background: var(--surface); font-size: .8rem; }
+.sheet label.fld { display: block; }
+#markForm input[type=file] { max-width: 100%; display: block; margin-top: 6px; }
+#markForm input[type=file]::file-selector-button { min-height: 44px; }
+.map-wrap:has(.leaflet-popup) .map-hints { visibility: hidden; }
+#hsAdvanced summary { cursor: pointer; padding: 10px 0; font-weight: 600; }

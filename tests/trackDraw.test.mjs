@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { trackSig, groupWaypoints, shouldCluster, CLUSTER_MIN, CLUSTER_MAX_ZOOM } from '../js/lib/trackDraw.js';
+import { trackSig, groupWaypoints, waypointMode, isNumberName } from '../js/lib/trackDraw.js';
 
 const track = () => ({ name: '第一組', data: { tracks: [{ name: 'a', points: [[23.5, 121, 100], [23.51, 121.01, 110]] }], waypoints: [] } });
 
@@ -21,11 +21,6 @@ test('顏色、名稱、標籤、座標、分段任一個變了，指紋就不�
   assert.notEqual(trackSig(split, '#f00', ''), base);
 });
 
-test('航點不多或放得夠大時不合併', () => {
-  assert.equal(shouldCluster(CLUSTER_MIN, 10), false);
-  assert.equal(shouldCluster(CLUSTER_MIN + 1, 10), true);
-  assert.equal(shouldCluster(1000, CLUSTER_MAX_ZOOM), false);
-});
 
 test('合併後每個航點都還在、只算一次；落單的維持原樣', () => {
   const pts = [{ id: 'a', x: 1, y: 1 }, { id: 'b', x: 5, y: 9 }, { id: 'c', x: 500, y: 9 }];
@@ -36,10 +31,21 @@ test('合併後每個航點都還在、只算一次；落單的維持原樣', ()
   assert.deepEqual(groupWaypoints(pts, { zoom: 12, merge: false }).map((g) => g.key), ['w|a', 'w|b', 'w|c']);
 });
 
-test('shouldCluster：放大後畫面附近還是太多就繼續合併，放到最大一定各自顯示', () => {
-  assert.equal(shouldCluster(2846, 16, 1600, 19), true);
-  assert.equal(shouldCluster(2846, 18, 201, 19), true);
-  assert.equal(shouldCluster(2846, 16, 200, 19), false);
-  assert.equal(shouldCluster(2846, 19, 900, 19), false);
-  assert.equal(shouldCluster(60, 10, 60, 19), false);
+
+test('waypointMode：縮小不顯示，放大先點後字', () => {
+  const at = (zoom, near = 10) => waypointMode({ zoom, near, maxZoom: 19 });
+  assert.equal(at(12), 'none');
+  assert.equal(at(13), 'dot');
+  assert.equal(at(15), 'label');
+});
+test('waypointMode：畫面附近太多時保護手機', () => {
+  const at = (zoom, near) => waypointMode({ zoom, near, maxZoom: 19 });
+  assert.equal(at(12, 5000), 'none');
+  assert.equal(at(15, 61), 'dot');
+  assert.equal(at(15, 201), 'cluster');
+  assert.equal(at(19, 201), 'dot'); // 到底了要點得到每一個
+});
+test('isNumberName：只有純數字才算', () => {
+  for (const n of ['001', '12', ' 7 ', '００３']) assert.equal(isNumberName(n), true);
+  for (const n of ['', '營地1', '001A', '3.5K']) assert.equal(isNumberName(n), false);
 });

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseTrackFile, trackStartTime } from '../js/lib/gpx.js';
-import { dateOfTime, parseTeamDate, teamDateToIso, shortDate, cleanDate, cleanTeam, trackInTeam, filterTracks, tagOptions, commonTags, trackColorAt, TRACK_COLORS, NONE, keepHidden } from '../js/lib/trackTags.js';
+import { dateOfTime, parseTeamDate, teamDateToIso, shortDate, cleanDate, cleanTeam, trackInTeam, filterTracks, tagOptions, commonTags, searchTracks, trackColors, NO_DATE_COLOR, TRACK_PALETTE, trackColorAt, TRACK_COLORS, NONE, keepHidden } from '../js/lib/trackTags.js';
 
 const gpxWithTime = `<gpx version="1.1"><metadata><time>2026-11-01T00:00:00Z</time></metadata>
   <trk><name>A</name><trkseg>
@@ -145,4 +145,39 @@ test('keepHidden：切換練習模式前記下隱藏的雲端航跡，之後的�
   assert.deepEqual(keepHidden(first, []), ['a']);
   // 改成顯示就不再記
   assert.deepEqual(keepHidden(['a', 'c'], [{ cloudId: 'a', hidden: false }, { cloudId: 'b', hidden: true }]), ['c', 'b']);
+});
+
+const T = (id, date, color) => ({ id, date, ...(color ? { color } : {}) });
+
+test('trackColors：同一天同色，照日期先後取色，沒日期用灰色', () => {
+  const m = trackColors([T('a', '2026-10-13'), T('b', '2026-10-12'), T('c', '2026-10-13'), T('d', '')], 'day');
+  assert.equal(m.get('b'), TRACK_PALETTE[0]);
+  assert.equal(m.get('a'), TRACK_PALETTE[1]);
+  assert.equal(m.get('c'), TRACK_PALETTE[1]);
+  assert.equal(m.get('d'), NO_DATE_COLOR);
+});
+test('trackColors：手動指定的顏色在兩種模式都優先，且不影響別份的顏色', () => {
+  const list = [T('a', '2026-10-12', '#123456'), T('b', '2026-10-13')];
+  for (const mode of ['day', 'file']) {
+    assert.equal(trackColors(list, mode).get('a'), '#123456');
+    assert.equal(trackColors(list, mode).get('b'), TRACK_PALETTE[1]);
+  }
+});
+test('trackColors：第 11 天從第一色重新開始', () => {
+  const days = Array.from({ length: 11 }, (_, i) => T(`t${i}`, `2026-10-${String(i + 1).padStart(2, '0')}`));
+  assert.equal(trackColors(days, 'day').get('t10'), TRACK_PALETTE[0]);
+});
+
+test('searchTracks：找檔名、隊伍、上傳者，不分大小寫，多個詞都要符合', () => {
+  const list = [
+    { id: 1, name: 'North Ridge', team: '第一組', by: 'demo.a@example.com' },
+    { id: 2, name: '溪谷', team: '第二組', by: 'demo.b@example.com' },
+  ];
+  const ids = (q) => searchTracks(list, q).map((t) => t.id);
+  assert.deepEqual(ids('north'), [1]);
+  assert.deepEqual(ids('第二組'), [2]);
+  assert.deepEqual(ids('demo.b'), [2]);
+  assert.deepEqual(ids('第一組 溪谷'), []);
+  assert.deepEqual(ids('example.com'), []); // 只比對 @ 前面，畫面上也只顯示這段
+  assert.deepEqual(ids('  '), [1, 2]);
 });

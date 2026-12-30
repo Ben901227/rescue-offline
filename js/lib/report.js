@@ -21,7 +21,7 @@ const PHOTO_KINDS = [
   ['scene', '現場'],
   ['route', '路線圖'],
 ];
-const MARKER_LABEL = { ipp: 'IPP 初始搜索計畫點', pls: 'PLS 最後目擊位置', lkp: 'LKP 最後已知位置', found: '發現點', camp: '營地', cp: '指揮所', poi: '地點' };
+const MARKER_LABEL = { ipp: 'IPP 初始搜索計畫點', pls: 'PLS 最後目擊位置', lkp: 'LKP 最後已知位置', found: '發現點', mark: '自訂標記', signal: '可通訊／訊號點', camp: '營地', cp: '指揮所', poi: '地點' };
 
 // 模型有用到的欄位；其餘的一律放進附錄，避免漏資料
 const KNOWN_TOP = ['id', 'schemaVersion', '_sync', '_localEdit', '_base', 'updatedAt', 'updatedBy', 'meta', 'report', 'subject', 'reporter', 'clothing', 'gear', 'ipp', 'itinerary', 'retreatPlan', 'area', 'teams', 'routes', 'radio', 'checklist', 'log', 'found', 'debrief', ...ACCESS_KEYS];
@@ -129,7 +129,7 @@ const distText = (c) => {
   return d ? (d.auto ? `${d.text}（依座標自動計算）` : d.text) : '';
 };
 
-export function buildArchive(c, photos, { exportedAt, exportedBy, version, photosPartial = false, routesPartial = false }) {
+export function buildArchive(c, photos, { exportedAt, exportedBy, version, photosPartial = false, routesPartial = false, marks = [], marksPartial = false }) {
   const m = isObj(c.meta) ? c.meta : {};
   const s = isObj(c.subject) ? c.subject : {};
   const r = isObj(c.reporter) ? c.reporter : {};
@@ -220,7 +220,8 @@ export function buildArchive(c, photos, { exportedAt, exportedBy, version, photo
       ]),
       // 座標選填：沒填就留空，不寫「待補」
       titled('可通訊／訊號點', table(['地點', '電信或頻道', '座標', '備註'], rowsOf('area.signalPoints', a.signalPoints).map((x) => [x.name, x.via, x.lat != null && x.lng != null && coordText(x.lat, x.lng) !== '待補' ? coordText(x.lat, x.lng) : '', x.note]).filter((r) => r.some(filled)))),
-      titled('地圖標記', table(['名稱', '類型', '座標', '備註'], rowsOf('area.markers', a.markers).map((x) => [x.name, MARKER_LABEL[x.type] || x.type, coordText(x.lat, x.lng), x.note]))),
+      marksPartial ? { type: 'note', text: '全隊標記可能不完整，請連線後重新匯出。' } : null,
+      titled('地圖標記', table(['名稱', '類型', '座標', '備註'], [...rowsOf('area.markers', a.markers), ...marks].map((x) => [x.name, MARKER_LABEL[x.type] || x.type, coordText(x.lat, x.lng), x.note]))),
       titled('當地聯絡人', table(['頭銜／姓名', '電話', '備註'], rowsOf('area.localContacts', a.localContacts).map((x) => [x.name, x.phone, x.note]))),
     ]),
     section(

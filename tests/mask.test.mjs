@@ -76,3 +76,10 @@ test('太大的影像會拒絕', () => {
   assert.throws(() => assertMaskSize(10175, 19112), /太大/);
   assert.doesNotThrow(() => assertMaskSize(3001, 3001));
 });
+
+test('上限 700 KiB，超過不寫入', async () => {
+  const { assertUploadSize, MAX_MASK_BYTES } = await import('../js/lib/mask.js');
+  assert.equal(MAX_MASK_BYTES, 700 * 1024);
+  assert.doesNotThrow(() => assertUploadSize(MAX_MASK_BYTES));
+  assert.throws(() => assertUploadSize(MAX_MASK_BYTES + 1), /請縮短最大距離/);
+});

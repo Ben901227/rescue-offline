@@ -106,3 +106,25 @@ export function keepHidden(kept, tracks) {
   }
   return [...out];
 }
+
+export const TRACK_PALETTE = [...TRACK_COLORS, '#facc15', '#ec4899', '#84cc16', '#ffffff'];
+export const NO_DATE_COLOR = '#64748b';
+
+// 用全案日期排色，隱藏、篩選或手動改色都不會讓其他日期跳色。
+export function trackColors(tracks, mode = 'day') {
+  if (mode === 'file') return new Map(tracks.map((t, i) => [t.id, trackColorAt(t, i)]));
+  const days = [...new Set(tracks.map((t) => cleanDate(t.date)).filter(Boolean))].sort();
+  const colors = new Map(days.map((day, i) => [day, TRACK_PALETTE[i % TRACK_PALETTE.length]]));
+  return new Map(tracks.map((t) => [t.id, t.color || colors.get(cleanDate(t.date)) || NO_DATE_COLOR]));
+}
+
+export const cleanTrackName = (value) => Array.from(String(value ?? '').trim()).slice(0, 120).join('');
+
+export function searchTracks(tracks, query) {
+  const words = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return tracks;
+  return tracks.filter((t) => {
+    const text = [t.name, t.team, (t.by || '').split('@')[0]].join(' ').toLowerCase();
+    return words.every((word) => text.includes(word));
+  });
+}

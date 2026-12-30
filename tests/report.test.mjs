@@ -410,3 +410,10 @@ test('參與者名單與結案時間不會當成「其他欄位」印進存檔',
   const text = JSON.stringify(buildArchive(c, [], opts));
   assert.doesNotMatch(text, /p-hidden|aclPeople|closedAtMs/);
 });
+
+test('存檔列出全隊標記及未完整同步提醒', () => {
+  const marks = [{ name: '演練入口', type: 'mark', lat: 25, lng: 121 }];
+  const text = JSON.stringify(buildArchive(fullCase(), [], { ...opts, marks, marksPartial: true }));
+  assert.match(text, /演練入口/);
+  assert.match(text, /全隊標記可能不完整/);
+});

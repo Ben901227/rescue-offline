@@ -1,18 +1,20 @@
 // 照片：手機上先壓縮（長邊 1280px、約 300KB 內＋縮圖），存在 Firestore 的 cases/{id}/photos；
 // 新格式的原圖另外放在 photoFull（兩種格式見 js/lib/photoStore.js）。
 // 看過或同步過的照片留在手機的離線快取，沒網路也能看。
-import { fs, email, state, casesRoot, myName, flushCarry, onChange, trackWrite, deniedText } from './cloud.js';
+import { fs, email, state, casesRoot, myName, flushCarry, onChange, trackWrite } from './cloud.js';
 import { personLabel } from './lib/people.js';
 export { personLabel };
-import { esc, pickFiles, toast, ask, sheet, closeSheet } from './ui.js';
+import { esc, pickFiles, toast, sheet, closeSheet } from './ui.js';
 import { icon } from './icons.js';
 import * as log from './log.js';
 import { remember, withCarried, getCarry } from './carry.js';
 import { HELD, SPLIT_PHOTOS } from './config.js';
 import { createPhotoStore, createPhotoFeed, createCoverCache, toParts, isSplit } from './lib/photoStore.js';
-import { collection, doc, getDoc, getDocFromCache, getDocs, setDoc, deleteDoc, writeBatch, onSnapshot, query, where, orderBy, Bytes } from '../vendor/firebase/firebase.js';
+import { collection, doc, getDoc, getDocFromCache, getDocs, setDoc, updateDoc, deleteField, deleteDoc, writeBatch, onSnapshot, query, where, orderBy, Bytes } from '../vendor/firebase/firebase.js';
 
-export const KIND_LABEL = { subject: '失聯者', scene: '現場', route: '路線圖' };
+import { KIND_LABEL, uploadForm, coordField, bindCoord, readCoord, onDismiss } from './views/photoForm.js';
+import { itemWrite, checkContext, writeContext } from './itemWrite.js';
+export { KIND_LABEL };
 const LATER = HELD ? '切換雲端並登入後上傳' : '連線後上傳';
 const MAX_EDGE = 1280;
 const MAX_BYTES = 300 * 1024;
@@ -67,15 +69,18 @@ export async function compress(file) {
   return { big, thumb };
 }
 
-export async function addPhoto(caseId, file, { kind = 'scene', caption = '', lat = null, lng = null, sensitive = false } = {}) {
+export async function addPhoto(caseId, file, { kind = 'scene', caption = '', lat = null, lng = null, markId = null, sensitive = false } = {}, context = writeContext()) {
   if (!state.user) throw new Error('請先登入才能上傳照片');
+  checkContext(context);
   const { big, thumb } = await compress(file);
+  checkContext(context);
   const id = `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
   const data = {
     kind,
     caption,
     lat,
     lng,
+    ...(markId ? { markId } : {}),
     sensitive: !!sensitive,
     w: big.w,
     h: big.h,
@@ -85,23 +90,16 @@ export async function addPhoto(caseId, file, { kind = 'scene', caption = '', lat
     ...(myName() ? { byName: myName() } : {}),
     created: new Date().toISOString(),
   };
-  const root = casesRoot();
+  const { root } = context;
   const parts = toParts(data, SPLIT_PHOTOS);
   for (const [sub, body] of Object.entries(parts)) await remember([root, caseId, sub, id], body);
+  checkContext(context);
   // 離線時 Firestore 會排隊，連線後送出
   const p = photoStore.put(root, caseId, id, parts);
-  const sent = trackWrite(p, { id: caseId, what: ['照片'], check: { path: `${root}/${caseId}/photos/${id}` } });
   changed(caseId);
-  if (navigator.onLine && !HELD) {
-    await Promise.race([p, new Promise((r) => setTimeout(r, 20000))])
-      .catch(async (e) => { throw new Error(await deniedText(e, caseId), { cause: e }); })
-      .finally(() => changed(caseId));
-    sent.waiting = false; // 還沒送完、之後才被拒絕的話，另外提醒
-  } else {
-    p.catch((e) => log.warn('照片', '照片上傳失敗', e.message));
-  }
+  const status = await itemWrite(p, doc(fs, root, caseId, 'photos', id), caseId, '照片 ' + id.slice(-4)).finally(() => changed(caseId));
   log.info('照片', `新增${KIND_LABEL[kind] || ''}照片 ${Math.round(big.bytes.length / 1024)} KB${sensitive ? '（敏感）' : ''}`, caption);
-  return id;
+  return { id, state: status };
 }
 
 export const photoStore = createPhotoStore({
@@ -116,7 +114,14 @@ export const photoStore = createPhotoStore({
 // 每張照片屬於哪個案件：看圖器載入原圖時要用
 const origin = new WeakMap();
 const col = (root, caseId) => collection(fs, root, caseId, 'photos');
-const docsOf = (snap) => snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+// 不把 Firestore 的暫時狀態寫進備份或文件。
+const pendingPhotos = new WeakSet();
+export const photoPending = (p) => pendingPhotos.has(p);
+const docsOf = (snap) => snap.docs.map((d) => {
+  const p = { ...d.data(), id: d.id };
+  if (d.metadata?.hasPendingWrites) pendingPhotos.add(p);
+  return p;
+});
 
 // 換雲端前後還沒送出的照片、敏感標記、刪除，從手機上留的那份疊上去
 async function addCarried(root, caseId, list) {
@@ -309,7 +314,7 @@ export const sensLabel = (p) => (p.sensitive ? '（敏感照片，已遮住）' 
 export function thumbsHtml(list, { empty = '' } = {}) {
   if (!list.length) return empty ? `<p class="muted small">${empty}</p>` : '';
   return `<div class="thumbs">${list
-    .map((p) => `<button type="button" class="thumb" data-photo="${esc(p.id)}" aria-label="放大照片${p.caption ? `：${esc(p.caption)}` : ''}${sensLabel(p)}">${photoImg(p)}</button>`)
+    .map((p) => `<button type="button" class="thumb" data-photo="${esc(p.id)}" aria-label="放大照片${p.caption ? `：${esc(p.caption)}` : ''}${sensLabel(p)}">${photoImg(p)}${photoPending(p) ? '<span class="pending-photo">待同步</span>' : ''}</button>`)
     .join('')}</div>`;
 }
 
@@ -501,126 +506,109 @@ export function bindThumbs(container, photos) {
   });
 }
 
-// 一次選多張：每張一列，縮圖＋說明＋敏感勾選。回傳 [{ file, caption, sensitive }]，取消回傳 null
-function batchSheet(files, { kind, caption = '', placeholder }) {
-  const canMark = kind !== 'route';
-  const thumbs = files.map((f) => URL.createObjectURL(f));
-  return new Promise((resolve) => {
-    const s = sheet(`
-      <h2>上傳 ${files.length} 張${KIND_LABEL[kind] || ''}照片</h2>
-      <p class="muted small">每張可以寫自己的說明${canMark ? '；遺體、傷勢等照片請勾「敏感照片」，全隊看到時會先遮住' : ''}。</p>
-      <form id="batchForm">
-        <div class="fld"><label for="batchAll">全部套用同一個說明（可留空）</label>
-          <div class="cl-row"><input type="text" id="batchAll" placeholder="${esc(placeholder)}" autocomplete="off">
-          <button type="button" class="btn small" id="batchApply">套用</button></div></div>
-        ${files
-          .map(
-            (f, i) => `<div class="batch-row">
-              <img src="${thumbs[i]}" alt="第 ${i + 1} 張">
-              <div class="batch-fields">
-                <label for="batchCap${i}" class="small muted">第 ${i + 1} 張・${esc(f.name)}</label>
-                <input type="text" id="batchCap${i}" data-cap="${i}" value="${esc(caption)}" placeholder="${esc(placeholder)}" autocomplete="off">
-                ${canMark ? `<label class="check batch-sens"><input type="checkbox" data-sens="${i}"><span>敏感照片</span></label>` : ''}
-              </div>
-            </div>`
-          )
-          .join('')}
-        <div class="btn-row" style="margin-top:12px">
-          <button type="submit" class="btn primary">上傳 ${files.length} 張</button>
-          <button type="button" class="btn" id="batchCancel">取消</button>
-        </div>
-      </form>`);
-    let done = false;
-    const finish = (v) => {
-      if (done) return;
-      done = true;
-      closeSheet();
-      thumbs.forEach((u) => URL.revokeObjectURL(u));
-      resolve(v);
-    };
-    s.querySelector('#batchApply').onclick = () => {
-      const v = s.querySelector('#batchAll').value;
-      s.querySelectorAll('[data-cap]').forEach((inp) => (inp.value = v));
-    };
-    s.querySelector('#batchForm').onsubmit = (e) => {
-      e.preventDefault();
-      finish(
-        files.map((file, i) => ({
-          file,
-          caption: s.querySelector(`[data-cap="${i}"]`).value.trim(),
-          sensitive: !!s.querySelector(`[data-sens="${i}"]`)?.checked,
-        }))
-      );
-    };
-    s.querySelector('#batchCancel').onclick = () => finish(null);
-    document.querySelector('.sheet-backdrop')?.addEventListener('click', () => finish(null));
-  });
-}
-
 // 依序上傳多張，顯示進度；回傳成功張數
-async function uploadBatch(caseId, kind, items, { lat = null, lng = null } = {}) {
+export async function uploadBatch(caseId, kind, items, context = writeContext()) {
+  let pending = 0;
   let ok = 0;
   const failed = [];
   for (const [i, it] of items.entries()) {
     toast(`壓縮並上傳中… ${i + 1}／${items.length}`, 20000);
     try {
-      await addPhoto(caseId, it.file, { kind, caption: it.caption, lat, lng, sensitive: it.sensitive });
+      const result = await addPhoto(caseId, it.file, { kind, ...it }, context);
+      if (result.state === 'pending') pending++;
       ok++;
     } catch (err) {
       failed.push(`第 ${i + 1} 張：${err.message}`);
     }
   }
-  if (failed.length) toast(`${ok} 張已上傳，${failed.length} 張失敗（${failed.join('；')}）`, 6000);
-  else toast(navigator.onLine && !HELD ? `${ok} 張照片已上傳` : `${ok} 張照片已存在手機，${LATER}`);
+  if (failed.length) toast(`${ok - pending} 張已同步，${pending} 張待同步，${failed.length} 張失敗（${failed.join('；')}）`, 6000);
+  else toast(!pending ? `${ok} 張照片已上傳` : `${pending} 張照片待同步，${LATER}`);
   return ok;
 }
 
 // 選照片（可一次選多張）或拍照 → 填說明 → 壓縮 → 上傳；回傳是否有上傳
-export async function pickAndUpload(caseId, kind, { caption, lat = null, lng = null, camera = false, placeholder = '例如：發現腳印' } = {}) {
+export async function pickAndUpload(caseId, kind, { caption, lat = null, lng = null, camera = false, markId = null, placeholder = '例如：發現腳印' } = {}) {
   if (!state.user) {
     toast('請先登入才能上傳照片');
     return false;
   }
-  let file;
+  const context = writeContext();
+  let files;
   if (camera) {
-    file = await new Promise((resolve) => {
+    files = await new Promise((resolve) => {
       const input = document.createElement('input');
       input.type = 'file';
       input.accept = 'image/*';
       input.setAttribute('capture', 'environment');
-      input.onchange = () => resolve(input.files[0] || null);
+      input.onchange = () => resolve([...input.files]);
+      input.oncancel = () => resolve([]);
       input.click();
     });
-  } else {
-    const files = await pickFiles('image/*');
-    if (!files.length) return false;
-    if (files.length > 1) {
-      const items = await batchSheet(files, { kind, caption: caption ?? (kind === 'subject' ? '失聯者照片' : ''), placeholder });
-      if (!items) return false;
-      return (await uploadBatch(caseId, kind, items, { lat, lng })) > 0;
-    }
-    file = files[0];
+  } else files = await pickFiles('image/*');
+  if (!files.length) return false;
+  const place = lat != null && lng != null ? { lat, lng } : null;
+  const items = await uploadForm(files, { kind, caption: caption ?? (kind === 'subject' ? '失聯者照片' : ''), placeholder, place, markId });
+  return !!items && (await uploadBatch(caseId, kind, items, context)) > 0;
+}
+
+export async function updatePhoto(caseId, id, patch) {
+  const fields = {};
+  if ('caption' in patch) fields.caption = patch.caption;
+  if ('lat' in patch || 'lng' in patch) {
+    const { lat, lng } = patch;
+    if (!(lat === null && lng === null) && !(Number.isFinite(lat) && Math.abs(lat) <= 90 && Number.isFinite(lng) && Math.abs(lng) <= 180)) throw new Error('請確認座標');
+    Object.assign(fields, { lat, lng });
   }
-  if (!file) return false;
-  // 路線圖不會是敏感內容，不問
-  const canMark = kind !== 'route';
-  const ans = await ask('照片說明（可留空）', {
-    value: caption ?? (kind === 'subject' ? '失聯者照片' : ''),
-    placeholder,
-    ok: '上傳',
-    check: canMark ? '這是敏感照片（遺體、傷勢等）' : '',
-    checkHint: '會先遮住，要看的人再點一下才顯示。',
+  if (!Object.keys(fields).length) return 'synced';
+  const path = [casesRoot(), caseId, 'photos', id];
+  if (patch.detach && (HELD || await getCarry(path.join('/')))) throw new Error('請先連線補傳照片，再解除關聯');
+  if (await remember(path, fields, { merge: true })) {
+    changed(caseId);
+    flushCarry();
+    return 'pending';
+  }
+  const ref = doc(fs, ...path);
+  const write = updateDoc(ref, patch.detach ? { ...fields, markId: deleteField() } : fields);
+  changed(caseId);
+  return itemWrite(write, ref, caseId, '編輯照片', { fields }, '這張照片已被刪除').finally(() => changed(caseId));
+}
+
+export function editPhotoSheet(caseId, photo) {
+  const context = writeContext();
+  const canPlace = photo.kind !== 'route';
+  const s = sheet(`<h2>編輯照片</h2><div class="thumb">${photoImg(photo)}</div>
+    <label class="fld">說明<input type="text" id="editCaption" value="${esc(photo.caption || '')}"></label>
+    ${canPlace ? `<div class="fld">${coordField({ id: 'editPlace', value: photo })}</div>` : ''}
+    <div class="btn-row"><button class="btn primary" id="photoSave">儲存</button><button class="btn" id="photoCancel">取消</button></div>`);
+  const input = canPlace && bindCoord(s, 'editPlace');
+  const save = s.querySelector('#photoSave');
+  return new Promise((resolve) => {
+    onDismiss(s, () => resolve(false));
+    s.querySelector('#photoCancel').onclick = closeSheet;
+    save.onclick = async () => {
+      const caption = s.querySelector('#editCaption').value.trim();
+      const patch = caption === (photo.caption || '') ? {} : { caption };
+      if (input && input.value !== input.defaultValue) {
+        const point = readCoord(input);
+        if (point === undefined) return toast('請確認座標');
+        if (!point && photo.markId) {
+          if (!window.confirm('清空座標會解除標記關聯，照片只留在相簿。確定嗎？')) return;
+          patch.detach = true;
+        }
+        Object.assign(patch, point || { lat: null, lng: null });
+      }
+      save.disabled = true;
+      try {
+        checkContext(context);
+        const status = await updatePhoto(caseId, photo.id, patch);
+        if (!s.isConnected) return;
+        resolve(true);
+        closeSheet();
+        toast(status === 'synced' ? '已儲存' : '照片待同步');
+      } catch (err) {
+        save.disabled = false;
+        toast(err.message, 5000);
+      }
+    };
   });
-  if (ans === null) return false;
-  const text = canMark ? ans.value : ans;
-  const sensitive = canMark && ans.checked;
-  toast('壓縮並上傳中…', 4000);
-  try {
-    await addPhoto(caseId, file, { kind, caption: text, lat, lng, sensitive });
-    toast(navigator.onLine && !HELD ? '照片已上傳' : `照片已存在手機，${LATER}`);
-    return true;
-  } catch (err) {
-    toast(`照片上傳失敗：${err.message}`, 5000);
-    return false;
-  }
 }

@@ -47,12 +47,13 @@ export async function render(el) {
       <p><b style="color:var(--danger)">${esc(PRIVACY_NOTICE)}</b></p>
       <p class="small">備份檔是給 App 讀回去的資料（JSON），不是給人看的文件；要給人看請用「匯出（協勤紀錄／存檔）」。${all ? '全部案件會包成一個 zip，裡面每個案件一個 JSON，另有一份「說明.txt」。' : ''}哪天要換系統或還原，幹部或管理員到 ⚙︎ 設定，按「匯出與匯入案件」（管理員是「管理成員與使用記錄」），在「匯入案件 JSON」選這個檔，就能放回雲端。</p>
       ${stale ? `<p class="small" style="color:var(--danger)">${navigator.onLine ? '雲端還沒同步完成' : '目前離線'}：只能匯出手機上已有的資料，可能不是最新、也可能不完整。建議連上網路、同步完成後再匯出。</p>` : ''}
-      ${localOnly ? `<p class="small muted">${all ? `其中 ${localOnly} 個案件只在這支手機（沒上傳雲端），` : '這個案件只在這支手機（沒上傳雲端），'}沒有握手範圍與照片，只會匯出案件資料、路線與這支手機上的航跡。</p>` : ''}
+      ${localOnly ? `<p class="small muted">${all ? `其中 ${localOnly} 個案件只在這支手機（沒上傳雲端），` : '這個案件只在這支手機（沒上傳雲端），'}沒有全隊標記、握手範圍與照片，只會匯出案件資料、路線與這支手機上的航跡。</p>` : ''}
     </section>
     <section class="card">
       <h2>備份包含</h2>
       <ul class="small" style="margin:6px 0 0 1.2em">
         <li>案件全部欄位（失聯者、通報人、行程、分組、搜救紀錄、發現經過等）與搜救路線</li>
+        <li>全隊標記（不含手機私人點）</li>
         <li>分享給全隊的航跡，以及這支手機上還沒分享的航跡</li>
         <li>握手範圍（算好的範圍，不含原始地形檔）</li>
         <li>照片原圖與縮圖（下面可以選擇不放）</li>
@@ -154,7 +155,7 @@ function skippedText(p) {
 function brief(data) {
   const p = parseBackup(data);
   const missing = missingParts(data);
-  return `路線 ${(p.caseData.routes || []).length}・航跡 ${p.tracks.length}・握手範圍 ${p.handshakes.length}・照片 ${p.photos.length}${missing.length ? `；備份時${missing.map((k) => PART_LABEL[k]).join('、')}不完整或沒放` : ''}${skippedText(p)}`;
+  return `路線 ${(p.caseData.routes || []).length}・航跡 ${p.tracks.length}・握手範圍 ${p.handshakes.length}・全隊標記 ${p.marks.length}${p.marks.length ? '（新還原的標記由還原者取得刪除權，原作者僅供記錄）' : ''}・照片 ${p.photos.length}${missing.length ? `；備份時${missing.map((k) => PART_LABEL[k]).join('、')}不完整或沒放` : ''}${skippedText(p)}`;
 }
 
 // 「匯入案件 JSON」：舊格式的案件 JSON、單一案件備份、全部案件備份 zip 都能選。
@@ -195,9 +196,9 @@ export async function runImport(app) {
   const one = good.length === 1 ? good[0] : null;
   const body = `
     ${one ? `<ul class="small" style="margin:6px 0 0 1.2em">${li(one.lines)}</ul>${one.skipped ? `<p class="small" style="margin-top:6px;color:var(--danger)">${esc(one.skipped.slice(1))}</p>` : ''}` : `<ul class="small" style="margin:6px 0 0 1.2em">${li(good.map((it) => `${it.name}（${it.brief}）`))}</ul>`}
-    ${overwrite.length ? `<p class="small" style="margin-top:8px;color:var(--danger)"><b>會覆蓋現有的案件</b>：${esc(overwrite.map((it) => it.name).join('、'))}。案件資料與路線換成檔案裡的；已經在雲端的航跡、握手範圍、照片不會動，只補上缺的。</p>` : ''}
+    ${overwrite.length ? `<p class="small" style="margin-top:8px;color:var(--danger)"><b>會覆蓋現有的案件</b>：${esc(overwrite.map((it) => it.name).join('、'))}。案件資料與路線換成檔案裡的；已經在雲端的航跡、全隊標記、握手範圍、照片不會動，只補上缺的。</p>` : ''}
     ${bad.length ? `<p class="small" style="margin-top:8px;color:var(--danger)">有 ${bad.length} 個檔有問題，會略過：</p><ul class="small" style="margin:6px 0 0 1.2em">${li(bad.map((it) => `${it.file}：${it.error}`))}</ul>` : ''}
-    <p class="small muted" style="margin-top:8px">匯入後全隊同步都會看到。還原的航跡、握手範圍、照片，上傳者會記成你的帳號；原本只在手機上、沒分享的航跡，還原後會變成全隊都看得到。${good.length > 1 ? '案件會一個一個匯入，中途請不要關掉這一頁；萬一中斷，再匯入同一個檔就會接著補完。' : ''}</p>`;
+    <p class="small muted" style="margin-top:8px">匯入後全隊同步都會看到。還原的航跡、全隊標記、握手範圍、照片，上傳者會記成你的帳號；原本只在手機上、沒分享的航跡，還原後會變成全隊都看得到。${good.length > 1 ? '案件會一個一個匯入，中途請不要關掉這一頁；萬一中斷，再匯入同一個檔就會接著補完。' : ''}</p>`;
   if (!(await confirmSheet(one ? `匯入「${one.name}」到雲端？` : `匯入 ${good.length} 個案件到雲端？`, body, '匯入'))) return;
 
   const results = [];

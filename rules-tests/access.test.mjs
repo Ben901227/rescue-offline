@@ -11,7 +11,7 @@ const mail = (n) => `${n}@example.com`;
 const PEOPLE = { admin: ['admin'], staff: ['staff', 'p-staff'], leader: ['member', 'p1'], recorder: ['member', 'p2'], joined: ['member', 'p3'], lapsed: ['member', 'p4'], other: ['member', 'p5'], nopid: ['member'], trainee: ['trainee', 'p3'] };
 const MEMBERS = ['leader', 'recorder', 'joined', 'lapsed'];
 const OUT = ['other', 'nopid', 'trainee', 'stranger'];
-const SUBS = { routes: 'r1', photos: 'ph1', photoFull: 'ph1', tracks: 't1', handshakes: 'h1', history: 'v1' };
+const SUBS = { marks: 'm1', routes: 'r1', photos: 'ph1', photoFull: 'ph1', tracks: 't1', handshakes: 'h1', history: 'v1' };
 const bytes = (n) => Bytes.fromUint8Array(new Uint8Array(n));
 const acl = { aclLeaders: ['p1'], aclRecorders: ['p2'], aclPeople: ['p1', 'p2', 'p3', 'p4'], aclNames: { p1: '甲' } };
 const route = () => encode({ name: 'A', points: [[23.9, 121.3], [23.91, 121.31]] });
@@ -240,4 +240,21 @@ test('新增案件：隊員不能順便指定帶隊官或結案時間；幹部�
   await assertSucceeds(setDoc(at('joined', 'n1'), fresh('n1')));
   await assertFails(setDoc(at('staff', 'n2'), { ...fresh('n2'), aclLeaders: ['p3'], aclPeople: [] }));
   await assertSucceeds(setDoc(at('staff', 'n2'), { ...fresh('n2'), ...acl }));
+});
+
+test('全隊標記、照片座標與航跡名稱沿用案件編輯權', async () => {
+  const mark = (n) => ({ name: '營地', lat: 25, lng: 121, type: 'poi', by: mail(n), created: new Date().toISOString(), note: '' });
+  const ref = (n) => at(n, 'mine', 'marks', 'm1');
+  await assertSucceeds(setDoc(ref('joined'), mark('joined')));
+  for (const n of ['other', 'joined']) {
+    if (n === 'joined') await patch('mine', { closedAtMs: Date.now() });
+    await assertFails(setDoc(at(n, 'mine', 'marks', 'm2'), mark(n)));
+    await assertFails(updateDoc(ref(n), { name: '入口' }));
+    await assertFails(deleteDoc(ref(n)));
+    await assertFails(updateDoc(at(n, 'mine', 'tracks', 't1'), { name: '第一組' }));
+    await assertFails(updateDoc(at(n, 'mine', 'photos', 'ph1'), { lat: 25, lng: 121 }));
+  }
+  await assertSucceeds(updateDoc(ref('staff'), { name: '入口' }));
+  await assertSucceeds(deleteDoc(ref('staff')));
+  await assertSucceeds(setDoc(doc(as('joined'), 'trainingCases', 'mine', 'marks', 'm1'), mark('joined')));
 });

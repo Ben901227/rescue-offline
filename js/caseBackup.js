@@ -1,4 +1,4 @@
-// 案件備份：把案件連同雲端的航跡、握手範圍、照片讀出來組成備份檔，以及把備份檔還原回雲端。
+// 案件備份：把案件連同雲端的航跡、全隊標記、握手範圍、照片讀出來組成備份檔，以及把備份檔還原回雲端。
 // 檔案格式與組裝在 js/lib/caseBackup.js（純函式，有測試）；這裡只負責讀寫 Firestore 與本機資料。
 // 入口：js/views/backup.js（幹部以上）。
 import { db as local } from './db.js';
@@ -10,7 +10,7 @@ import * as log from './log.js';
 import { isLoaded } from './lib/liveCase.js';
 import { decode } from './lib/fsCodec.js';
 import {
-  buildCaseBackup, parseBackup, contentsLines, missingParts, trackToJson, handshakeToJson, photoToJson, backupFileName, allBackupFileName, zipEntryName, readmeText, trackDoc, handshakeDoc, photoDoc, backupJsonParts,
+  buildCaseBackup, parseBackup, contentsLines, missingParts, trackToJson, handshakeToJson, photoToJson, backupFileName, allBackupFileName, zipEntryName, readmeText, markDoc, trackDoc, handshakeDoc, photoDoc, backupJsonParts,
 } from './lib/caseBackup.js';
 import { zipStore, openZip, crc32 } from './lib/zip.js';
 import { APP_VERSION } from './version.js';
@@ -27,7 +27,7 @@ async function readSub(caseId, name, toJson, sortKey) {
     // 新格式的照片：原圖另外讀，合回一筆。讀不到原圖的放不進備份，buildCaseBackup 會標成不完整
     if (name === 'photos') docs = await photoStore.withFull(casesRoot(), caseId, docs);
     const list = docs.map(toJson).sort(byTime(sortKey));
-    return { status: snap.metadata.fromCache ? 'partial' : 'included', list };
+    return { status: snap.metadata.fromCache || snap.metadata.hasPendingWrites ? 'partial' : 'included', list };
   } catch (e) {
     log.warn('匯出', `讀取${name}失敗`, e.message);
     return { status: 'failed' };
@@ -53,12 +53,14 @@ export async function gatherCase(id, { withPhotos = true } = {}) {
     const have = new Set((routes.list || []).map((r) => r.id));
     if (routes.status === 'partial' && routes.list) routes.list.push(...(raw.routes || []).filter((r) => !have.has(r.id)));
     parts.routes = routes.list ? routes : { status: 'partial' };
+    parts.marks = await readSub(id, 'marks', (m) => m, 'created');
     parts.handshakes = await readSub(id, 'handshakes', handshakeToJson, 'created');
     parts.photos = withPhotos ? await readSub(id, 'photos', photoToJson, 'created') : { status: 'omitted' };
   } else {
     // 沒登入，或當初沒下載完就改成只在這支手機的，不能當成完整
     if (!isLoaded(raw, 'routes')) parts.routes = { status: 'partial' };
     parts.tracks = { status: isLoaded(raw, 'tracks') ? 'included' : 'partial', list: mine.map(trackToJson) };
+    parts.marks = { status: 'local' };
     parts.handshakes = { status: 'local' };
     parts.photos = { status: 'local' };
   }
@@ -189,10 +191,10 @@ async function restoreSub(caseId, name, list, toDoc, write = null) {
 // 還原一份備份（或舊格式的案件 JSON）到雲端。data 要先通過 validateBackup。
 // 回傳 { name, uploaded, reason, parts: { tracks|handshakes|photos: { added, skipped, pending, failed, errors } } }
 export async function importBackup(data, onProgress) {
-  const { caseData, tracks, handshakes, photos, routesComplete } = parseBackup(data);
+  const { caseData, tracks, marks, handshakes, photos, routesComplete } = parseBackup(data);
   const name = caseData.meta?.name || caseData.id;
-  const hasExtras = tracks.length + handshakes.length + photos.length > 0;
-  if (hasExtras && (!state.user || !navigator.onLine)) return { name, uploaded: false, reason: '需要登入並連上網路，才能還原航跡、握手範圍與照片', parts: null };
+  const hasExtras = marks.length + tracks.length + handshakes.length + photos.length > 0;
+  if (hasExtras && (!state.user || !navigator.onLine)) return { name, uploaded: false, reason: '需要登入並連上網路，才能還原航跡、全隊標記、握手範圍與照片', parts: null };
   onProgress?.(`匯入「${name}」…`);
   // 存檔只送出和手機上不同的路線。沒在同步的案件，手機上的可能是舊的：雲端被改掉、刪掉的路線會看不出來，
   // 變成顯示已匯入卻沒救回來。所以先讀到雲端現在的內容再匯入
@@ -220,13 +222,14 @@ export async function importBackup(data, onProgress) {
     routes = [...routes, ...[...kept.values()].filter((r) => !ids.has(r.id))];
   }
   const r = await saveAndUpload({ ...caseData, routes }, 'all', { cloudRoutes });
-  if (!r.uploaded && hasExtras) return { name, uploaded: false, reason: `${r.reason || '案件還沒上傳'}。航跡、握手範圍、照片還沒還原：等案件上傳後，請再匯入同一個檔補上`, parts: null };
+  if (!r.uploaded && hasExtras) return { name, uploaded: false, reason: `${r.reason || '案件還沒上傳'}。航跡、全隊標記、握手範圍、照片還沒還原：等案件上傳後，請再匯入同一個檔補上`, parts: null };
   if (!hasExtras) return { name, uploaded: r.uploaded, reason: r.reason, parts: null };
   const me = email();
   const id = caseData.id;
   const parts = {};
   onProgress?.(`「${name}」：還原航跡 ${tracks.length} 筆…`);
   const toBytes = (b64) => Bytes.fromBase64String(b64);
+  parts.marks = await restoreSub(id, 'marks', marks, (m) => markDoc(m, me));
   parts.tracks = await restoreSub(id, 'tracks', tracks, (t) => trackDoc(t, me));
   onProgress?.(`「${name}」：還原握手範圍 ${handshakes.length} 筆…`);
   parts.handshakes = await restoreSub(id, 'handshakes', handshakes, (h) => handshakeDoc(h, me, toBytes));

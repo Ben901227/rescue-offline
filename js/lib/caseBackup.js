@@ -10,6 +10,7 @@
 //   _backup.photos     照片       [{ id, kind, caption, lat, lng, sensitive, w, h, image(base64), thumb(base64), by, created }]
 // 沒有 `_backup` 的舊檔照樣能匯入（只有案件與路線）。
 
+import { cleanMark, MARK_TYPES } from './marks.js';
 import { validateCase } from './caseSchema.js';
 import { encode } from './fsCodec.js';
 import { slimTracks, pointCount } from './gpx.js';
@@ -18,13 +19,13 @@ import { ACCESS_KEYS } from './caseAccess.js';
 
 export const BACKUP_FORMAT = 'rescue-case-backup';
 export const BACKUP_VERSION = 1;
-export const PARTS = ['tracks', 'handshakes', 'photos'];
-export const PART_LABEL = { routes: '路線', tracks: '航跡', handshakes: '握手範圍', photos: '照片' };
+export const PARTS = ['tracks', 'marks', 'handshakes', 'photos'];
+export const PART_LABEL = { routes: '路線', tracks: '航跡', marks: '全隊標記', handshakes: '握手範圍', photos: '照片' };
 // 和存檔版同一句提醒（js/views/report.js）
 export const PRIVACY_NOTICE = '內容含失聯者與通報人個資、敏感照片，只在隊內存檔，不要外傳。';
 // 備份檔一律不含的東西，介面與 zip 裡的說明檔都列出來
 export const NEVER_INCLUDED = [
-  '各手機自己的資料：地圖上自己打的點、檢查清單的勾選、自己補的標記座標、只存在別支手機沒分享的航跡',
+  '各手機自己的資料：只存在手機上的私人點、檢查清單的勾選、自己補的標記座標、只存在別支手機沒分享的航跡',
   '成員名單與使用記錄',
   '案件參與者名單與結案時間（還原成新案件後要重新設定）',
   '修改歷史',
@@ -78,6 +79,9 @@ const okRoute = (r) => isObj(r) && str(r.id) && Array.isArray(r.points) && r.poi
 // 一筆附帶資料夠不夠完整、能不能還原（缺圖的舊照片之類會被剔除，不讓一筆壞資料擋住整個案件）
 export function validItem(kind, x) {
   if (!isObj(x) || !str(x.id) || x.id.includes('/')) return false;
+  if (kind === 'marks') return x.id.length <= 40 && str(x.name) && MARK_TYPES.includes(x.type)
+    && Number.isFinite(x.lat) && Math.abs(x.lat) <= 90 && Number.isFinite(x.lng) && Math.abs(x.lng) <= 180
+    && str(x.created) && Number.isFinite(Date.parse(x.created));
   if (kind === 'tracks') return str(x.name) && isObj(x.data) && Array.isArray(x.data.tracks);
   if (kind === 'handshakes') return typeof x.name === 'string' && str(x.mask);
   return str(x.image) && str(x.thumb);
@@ -104,6 +108,7 @@ export function buildCaseBackup(c, parts = {}, info = {}) {
   const routesDropped = allRoutes.length - routes.length;
   contents.routes = { status: routesDropped || r.status !== 'included' ? 'partial' : 'included', count: routes.length, ...(routesDropped ? { dropped: routesDropped } : {}) };
   for (const k of PARTS) {
+    if (k === 'marks' && !parts[k]) continue;
     const p = parts[k] || { status: 'omitted' };
     const wants = p.status === 'included' || p.status === 'partial';
     if (wants && Array.isArray(p.list)) {
@@ -182,6 +187,11 @@ const tags = (t) => {
   return { ...(team ? { team } : {}), ...(date ? { date } : {}) };
 };
 
+export function markDoc(m, me) {
+  return { ...cleanMark(m), created: new Date(m.created).toISOString(), ...owner(m, me),
+    ...(m.by === me && m.byName ? { byName: m.byName } : {}) };
+}
+
 // 航跡：和「分享給全隊」一樣先精簡到 1 萬點內，內層陣列包裝後寫入
 export function trackDoc(t, me) {
   const data = slimTracks(t.data);
@@ -213,6 +223,7 @@ export function contentsLines(backup) {
   if (!b) return [routes, '舊格式：沒有航跡、握手範圍、照片'];
   const lines = [b.contents?.routes?.status === 'partial' ? `${routes}，路線${STATUS_TEXT.partial}` : routes];
   for (const k of PARTS) {
+    if (k === 'marks' && !b.contents?.marks && !b.marks) continue;
     const c = b.contents?.[k] || (Array.isArray(b[k]) ? { status: 'included', count: b[k].length } : { status: 'omitted' });
     const n = Array.isArray(b[k]) ? b[k].length : c.count;
     if (c.status === 'included') lines.push(`${PART_LABEL[k]} ${n} 筆`);
@@ -256,7 +267,7 @@ export function readmeText({ exportedAt = new Date(), exportedBy = '', appVersio
     '',
     `注意：${PRIVACY_NOTICE}`,
     '',
-    '每個 .json 是一個案件，格式說明見 App 的 cases/schema.md；附帶的航跡、握手範圍、照片放在 _backup 欄位。',
+    '每個 .json 是一個案件，格式說明見 App 的 cases/schema.md；附帶的航跡、全隊標記、握手範圍、照片放在 _backup 欄位。',
     '還原：幹部或管理員到 App 的「設定」，按「匯出與匯入案件」（管理員是「管理成員與使用記錄」），在「匯入案件 JSON」選這個 zip（一次匯入全部）或單一個 .json。',
     '',
     `這份備份有 ${items.length} 個案件：`,

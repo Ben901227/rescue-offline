@@ -317,3 +317,17 @@ test('匯入的檔案自己帶了參與者名單：讀進來時拿掉', () => {
   const back = parseBackup(file);
   for (const k of Object.keys(ACCESS)) assert.ok(!(k in back.caseData), k);
 });
+
+test('全隊標記保留關聯 ID，還原者成為建立者，原作者只作記錄', async () => {
+  const { markDoc } = await import('../js/lib/caseBackup.js');
+  const mark = { id: 'm1', by: 'alpha@example.test', byName: '甲', name: '訓練點', type: 'mark', note: '', lat: 25, lng: 121, created: new Date().toISOString() };
+  const file = buildCaseBackup(localCase(), { marks: { status: 'included', list: [mark] } }, info);
+  const { marks } = parseBackup(file);
+  assert.deepEqual(marks, [mark]);
+  const body = markDoc(marks[0], 'beta@example.test');
+  assert.equal(body.by, 'beta@example.test');
+  assert.equal(body.origBy, mark.by);
+  assert.equal(body.byName, undefined);
+  delete file._backup.marks;
+  assert.deepEqual(parseBackup(file).marks, []);
+});

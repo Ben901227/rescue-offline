@@ -1,5 +1,5 @@
-// 哪些案件要即時同步路線、航跡、握手範圍，以及「還沒下載」和「真的沒有」的分辨。純函式，測試在 tests/liveCase.test.mjs。
-// 案件清單一律全部同步；其他案件的這三種資料，選定時才開始同步（js/cloud.js 的 listenCase）。
+// 哪些案件要即時同步路線、航跡、握手範圍、全隊標記，以及「還沒下載」和「真的沒有」的分辨。純函式，測試在 tests/liveCase.test.mjs。
+// 案件清單一律全部同步；其他案件的這四種資料，選定時才開始同步（js/cloud.js 的 listenCase）。
 import { caseStatus } from './caseSchema.js';
 
 export const LIVE_DAYS = 30;
@@ -14,9 +14,9 @@ export function isLiveCase(c, { now = Date.now(), currentId = null } = {}) {
   return Number.isNaN(at) || now - at <= LIVE_DAYS * 86400000;
 }
 
-// 本機案件的 _sync.loaded：{ routes, tracks, handshakes }，true 表示向伺服器完整讀過至少一次。
+// 本機案件的 _sync.loaded：{ routes, tracks, handshakes, marks }，true 表示向伺服器完整讀過至少一次。
 // 沒有記號（v0.0.74 以前留下的）一律當作不確定。只在這支手機的案件算完整，除非是從沒下載完的雲端案件改來的（phoneCopySync）
-export const ALL_LOADED = { routes: true, tracks: true, handshakes: true };
+export const ALL_LOADED = { routes: true, tracks: true, handshakes: true, marks: true };
 export function isLoaded(c, part) {
   if (c?._sync?.source !== 'cloud') return c?._sync?.loaded?.[part] !== false;
   return !!c._sync.loaded?.[part];
@@ -28,6 +28,7 @@ export function nextLoaded(cur, entry, { trust = true } = {}) {
   return {
     routes: !!entry.routes || had('routes'),
     tracks: !!entry.tracksOk || had('tracks'),
+    marks: !!entry.marksOk || had('marks'),
     handshakes: !!entry.handshakesOk || had('handshakes'),
   };
 }
@@ -67,7 +68,7 @@ export function freshenRoutes(c, prev) {
   return { ...c, routes: [...now, ...(c.routes || []).filter((r) => !ids.has(r.id))] };
 }
 
-const LABEL = { routes: '路線', tracks: '航跡', handshakes: '握手範圍' };
+const LABEL = { routes: '路線', tracks: '航跡', handshakes: '握手範圍', marks: '全隊標記' };
 // 還沒下載時畫面上的說明；已經讀過就回傳空字串。count：手機上目前有幾筆
 export function notLoadedText(c, part, { online = true, signedIn = true, count = 0 } = {}) {
   if (isLoaded(c, part)) return '';

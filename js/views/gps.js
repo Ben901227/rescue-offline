@@ -3,9 +3,15 @@ import { icon } from '../icons.js';
 import { wgs84ToTwd97, toDMS, parseCoordinate, distance, nearTaiwan } from '../lib/twd97.js';
 import { toGpx } from '../lib/gpx.js';
 import { subscribe, requestCompass } from '../geo.js';
-import { caseMarkers, addPoint, deletePoint, bearing, compass, fmtDist, TYPE_LABEL } from '../markers.js';
+import { localPoints, caseMarkers, addPoint, deletePoint, bearing, compass, fmtDist, TYPE_LABEL } from '../markers.js';
+
+import { db } from '../db.js';
+import { state, onChange } from '../cloud.js';
+import { mayShare, listenMarks } from '../marks.js';
+import { confirmShare } from './markForm.js';
 
 let unsub = null;
+let stopMarks, stopCloud;
 
 function reportText(c, pos) {
   const t = wgs84ToTwd97(pos.lat, pos.lng);
@@ -57,7 +63,8 @@ export async function render(el, app) {
 
   let pos = null;
   let heading = null;
-  let markers = c ? await caseMarkers(c) : [];
+  let shared = [];
+  let markers = c ? await caseMarkers(c, shared) : [];
   const $ = (id) => el.querySelector(`#${id}`);
 
   const renderDist = () => {
@@ -78,20 +85,34 @@ export async function render(el, app) {
       .join('');
   };
 
-  const renderPoints = () => {
-    const pts = markers.filter((m) => m.source === 'user');
+  let pointsVersion = 0;
+  const renderPoints = async () => {
+    const version = ++pointsVersion;
+    const pts = c ? await localPoints(c) : [];
+    if (version !== pointsVersion || !$('ptList')) return;
     $('ptCount').textContent = pts.length ? `${pts.length} 點` : '';
     $('ptList').innerHTML = pts.length
       ? pts
           .map((p) => {
             const t = wgs84ToTwd97(p.lat, p.lng);
-            return `<li><span>${esc(p.name)}<br><span class="muted small mono">${Math.round(t.x)}, ${Math.round(t.y)}</span></span>
-              <button class="btn small danger" data-del="${p.id}">刪除</button></li>`;
+            return `<li><span>${esc(p.name)}${p.exportOnly ? '（GPX 原始紀錄）' : ''}<br><span class="muted small mono">${Math.round(t.x)}, ${Math.round(t.y)}</span></span>
+              ${!p.exportOnly && mayShare(c) ? `<button class="btn small" data-share="${p.id}">分享給全隊</button>` : ''}
+              <button class="btn small danger" data-del="${p.id}">${p.exportOnly ? '刪紀錄' : '刪除'}</button></li>`;
           })
           .join('')
       : '<li class="muted">尚無打點。按「打點」記錄目前位置，或在地圖上長按新增。</li>';
   };
-  renderPoints();
+  function refreshMarks() {
+    renderPoints();
+    if (!c || c._sync?.source !== 'cloud' || !state.user || stopMarks) return;
+    stopMarks = listenMarks(c.id, async (list) => {
+      shared = list;
+      markers = await caseMarkers(c, shared);
+      if (shared === list && $('ptList')) renderDist();
+    });
+  }
+  refreshMarks();
+  stopCloud = onChange(refreshMarks);
 
   unsub = subscribe(({ pos: p, error, heading: h }) => {
     heading = h;
@@ -120,22 +141,33 @@ export async function render(el, app) {
     if (!pos || !c) return toast(c ? '尚未定位' : '請先匯入案件');
     const name = await ask('打點名稱', { value: `打點 ${fmtTime()}`, ok: '儲存' });
     if (name == null) return;
-    await addPoint({ caseId: c.id, type: 'gps', name: name || `打點 ${fmtTime()}`, lat: pos.lat, lng: pos.lng, ele: pos.alt, acc: pos.acc, time: new Date(pos.time).toISOString() });
-    markers = await caseMarkers(c);
+    await addPoint({ caseId: c.id, root: c._sync?.root || 'cases', type: 'gps', name: name || `打點 ${fmtTime()}`, lat: pos.lat, lng: pos.lng, ele: pos.alt, acc: pos.acc, time: new Date(pos.time).toISOString() });
+    markers = await caseMarkers(c, shared);
     renderPoints();
     renderDist();
     toast('已儲存在本機');
   };
   $('ptList').onclick = async (e) => {
+    if (e.target.dataset.share) {
+      const point = markers.find((m) => m.source === 'user' && m.id === Number(e.target.dataset.share));
+      if (await confirmShare(c, point)) {
+        markers = await caseMarkers(c, shared);
+        renderPoints();
+        renderDist();
+      }
+      return;
+    }
     const id = e.target.dataset.del;
-    if (!id || !(await confirmBox('刪除這個點？'))) return;
+    if (!id) return;
+    const record = await db.get('points', Number(id));
+    if (!record || !(await confirmBox(record.exportOnly ? '刪除本機 GPX 原始紀錄？不會刪除全隊標記。' : '刪除這個點？'))) return;
     await deletePoint(Number(id));
-    markers = await caseMarkers(c);
+    markers = await caseMarkers(c, shared);
     renderPoints();
     renderDist();
   };
-  $('exportBtn').onclick = () => {
-    const pts = markers.filter((m) => m.source === 'user');
+  $('exportBtn').onclick = async () => {
+    const pts = c ? await localPoints(c) : [];
     if (!pts.length) return toast('沒有可匯出的點');
     downloadFile(`${c.id}-points.gpx`, toGpx({ name: `${c.meta.name} 打點`, waypoints: pts }), 'application/gpx+xml');
   };
@@ -160,6 +192,9 @@ export async function render(el, app) {
 }
 
 export function destroy() {
+  stopMarks?.();
+  stopCloud?.();
+  stopMarks = stopCloud = null;
   unsub?.();
   unsub = null;
 }

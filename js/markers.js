@@ -5,8 +5,19 @@ export const TYPE_LABEL = { ipp: 'IPP 初始搜索計畫點', pls: 'PLS 最後�
 
 const overrideKey = (caseId) => `coords:${caseId}`;
 
+// 舊點沒有記錄模式，只顯示在正式模式，不能直接分享給練習案件。
+export async function localPoints(c) {
+  const root = c._sync?.root || 'cases';
+  return (await db.byCase('points', c.id)).filter((p) => (p.root || 'cases') === root);
+}
+
+export async function deleteLocalPoints(c) {
+  const points = await localPoints(c);
+  await Promise.all(points.map((p) => db.delete('points', p.id)));
+}
+
 // 案件內建標記 + 本機補上的座標 + 發現點 + 使用者自己加的點
-export async function caseMarkers(c) {
+export async function caseMarkers(c, marks = []) {
   const overrides = (await kv.get(overrideKey(c.id))) || {};
   const list = [];
   // 地圖標記裡有 IPP 類型的就用它；它沒座標時借用 IPP 欄位的座標，不另外畫一個
@@ -36,9 +47,11 @@ export async function caseMarkers(c) {
   for (const p of signalPoints(c)) {
     if (p.hasCoord) list.push({ key: p.key, name: p.name || '訊號點', type: 'signal', lat: p.lat, lng: p.lng, note: [p.via, p.note].filter(Boolean).join('・'), source: 'case' });
   }
-  for (const p of await db.byCase('points', c.id)) {
+  for (const p of await localPoints(c)) {
+    if (p.exportOnly) continue;
     list.push({ key: `p${p.id}`, id: p.id, name: p.name, type: p.type, lat: p.lat, lng: p.lng, note: p.note, time: p.time, ele: p.ele, acc: p.acc, source: 'user' });
   }
+  for (const m of marks) list.push({ ...m, source: 'mark', key: 'k' + m.id });
   return list;
 }
 

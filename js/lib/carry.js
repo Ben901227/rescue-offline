@@ -4,7 +4,7 @@
 
 import { omitAccess } from './caseAccess.js';
 
-const CARRY_SUBS = ['photos', 'photoFull', 'handshakes', 'tracks'];
+const CARRY_SUBS = ['photos', 'photoFull', 'handshakes', 'tracks', 'marks'];
 
 const fromBase64 = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
 

@@ -5,10 +5,10 @@ import { routeLength } from '../lib/route.js';
 import { fmtDist } from '../markers.js';
 import { state as cloud, caps } from '../cloud.js';
 import { readOnlyBanner } from './caseaccess.js';
-import { watchPhotos, PARTIAL_TEXT, personLabel, deletePhoto, photoImg, swapHtml, openLightbox, releaseUrls, pickAndUpload } from '../photos.js';
-import { trackInTeam, trackColorAt, teamDateToIso, shortDate, cleanDate } from '../lib/trackTags.js';
+import { editPhotoSheet, watchPhotos, PARTIAL_TEXT, personLabel, deletePhoto, photoImg, swapHtml, openLightbox, releaseUrls, pickAndUpload } from '../photos.js';
+import { trackInTeam, trackColors, teamDateToIso, shortDate, cleanDate } from '../lib/trackTags.js';
 import { notLoadedText } from '../lib/liveCase.js';
-import { pickTrackFiles, importTrackFiles, importMessage } from '../tracks.js';
+import { trackColorMode, pickTrackFiles, importTrackFiles, importMessage } from '../tracks.js';
 
 // 分組的航跡：地圖頁匯入的航跡標了這個隊伍（日期也對得上）就列在分組底下，點了到地圖並移到那一條。
 // 資料只有一份（本機 tracks／雲端 cases/{id}/tracks），這裡只是照隊伍挑出來顯示。
@@ -17,14 +17,14 @@ async function loadTeamTracks(el, c) {
   const boxes = [...el.querySelectorAll('[data-team-tracks]')];
   if (!boxes.length) return;
   const tracks = await db.byCase('tracks', c.id);
+  const colors = trackColors(tracks, trackColorMode());
   for (const box of boxes) {
     const team = c.teams[+box.dataset.teamTracks];
     box.innerHTML = tracks
-      .map((t, i) => ({ t, i }))
-      .filter(({ t }) => trackInTeam(t, team, c.teams))
+      .filter((t) => trackInTeam(t, team, c.teams))
       .map(
-        ({ t, i }) => `<a class="route-link team-track" href="#/map?track=${encodeURIComponent(t.id)}" aria-label="在地圖上看航跡「${esc(t.name)}」">
-          <span class="route-dot" style="background:${esc(trackColorAt(t, i))}"></span>
+        (t) => `<a class="route-link team-track" href="#/map?track=${encodeURIComponent(t.id)}" aria-label="在地圖上看航跡「${esc(t.name)}」">
+          <span class="route-dot" style="background:${esc(colors.get(t.id))}"></span>
           <span style="flex:1;min-width:0"><b>${esc(t.name)}</b>
           <br><span class="muted small">航跡${cleanDate(t.date) ? `・${shortDate(t.date)}` : ''}・${t.cloudId ? '已分享' : '只在這支手機'}</span></span>
           ${icon('map')}</a>`
@@ -47,7 +47,7 @@ function drawRoutePhotos(el, list, partial, edit) {
           (p) => `<li><button type="button" class="thumb" data-photo-view="${esc(p.id)}" aria-label="放大路線圖${p.caption ? `：${esc(p.caption)}` : ''}">${photoImg(p)}</button>
             <span style="flex:1;min-width:0">${esc(p.caption || '（沒有說明）')}
             <br><span class="muted small">${esc((p.created || '').slice(0, 10))}・${esc(personLabel(p))}</span></span>
-            ${edit ? `<button type="button" class="btn small danger" data-photo-del="${esc(p.id)}" aria-label="刪除路線圖">${icon('x')}</button>` : ''}</li>`
+            ${edit ? `<button type="button" class="btn small" data-photo-edit="${esc(p.id)}">編輯</button><button type="button" class="btn small danger" data-photo-del="${esc(p.id)}" aria-label="刪除路線圖">${icon('x')}</button>` : ''}</li>`
         )
         .join('')}</ul>`
     : `<p class="muted small">${partial ? PARTIAL_TEXT : `還沒有路線圖。${edit ? '可上傳其他 App 的航跡或規劃截圖。' : ''}`}</p>`);
@@ -180,9 +180,13 @@ export async function render(el, app) {
   stopPhotos = watchPhotos(c.id, (list, partial) => drawRoutePhotos(el, list, partial, edit));
   el.querySelector('#addRoutePhoto')?.addEventListener('click', () => pickAndUpload(c.id, 'route', { caption: '', placeholder: '例如：第一組 上午' }));
   el.querySelector('#routePhotos')?.addEventListener('click', async (e) => {
-    const b = e.target.closest('[data-photo-view],[data-photo-del]');
+    const b = e.target.closest('[data-photo-view],[data-photo-edit],[data-photo-del]');
     if (!b) return;
     if (b.dataset.photoView) return openLightbox(routePhotos.find((p) => p.id === b.dataset.photoView), routePhotos);
+    if (b.dataset.photoEdit) {
+      const p = routePhotos.find((item) => item.id === b.dataset.photoEdit);
+      return p && editPhotoSheet(c.id, p);
+    }
     const photo = routePhotos.find((p) => p.id === b.dataset.photoDel);
     if (!photo || !(await confirmBox('刪除這張路線圖？全隊都會移除。'))) return;
     try {

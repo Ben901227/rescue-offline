@@ -12,12 +12,13 @@
 
 import { GOOGLE_CLIENT_ID, FIREBASE, HELD, OWNER_EMAIL, TESTERS_ONLY } from './config.js';
 import { isTester } from './lib/site.js';
+import { localPoints, deleteLocalPoints } from './markers.js';
 import { db as local, kv } from './db.js';
 import { esc, toast, conflictBox, restoreBox } from './ui.js';
 import { validateCase } from './lib/caseSchema.js';
 import { encode, decode } from './lib/fsCodec.js';
 import { hasPhoneEdits } from './lib/carry.js';
-import { keepHidden } from './lib/trackTags.js';
+import { keepHidden, cleanTrackName, cleanTeam, cleanDate } from './lib/trackTags.js';
 import { listCarry, getCarry, dropCarry, withCarried, remember, STASH } from './carry.js';
 import { dropOldCache } from './projectSwitch.js';
 import { slimTracks, pointCount } from './lib/gpx.js';
@@ -258,7 +259,7 @@ async function clearMirror({ keepLocal = false } = {}) {
       if (shared.length) await kv.set(HIDDEN, keepHidden(await kv.get(HIDDEN), shared));
       await Promise.all([local.delete('cases', c.id), ...shared.map((t) => local.delete('tracks', t.id))]);
     } else {
-      await Promise.all([local.delete('cases', c.id), local.deleteByCase('tracks', c.id), local.deleteByCase('points', c.id)]);
+      await Promise.all([local.delete('cases', c.id), local.deleteByCase('tracks', c.id), deleteLocalPoints(c)]);
     }
     n++;
   }
@@ -295,7 +296,7 @@ async function clearCopies(mail, root) {
   if (gone.length) clears++;
   const what = { ids: [...gone, ...mirrored], root, known: all.map((c) => c.id) };
   window.dispatchEvent(new CustomEvent('drafts-revoked', { detail: what })); // 編輯頁開著的話先停下來，才不會把清掉的草稿寫回去
-  for (const id of gone) await Promise.all([local.delete('cases', id), local.deleteByCase('tracks', id), local.deleteByCase('points', id)]);
+  for (const id of gone) await Promise.all([local.delete('cases', id), local.deleteByCase('tracks', id), deleteLocalPoints(all.find((item) => item.id === id))]);
   for (const key of DRAFT_KEYS) if (draftRevoked(await kv.get(key), what)) await kv.del(key); // 編輯頁沒存完的草稿
   return gone.length;
 }
@@ -469,7 +470,11 @@ function listenRoutes(caseId) {
     },
     (err) => log.warn('同步', '握手範圍同步失敗', err.message)
   );
+  const stopMarks = onSnapshot(collection(fs, root, caseId, 'marks'), { includeMetadataChanges: true }, (snap) => {
+    if (root === listenRoot && !snap.metadata.fromCache) markLoaded(caseId, root, 'marks');
+  }, (err) => log.warn('同步', '標記同步失敗', err.message));
   routeUnsubs.set(caseId, () => {
+    stopMarks();
     unsub();
     hsUnsub();
   });
@@ -631,11 +636,14 @@ async function saveCopy(phone) {
 // 做到一半關掉 App 會重做：代號用備份裡記的那個，已經有的不再存一次
 async function releasePractice(c, id) {
   const old = c.id;
-  // 航跡和標記點沒有記是正式還是練習的：用複製的，同代號的正式案件才不會少東西。id 不帶，由資料庫重新編號
+  // 舊版沒有記模式的點只保留離線副本，不可跨模式公開。
   const body = ({ id: _id, cloudId, caseId, ...x }) => x;
   for (const store of ['tracks', 'points']) {
     const have = new Set((await local.byCase(store, id)).map((x) => JSON.stringify(body(x))));
-    for (const x of await local.byCase(store, old)) if (!have.has(JSON.stringify(body(x)))) await local.put(store, { ...body(x), caseId: id });
+    for (const x of await local.byCase(store, old)) {
+      if (store === 'points' && x.root && x.root !== PRACTICE_ROOT) continue;
+      if (!have.has(JSON.stringify(body(x)))) await local.put(store, { ...body(x), caseId: id });
+    }
   }
   for (const k of ['checklist', 'coords']) {
     const v = await kv.get(`${k}:${old}`); // 裝備清單的勾選、自己補的座標
@@ -766,7 +774,13 @@ async function sendCarried(root) {
     if (refused.has(key)) continue;
     const ref = doc(fs, r, caseId, sub, id);
     try {
-      const has = (await getDoc(ref)).exists();
+      const snap = await getDoc(ref);
+      const has = snap.exists();
+      if (!has && merge && ['marks', 'photos'].includes(sub)) {
+        if (snap.metadata.fromCache) continue;
+        await addLost({ id: caseId, name: caseCache.get(caseId)?.data?.meta?.name || caseId,
+          what: [sub === 'marks' ? '編輯標記' : '編輯照片'], why: '原資料已刪除，無法補傳修改' });
+      }
       if (remove) {
         if (has) await deleteDoc(ref);
       } else if (!has && !merge) {
@@ -1010,11 +1024,11 @@ async function dropCase(id) {
   if (what.size) onlyHere = false;
   if (mine || kept) {
     count((await local.byCase('tracks', id)).filter((t) => !t.cloudId).length, '還沒分享的航跡', '份');
-    count((await local.byCase('points', id)).length, '標記點', '個');
+    count((await localPoints({ id })).length, '標記點', '個');
   }
   const name = (mine || kept || drafts.find(([, d]) => d.base)?.[1].base)?.meta?.name || queued[0]?.[1].name || id;
   if (what.size) await addLost({ id, name, what: [...what], why: onlyHere ? OUT_LOCAL : OUT });
-  if (mine || (kept && !c)) await Promise.all([local.delete('cases', id), local.deleteByCase('tracks', id), local.deleteByCase('points', id), kv.del(`checklist:${id}`), kv.del(`coords:${id}`)]);
+  if (mine || (kept && !c)) await Promise.all([local.delete('cases', id), local.deleteByCase('tracks', id), deleteLocalPoints({ id }), kv.del(`checklist:${id}`), kv.del(`coords:${id}`)]);
   for (const p of carried) await kv.del(`carry:${p}`);
   for (const [k] of queued) await kv.del(k);
   window.dispatchEvent(new CustomEvent('drafts-revoked', { detail: revoked })); // 編輯頁開著的話先停下來，才不會把清掉的草稿寫回去
@@ -1115,7 +1129,8 @@ async function checkQueued() {
     await waitForPendingWrites(fs);
     for (const [k, q] of old) {
       if (email() !== me) return;
-      if (mineOnly('cases') && (await kv.get(k))) {
+      const checkItem = /^cases\/[^/]+\/(marks|photos)\//.test(q.check?.path || '');
+      if ((mineOnly('cases') || checkItem) && (await kv.get(k))) {
         let why = null;
         try {
           why = await notArrived(q);
@@ -1805,16 +1820,63 @@ export async function setTrackColor(t, color) {
   return r;
 }
 
-// 航跡的隊伍與日期：已分享的改雲端那份（全隊同步），只在這支手機的改本機
-export async function setTrackTags(t, { team, date }) {
+export async function resetTrackColor(t) {
+  if (t.cloudId && HELD) return { uploaded: false, reason: HELD_TRACK };
+  if (t.cloudId && !(await mayEdit(t.caseId))) return { uploaded: false, reason: VIEW_ONLY };
+  const path = [casesRoot(), t.caseId, 'tracks', t.cloudId];
+  if (t.cloudId && await getCarry(path.join('/'))) {
+    return { uploaded: false, reason: '這份航跡還沒補傳，請連線同步後再試' };
+  }
+  let previous;
+  const changed = await local.update('tracks', t.id, (current) => {
+    if (!current || current.cloudId !== t.cloudId) return;
+    previous = current.color;
+    delete current.color;
+    return current;
+  });
+  if (!changed) return { uploaded: false, reason: '航跡已變更，請重新開啟清單' };
+  if (!t.cloudId) return { uploaded: true };
+  const ref = doc(fs, ...path);
+  const write = updateDoc(ref, { color: deleteField() });
+  write.catch(() => local.update('tracks', t.id, (cur) =>
+    cur && cur.cloudId === t.cloudId && !cur.color && previous ? { ...cur, color: previous } : undefined));
+  return settle(write, '恢復航跡預設顏色', t.caseId, { path: ref.path, fields: { color: null } });
+}
+
+// 編輯時只送出實際改過的欄位，避免用舊表單蓋掉隊友剛改的資料。
+export async function updateTrackMeta(t, patch) {
   if (HELD && t.cloudId) return { uploaded: false, reason: HELD_TRACK };
   if (t.cloudId && !(await mayEdit(t.caseId))) return { uploaded: false, reason: VIEW_ONLY };
-  await local.put('tracks', { ...t, team, date });
-  if (!t.cloudId || (await carriedTrack(t, { team, date }, { merge: true }))) return { uploaded: true };
+  const fields = {};
+  for (const [key, clean] of Object.entries({ name: cleanTrackName, team: cleanTeam, date: cleanDate })) {
+    if (!(key in patch)) continue;
+    const value = clean(patch[key]);
+    if (key === 'name' && !value) return { uploaded: false, reason: '請輸入名稱' };
+    if (value !== (t[key] ?? '')) fields[key] = value;
+  }
+  if (!Object.keys(fields).length) return { uploaded: true };
+  let old;
+  const changed = await local.update('tracks', t.id, (cur) => {
+    if (!cur || cur.cloudId !== t.cloudId || cur.caseId !== t.caseId) return;
+    old = cur;
+    return { ...cur, ...fields };
+  });
+  if (!changed) return { uploaded: false, reason: '這份航跡已不存在' };
+  if (!t.cloudId || (await carriedTrack(t, fields, { merge: true }))) return { uploaded: true };
   const ref = doc(fs, casesRoot(), t.caseId, 'tracks', t.cloudId);
-  const r = await settle(setDoc(ref, { team, date }, { merge: true }), `航跡「${t.name}」隊伍與日期`, t.caseId, { path: ref.path, fields: { team, date } });
-  if (r.denied) await local.put('tracks', t);
-  return r;
+  const write = updateDoc(ref, fields).catch(async (err) => {
+    await local.update('tracks', t.id, (cur) => {
+      if (!cur || cur.cloudId !== t.cloudId || cur.caseId !== t.caseId) return;
+      for (const [key, value] of Object.entries(fields)) {
+        if (cur[key] !== value) continue;
+        if (key in old) cur[key] = old[key];
+        else delete cur[key];
+      }
+      return cur;
+    });
+    throw err;
+  });
+  return settle(write, '編輯航跡', t.caseId, { path: ref.path, fields });
 }
 
 export async function deleteTrack(t) {
@@ -1976,7 +2038,8 @@ export async function addMembers(entries, onProgress, { role = 'member', expires
 }
 
 export async function deleteCase(id, root = casesRoot()) {
-  for (const sub of ['routes', 'photoFull', 'photos', 'handshakes', 'tracks']) {
+  // 舊規則還沒有 marks 讀權時，先中止，避免其他子集合已經刪了一半。
+  for (const sub of ['marks', 'routes', 'photoFull', 'photos', 'handshakes', 'tracks']) {
     const snap = await getDocs(collection(fs, root, id, sub)).catch((e) => {
       if (sub === 'photoFull' && e.code === 'permission-denied') return { docs: [] }; // 新格式的規則還沒部署，不會有資料
       throw e;

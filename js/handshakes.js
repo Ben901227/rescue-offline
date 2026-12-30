@@ -3,7 +3,7 @@
 // 手機離線時從 Firestore 快取讀。
 // 讀 TIFF、算視域都在 handshakeWorker.js 背景執行緒做。
 import { fs, email, casesRoot, flushCarry, trackWrite, deniedText } from './cloud.js';
-import { encodeBits, decodeBits } from './lib/mask.js';
+import { assertUploadSize, encodeBits, decodeBits } from './lib/mask.js';
 import { wgs84ToTwd97, twd97ToWgs84 } from './lib/twd97.js';
 import { sortHandshakes } from './lib/handshakeOrder.js';
 import * as log from './log.js';
@@ -47,6 +47,7 @@ export function listenHandshakes(caseId, cb) {
 export async function addHandshake(caseId, { name, at = null, source, station = null, params = null, grid, bits }) {
   const id = `h${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
   const mask = await encodeBits(bits);
+  assertUploadSize(mask.byteLength);
   const data = { name, at, source, station, params, grid, mask: Bytes.fromUint8Array(mask), by: email(), created: new Date().toISOString() };
   await remember([casesRoot(), caseId, 'handshakes', id], data);
   const p = setDoc(doc(col(caseId), id), data);

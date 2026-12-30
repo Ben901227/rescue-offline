@@ -52,3 +52,8 @@ export function importMessage(res) {
   if (res.failed.length) parts.push(res.files === 1 ? `匯入失敗：${res.failed[0].split('：').slice(1).join('：')}` : `${res.failed.length} 個失敗（${res.failed.join('；')}）`);
   return { text: parts.join('；'), ms: res.failed.length || res.notShared.length ? 5000 : 2500 };
 }
+
+export function trackColorMode() {
+  try { return localStorage.getItem('trackColorMode') === 'file' ? 'file' : 'day'; }
+  catch { return 'day'; }
+}

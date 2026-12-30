@@ -4,14 +4,14 @@ import { viewshed, VIEWSHED_DEFAULTS } from '../js/lib/viewshed.js';
 
 const at = (v, w, x, y) => v[y * w + x];
 
-test('預設參數：觀測者 1 m、目標 1 m、30 km', () => {
-  assert.deepEqual(VIEWSHED_DEFAULTS, { observerHeight: 1, targetHeight: 1, maxDistance: 30000 });
+test('預設參數：觀測者 15 m、目標 1 m、40 km', () => {
+  assert.deepEqual(VIEWSHED_DEFAULTS, { observerHeight: 15, targetHeight: 1, maxDistance: 40000 });
 });
 
 test('平地：近處看得到，地球曲率讓遠處看不到', () => {
   // 觀測者與目標都高 1 m，考慮曲率與折射後視距約 7.7 km
   const w = 1001;
-  const v = viewshed(new Float32Array(w * w), w, w, 500, 500);
+  const v = viewshed(new Float32Array(w * w), w, w, 500, 500, { observerHeight: 1 });
   assert.equal(v.length, w * w);
   assert.equal(at(v, w, 500, 500), 1);
   assert.equal(at(v, w, 750, 500), 1); // 5 km
@@ -70,4 +70,10 @@ test('nodata（NaN 或指定值）不擋視線、本身看不到，也不會讓�
     for (let y = 0; y < w; y++) for (let x = 131; x < w; x++) behind += at(v, w, x, y);
     assert.equal(behind, 0, `bad=${bad}`);
   }
+});
+
+test('進階參數有任一項不同就提示', async () => {
+  const { isDefaultParams } = await import('../js/lib/viewshed.js');
+  assert.ok(isDefaultParams(VIEWSHED_DEFAULTS));
+  for (const key of Object.keys(VIEWSHED_DEFAULTS)) assert.equal(isDefaultParams({ ...VIEWSHED_DEFAULTS, [key]: 2 }), false);
 });
