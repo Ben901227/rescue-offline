@@ -6,6 +6,7 @@ import { toGpx, mergeTracks } from '../lib/gpx.js';
 import { routeLength, ROUTE_COLORS, applyRouteChange } from '../lib/route.js';
 import { validateCase, caseStatus } from '../lib/caseSchema.js';
 import { saveAndUpload, caps, shareTrack, deleteTrack, setTrackColor, setTrackTags, email, isStaff, state as cloud, onChange as onCloudChange } from '../cloud.js';
+import { saveBtn, saveNote, audience } from '../saveStatus.js';
 import { watchPhotos, personLabel, photoImg, sensLabel, openLightbox, releaseUrls, pickAndUpload } from '../photos.js';
 import * as log from '../log.js';
 import { subscribe } from '../geo.js';
@@ -558,8 +559,8 @@ export async function render(el, app) {
         <datalist id="rtTeams">${teams.map((t) => `<option value="${esc(t)}">`).join('')}</datalist></div>
       <fieldset class="fld swatches"><legend>顏色</legend>${ROUTE_COLORS.map((col, i) => `<label><input type="radio" name="rtColor" value="${col}" ${col === color ? 'checked' : ''}><span style="background:${col}"></span><span class="sr-only">顏色 ${i + 1}</span></label>`).join('')}</fieldset>
       <div class="fld"><label for="rtNote">備註</label><textarea id="rtNote" rows="2" placeholder="搜索重點、注意事項">${esc(base?.note || '')}</textarea></div>
-      <div class="btn-row" style="margin-top:12px"><button class="btn primary" id="rtSave">${icon('cloud')}儲存並上傳</button></div>
-      <p class="muted small" style="margin-top:6px">離線時先存在手機，連線後同步會自動上傳給全隊。</p>`);
+      <div class="btn-row" style="margin-top:12px">${saveBtn('rtSave', c)}</div>
+      ${saveNote('margin-top:6px', c)}`);
     s.querySelector('#rtSave').onclick = async () => {
       const route = {
         id: drawing.id || `r${Date.now().toString(36)}`,
@@ -1074,7 +1075,7 @@ export async function render(el, app) {
         toast(e.code === 'permission-denied' ? '修改失敗：沒有權限，請確認帳號在成員名單內' : `修改失敗：${e.message}`, 5000);
       });
       closeSheet();
-      toast(HELD ? '已存在手機，切換雲端並登入後上傳' : navigator.onLine ? '已儲存，全隊會自動收到' : '目前離線，已存在手機，連線後會自動上傳', navigator.onLine && !HELD ? 2400 : 5000);
+      toast(HELD ? '已存在手機，切換雲端並登入後上傳' : navigator.onLine ? `已儲存，${audience()}會自動收到` : '目前離線，已存在手機，連線後會自動上傳', navigator.onLine && !HELD ? 2400 : 5000);
     };
   }
 
@@ -1092,7 +1093,7 @@ export async function render(el, app) {
       return false;
     }
     closeSheet();
-    toast(online ? '已上傳，全隊會自動收到' : HELD ? '已存在手機，切換雲端並登入後上傳' : '目前離線，已存在手機，連線後會自動上傳', online ? 2400 : 5000);
+    toast(online ? `已上傳，${audience()}會自動收到` : HELD ? '已存在手機，切換雲端並登入後上傳' : '目前離線，已存在手機，連線後會自動上傳', online ? 2400 : 5000);
     return true;
   }
 
@@ -1227,6 +1228,11 @@ export async function render(el, app) {
       toast('已清除離線圖磚');
     };
   };
+  // 從「離線準備」清單過來：直接打開下載視窗。只處理這一次，重新整理時不會又跳出來
+  if (q.download) {
+    history.replaceState(null, '', '#/map');
+    el.querySelector('#dlBtn').click();
+  }
 }
 
 export function destroy() {

@@ -2,10 +2,58 @@ import { esc, copyText, shareText, toast, downloadFile, fmtTime, ask, confirmBox
 import { icon } from '../icons.js';
 import { wgs84ToTwd97, toDMS, parseCoordinate, distance, nearTaiwan } from '../lib/twd97.js';
 import { toGpx } from '../lib/gpx.js';
-import { subscribe, requestCompass } from '../geo.js';
+import { subscribe, requestCompass, retry } from '../geo.js';
+import { db } from '../db.js';
+import { email } from '../cloud.js';
+import { distanceWait } from '../lib/statusWords.js';
 import { caseMarkers, addPoint, deletePoint, bearing, compass, fmtDist, TYPE_LABEL } from '../markers.js';
 
 let unsub = null;
+
+// 還沒選案件就按「打點」：先記住那一刻的位置，選好案件後回到這頁，讓使用者看過座標、時間和案件再存。
+// 存在 sessionStorage：登入會整頁跳到 Google 再回來，位置要還在；關掉 App 就沒了
+const WAIT_KEY = 'waitingMark';
+let waiting = null;
+try {
+  const p = JSON.parse(sessionStorage.getItem(WAIT_KEY) || 'null');
+  if ([p?.lat, p?.lng, p?.acc, p?.time].every(Number.isFinite)) waiting = p;
+} catch {
+  /* 讀不到就當作沒有 */
+}
+function setWaiting(p) {
+  waiting = p;
+  try {
+    if (p) sessionStorage.setItem(WAIT_KEY, JSON.stringify(p));
+    else sessionStorage.removeItem(WAIT_KEY);
+  } catch {
+    /* 存不了就只留在記憶體 */
+  }
+}
+export const waitingMark = () => waiting;
+// 記住的位置跟著帳號：沒登入時記的，登入後還在；換成別的帳號或按了登出就清掉
+export function claimWaiting() {
+  const who = email();
+  if (!waiting || !who || waiting.by === who) return;
+  setWaiting(waiting.by ? null : { ...waiting, by: who });
+}
+window.addEventListener('cloud-signout', () => setWaiting(null));
+const twdText = (p) => {
+  const t = wgs84ToTwd97(p.lat, p.lng);
+  return `${Math.round(t.x)}, ${Math.round(t.y)}`;
+};
+const waitingText = (p) => `<p class="mono">TWD97 ${twdText(p)}</p><p class="small">${fmtTime(new Date(p.time))}・精度 ±${Math.round(p.acc)} m</p>`;
+
+// 案件目錄最上面：說明正在幫哪個位置選案件，也可以取消
+export function drawWaitingMark(box) {
+  box.hidden = !waiting;
+  box.className = 'card accent';
+  if (!waiting) return box.replaceChildren();
+  box.innerHTML = `<h2>選一個案件來存這個位置</h2>${waitingText(waiting)}<div class="btn-row" style="margin-top:10px"><button type="button" class="btn small" data-drop>不存了</button></div>`;
+  box.querySelector('[data-drop]').onclick = () => {
+    setWaiting(null);
+    drawWaitingMark(box);
+  };
+}
 
 function reportText(c, pos) {
   const t = wgs84ToTwd97(pos.lat, pos.lng);
@@ -39,9 +87,11 @@ export async function render(el, app) {
         <button class="btn" id="shareBtn" disabled>分享</button>
         <button class="btn" id="markBtn" disabled>打點</button>
       </div>
+      ${c ? '' : '<p class="small">先<a href="#/list">選擇案件</a>才能打點。直接按「打點」，會先記住位置，選好案件再存。</p>'}
+      <section class="card accent" id="waitMark" hidden></section>
       <section class="card">
         <h2>到各標記的距離 <button class="btn small" id="compassBtn" style="margin-left:auto">開啟羅盤</button></h2>
-        <ul class="dist-list" id="distList"><li class="muted">等待定位…</li></ul>
+        <ul class="dist-list" id="distList"><li class="muted" role="status">等待定位…</li></ul>
       </section>
       <section class="card">
         <h2>座標換算</h2>
@@ -57,12 +107,19 @@ export async function render(el, app) {
 
   let pos = null;
   let heading = null;
+  let geo = {};
+  let retried = false;
   let markers = c ? await caseMarkers(c) : [];
   const $ = (id) => el.querySelector(`#${id}`);
 
   const renderDist = () => {
     const targets = markers.filter((m) => m.lat != null && m.type !== 'gps');
-    if (!pos) return;
+    const wait = distanceWait({ hasPos: !!pos, denied: geo.denied, error: geo.error, hasCase: !!c });
+    if (wait) {
+      const li = $('distList').querySelector('[role=status]');
+      if (li?.textContent !== wait) $('distList').innerHTML = `<li class="muted" role="status">${esc(wait)}</li>`;
+      return;
+    }
     if (!targets.length) {
       $('distList').innerHTML = '<li class="muted">此案件尚無有座標的標記</li>';
       return;
@@ -93,13 +150,44 @@ export async function render(el, app) {
   };
   renderPoints();
 
-  unsub = subscribe(({ pos: p, error, heading: h }) => {
+  const drawWait = () => {
+    const box = $('waitMark');
+    box.hidden = !waiting;
+    if (!waiting) return box.replaceChildren();
+    box.innerHTML = `<h2>剛才的位置還沒存</h2>${waitingText(waiting)}
+      <div class="btn-row" style="margin-top:10px">${c ? `<button type="button" class="btn primary" data-keep>存到「${esc(c.meta.name)}」</button>` : '<a class="btn primary" href="#/list">選擇案件</a>'}<button type="button" class="btn" data-drop>不存了</button></div>`;
+    box.querySelector('[data-drop]').onclick = () => {
+      setWaiting(null);
+      drawWait();
+    };
+    box.querySelector('[data-keep]')?.addEventListener('click', async () => {
+      if (!(await saveMark(waiting))) return;
+      setWaiting(null);
+      drawWait();
+    });
+  };
+  drawWait();
+
+  unsub = subscribe(({ pos: p, error, denied, heading: h }) => {
     heading = h;
-    if (error && !p) {
-      $('posWait').textContent = error;
+    geo = { error, denied };
+    if (!p) {
+      // 羅盤轉動也會通知，內容沒變就不重寫，免得按鈕按到一半被換掉
+      const now = error || '';
+      if ($('posWait').dataset.shown !== now || retried) {
+        $('posWait').dataset.shown = now;
+        $('posWait').innerHTML = error ? `${esc(error)}<br><button type="button" class="btn small" id="geoRetry" style="margin-top:8px">重新定位</button>` : '等待定位…';
+        if (error)
+          $('geoRetry').onclick = () => {
+            retried = true;
+            retry();
+          };
+      }
+      if (denied && retried) toast('還是沒有定位權限，請先到手機或瀏覽器的設定開啟', 5000);
+      if (error) retried = false;
+      renderDist();
       return;
     }
-    if (!p) return;
     pos = p;
     const t = wgs84ToTwd97(p.lat, p.lng);
     $('posWait').classList.add('hidden');
@@ -117,15 +205,28 @@ export async function render(el, app) {
   $('copyBtn').onclick = () => pos && copyText(reportText(c, pos));
   $('shareBtn').onclick = () => pos && shareText(reportText(c, pos));
   $('markBtn').onclick = async () => {
-    if (!pos || !c) return toast(c ? '尚未定位' : '請先匯入案件');
-    const name = await ask('打點名稱', { value: `打點 ${fmtTime()}`, ok: '儲存' });
-    if (name == null) return;
-    await addPoint({ caseId: c.id, type: 'gps', name: name || `打點 ${fmtTime()}`, lat: pos.lat, lng: pos.lng, ele: pos.alt, acc: pos.acc, time: new Date(pos.time).toISOString() });
+    if (!pos) return toast('尚未定位');
+    if (c) return saveMark(pos);
+    setWaiting({ ...pos, by: email() });
+    location.hash = '#/list';
+  };
+  // 回傳有沒有存
+  async function saveMark(p) {
+    const auto = `打點 ${fmtTime(new Date(p.time))}`;
+    const name = await ask('打點名稱', { value: auto, ok: '儲存' });
+    if (name == null) return false;
+    // 停在這一頁時案件可能已經從手機移除：存進去也看不到，留著位置請他重選
+    if (!(await db.get('cases', c.id))) {
+      toast('這個案件已不在這支手機，請重新選擇案件', 5000);
+      return false;
+    }
+    await addPoint({ caseId: c.id, type: 'gps', name: name || auto, lat: p.lat, lng: p.lng, ele: p.alt, acc: p.acc, time: new Date(p.time).toISOString() });
     markers = await caseMarkers(c);
     renderPoints();
     renderDist();
-    toast('已儲存在本機');
-  };
+    toast(`已存到「${c.meta.name}」，只在這支手機`);
+    return true;
+  }
   $('ptList').onclick = async (e) => {
     const id = e.target.dataset.del;
     if (!id || !(await confirmBox('刪除這個點？'))) return;

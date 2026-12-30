@@ -15,6 +15,9 @@ import { KEY_POINTS } from '../lib/mapLabels.js';
 import { saveAndUpload, caps, canCreate, email, isStaff, inPractice, state as cloud } from '../cloud.js';
 import { isClosed } from '../lib/caseAccess.js';
 import { readOnlyBanner } from './caseaccess.js';
+import { todayTW } from '../lib/roster.js';
+import { saveBtn, saveNote } from '../saveStatus.js';
+import { waitingMark } from './gps.js';
 import { copyRate } from '../attendance.js';
 import * as log from '../log.js';
 import { watchPhotos, PARTIAL_TEXT, personLabel, deletePhoto, setSensitive, photoImg, swapHtml, sensLabel, openLightbox, releaseUrls, pickAndUpload } from '../photos.js';
@@ -181,13 +184,13 @@ export function partName(path) {
 }
 
 function blankCase(template) {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayTW();
   return { ...structuredClone(template), id: '', meta: { ...template.meta, name: '', reportDate: today, updated: today } };
 }
 
 // 案件代號由程式產生：通報日期＋4 碼亂數，例如 2026-10-11-k3x9
 async function generateId(reportDate) {
-  const day = /^\d{4}-\d{2}-\d{2}$/.test(reportDate || '') ? reportDate : new Date().toISOString().slice(0, 10);
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(reportDate || '') ? reportDate : todayTW();
   for (;;) {
     const id = `${day}-${Math.random().toString(36).slice(2, 6).padEnd(4, '0')}`;
     if (!(await db.get('cases', id))) return id;
@@ -418,7 +421,7 @@ export async function render(el, app) {
   let warned = false;
   const storeDrafts = () => kv.setAll(draftSlots(mine, kept)).catch((e) => {
     log.warn('草稿', '存不進手機', e.message);
-    if (!warned) toast('草稿存不進手機，可能是空間不足。離開這頁前請先按「儲存並上傳」', 6000);
+    if (!warned) toast('草稿存不進手機，可能是空間不足。離開這頁前請先按最下面的儲存', 6000);
     warned = true;
   });
   const saveDraft = () => {
@@ -498,9 +501,10 @@ export async function render(el, app) {
           <ul class="photo-admin" id="photoList"><li class="muted small">讀取中…</li></ul>
         </section>` : ''}
         <div class="btn-row editor-actions">
-          <button class="btn primary" id="saveCase">${icon('cloud')}儲存並上傳</button>
+          ${saveBtn('saveCase', original)}
         </div>
-        <p class="muted small" style="text-align:center">儲存後會同時上傳到雲端，全隊會自動收到更新。<br>輸入內容會自動保存為草稿，離開頁面也不會遺失。</p>
+        ${saveNote('text-align:center', original)}
+        <p class="muted small" style="text-align:center">輸入內容會自動保存為草稿，離開頁面也不會遺失。</p>
       </div>`;
     for (const t of coordInputs()) {
       if (badText(t) == null) continue;
@@ -749,7 +753,7 @@ export async function render(el, app) {
         return;
       }
       const out = toSave(draft);
-      out.meta.updated = new Date().toISOString().slice(0, 10);
+      out.meta.updated = todayTW();
       const errors = validateCase({ ...out, id: original ? out.id : 'pending' });
       if (errors.length) {
         openSections.add(0);
@@ -784,7 +788,7 @@ export async function render(el, app) {
       await app.select(out.id);
       toast(r.uploaded ? '已儲存並上傳' : r.reason, r.uploaded ? 2400 : 6000);
       if (backTo) location.hash = `#/summary?at=${encodeURIComponent(backTo)}`;
-      else app.go('summary');
+      else app.go(waitingMark() ? 'gps' : 'summary');
     }
   });
 

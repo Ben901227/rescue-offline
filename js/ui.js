@@ -21,10 +21,13 @@ export const linkify = (v) =>
 export const nl2br = (v) => linkify(v).replace(/\n/g, '<br>');
 
 let toastTimer;
-export function toast(msg, ms = 2400) {
+// top：放在右上角的 ? 下面，不擋底部的按鈕；換頁就收起來
+export function toast(msg, ms = 2400, { top = false } = {}) {
   const el = document.getElementById('toast');
   el.textContent = msg;
+  el.className = top ? 'toast top' : 'toast';
   el.hidden = false;
+  if (top) window.addEventListener('hashchange', () => el.className === 'toast top' && (el.hidden = true), { once: true });
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => (el.hidden = true), ms);
 }

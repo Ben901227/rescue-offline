@@ -3,9 +3,12 @@
 import { esc, sheet, closeSheet, toast, ask, confirmBox } from '../ui.js';
 import { icon } from '../icons.js';
 import { db, kv } from '../db.js';
-import { caseStatus, foundDays } from '../lib/caseSchema.js';
+import { caseStatus, foundDays, searchDay } from '../lib/caseSchema.js';
 import { isLoaded } from '../lib/liveCase.js';
-import { isAdmin, isStaff, deleteCase, saveAndUpload, caps, canCreate, inPractice, lostCardHtml, bindLostCard, state as cloud, shutOut } from '../cloud.js';
+import { todayTW } from '../lib/roster.js';
+import { uploadLocal } from '../saveStatus.js';
+import { waitingMark, drawWaitingMark } from './gps.js';
+import { isAdmin, isStaff, deleteCase, caps, canCreate, inPractice, lostCardHtml, bindLostCard, state as cloud, shutOut } from '../cloud.js';
 import { hasPeople } from '../lib/caseAccess.js';
 import { hasHistory, historyHref } from './history.js';
 import { showAccess, accessHref } from './caseaccess.js';
@@ -25,11 +28,6 @@ let noPeople = false; // 幹部：只列還沒設定參與者的正式案件
 const lacksPeople = (c) => c._sync?.source === 'cloud' && !hasPeople(c);
 const PAGE = 20; // 一次顯示的案件數，其餘按「顯示更多」
 let limit = PAGE;
-
-function daysSince(dateStr) {
-  const d = new Date(`${dateStr}T00:00:00`);
-  return Number.isNaN(+d) ? null : Math.floor((Date.now() - d) / 86400000) + 1;
-}
 
 const matches = (c) => {
   const s = caseStatus(c);
@@ -54,7 +52,7 @@ function setCover(box, p) {
 
 function cardHtml(c, current) {
   const s = caseStatus(c);
-  const days = s === '搜索中' && c.meta.reportDate ? daysSince(c.meta.reportDate) : null;
+  const days = s === '搜索中' && c.meta.reportDate ? searchDay(c.meta.reportDate, todayTW()) : null;
   return `<article class="card dir-card ${current ? 'current' : ''}">
     <button type="button" class="dir-main" data-open="${esc(c.id)}" aria-label="打開「${esc(c.meta.name)}」">
       <span class="dir-photo" data-photo-for="${esc(c.id)}">${NO_COVER}</span>
@@ -77,6 +75,7 @@ export async function render(el, app) {
   root.innerHTML = `
     <h1 style="font-size:1.3rem">案件目錄</h1>
     ${lostCardHtml()}
+    <section id="waitMark" hidden></section>
     <section data-stuck hidden aria-label="還沒存進去的出勤"></section>
     <section class="stack" data-callouts hidden aria-label="召集"></section>
     <input type="search" id="dirSearch" placeholder="搜尋案件名稱、地點、失聯者" value="${esc(keyword)}" aria-label="搜尋案件">
@@ -87,6 +86,7 @@ export async function render(el, app) {
     <div class="btn-row">${canCreate() ? `<a class="btn" href="#/edit">${icon('plus', { size: 18 })}新增案件</a>` : ''}<a class="btn" href="#/cases">${icon('cloud', { size: 18 })}同步與登入</a></div>`;
 
   bindLostCard(root);
+  drawWaitingMark(root.querySelector('#waitMark'));
   showStuck(root, app);
   showCallouts(root, app.cases);
   const list = root.querySelector('#dirList');
@@ -160,7 +160,7 @@ export async function render(el, app) {
     if (!t) return;
     if (t.dataset.open) {
       await app.select(t.dataset.open);
-      return app.go('summary');
+      return app.go(waitingMark() && !shutOut(app.current) ? 'gps' : 'summary'); // 從定位頁來選案件的，回去確認要存的位置
     }
     const c = app.cases.find((x) => x.id === t.dataset.more);
     const can = caps(c);
@@ -177,10 +177,8 @@ export async function render(el, app) {
         ${c._sync?.source === 'cloud' ? (isAdmin() ? '<button class="btn danger" style="width:100%" id="delCloud">從雲端刪除（全隊都會移除）</button>' : '') : '<button class="btn danger" style="width:100%" id="del">從這支手機刪除</button>'}
       </div>`);
     s.querySelector('#up')?.addEventListener('click', async () => {
-      if (!isLoaded(c, 'routes') && !(await confirmBox(`「${c.meta.name}」的路線可能不完整：當時還沒從雲端下載完。上傳後全隊會以為這就是全部，確定要上傳？`))) return;
-      const r = await saveAndUpload({ ...(await db.get('cases', c.id)), _sync: undefined });
+      await uploadLocal(c);
       closeSheet();
-      toast(r.uploaded ? '已上傳到雲端' : r.reason, 5000);
       await app.reload();
       draw();
     });

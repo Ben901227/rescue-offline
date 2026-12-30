@@ -1419,7 +1419,7 @@ export async function saveAndUpload(c, routeChange, { base, norm, ask = conflict
   const onPhone = { ...mine, _sync: prev._sync, _localEdit: true, ...(fromCloud ? { _base: prev._localEdit ? prev._base : stripLocal(prev) } : {}) };
   if (!state.user) {
     if (!(await keep(onPhone))) return cut();
-    return { uploaded: false, reason: '尚未登入，只存在這支手機。登入後請重新儲存' };
+    return { uploaded: false, reason: fromCloud ? '尚未登入，只存在這支手機。登入後請重新儲存' : '尚未登入，只存在這支手機。登入後可以從摘要上傳' };
   }
   // 角色還沒讀到前不知道該寫正式還是練習資料，先只存手機
   if (!state.role) {

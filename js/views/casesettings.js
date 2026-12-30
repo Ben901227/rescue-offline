@@ -5,6 +5,7 @@ import { icon } from '../icons.js';
 import { db } from '../db.js';
 import { validateCase } from '../lib/caseSchema.js';
 import { saveAndUpload, caps } from '../cloud.js';
+import { saveBtn, saveNote } from '../saveStatus.js';
 import { showAccess, accessHref, readOnlyBanner } from './caseaccess.js';
 import { showAttendance, attendanceHref } from './attendance.js';
 import { canUseLine, linechatHref } from './linechat.js';
@@ -94,7 +95,8 @@ export async function render(el, app) {
           <input type="text" id="ringIn" value="${esc(ringsOf(c).join(', '))}" placeholder="例如：1.6, 3" aria-label="距離圈半徑（公里）">
           <span class="muted">km</span>
         </div>
-        <div class="btn-row" style="margin-top:10px"><button class="btn primary" id="saveRings">${icon('cloud')}儲存並上傳</button></div>
+        <div class="btn-row" style="margin-top:10px">${saveBtn('saveRings', c)}</div>
+        ${saveNote('margin-top:6px', c)}
       </section>
       <section class="card" id="clCard"></section>
       <div class="btn-row"><a class="btn" href="#/list">切換案件</a><a class="btn" href="#/settings">${icon('settings')}一般設定</a></div>
@@ -142,7 +144,7 @@ export async function render(el, app) {
   const draw = () => {
     card.innerHTML = `
       <h2>裝備清單：${esc(c.meta.name)}</h2>
-      <p class="muted small">依案件調整裝備清單，儲存後會同時上傳到雲端，全隊會自動收到。</p>
+      <p class="muted small">依案件調整裝備清單。</p>
       <div class="btn-row" style="margin-top:10px">
         <select id="copyFrom" style="flex:1">
           <option value="">從範本或其他案件複製…</option>
@@ -177,8 +179,9 @@ export async function render(el, app) {
       </div>
       <button class="btn" data-act="gadd" style="width:100%;margin-top:12px">${icon('plus', { size: 18 })}新增分類</button>
       <div class="btn-row" style="margin-top:14px">
-        <button class="btn primary" id="saveCl">${icon('cloud')}儲存並上傳</button>
-      </div>`;
+        ${saveBtn('saveCl', c)}
+      </div>
+      ${saveNote('margin-top:6px', c)}`;
   };
   draw();
 

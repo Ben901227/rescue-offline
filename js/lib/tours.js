@@ -119,7 +119,7 @@ export const TOURS = [
       { page: 'map', el: '#routeBtn', title: '開始畫路線', text: '按右邊<b>最上面</b>這顆（像一條彎曲的線），就可以開始畫。<b>沒有訊號也可以畫。</b>', side: 'left' },
       { open: 'route', el: '#routeBar', title: '一點一點按地圖', text: '沿著要走的路，在地圖上<b>一點一點按</b>。這裡會顯示路線的總長度。', side: 'bottom' },
       { el: '#routeUndo', title: '按錯了？', text: '按這顆可以收回上一個點。', side: 'bottom' },
-      { el: '#routeDone', title: '畫好按「完成」', text: '按「完成」後填路線名稱、選負責的隊伍和顏色，再按<b>儲存並上傳</b>，全隊就會收到。沒訊號時會先存在手機，有網路再自動傳出去。', side: 'bottom' },
+      { el: '#routeDone', title: '畫好按「完成」', text: '按「完成」後填路線名稱、選負責的隊伍和顏色，再按<b>儲存並上傳</b>，看得到這個案件的人就會收到。沒訊號時會先存在手機，有網路再自動傳出去。', side: 'bottom' },
       { el: '#routeCancel', title: '不畫了', text: '按「取消」就會離開畫路線。導覽結束時也會自動幫你取消，不會留下畫到一半的路線。', side: 'bottom' },
     ],
   },
@@ -151,7 +151,7 @@ export const TOURS = [
       { page: 'list', el: '#dirSearch', title: '案件目錄', text: '所有案件都在這裡，可以搜尋、篩選。點一下就切換到那個案件。', side: 'bottom' },
       { el: '.dir-more', title: '修改案件', text: '按案件右邊的 <b>⋯</b>，選「編輯案件資料」就能修改。也可以在「摘要」頁最下面按「編輯案件資料」。', side: 'left' },
       { el: 'a[href="#/edit"]', title: '新增案件', text: '按這裡新增案件（改成只有參與的人看得到之後，只有幹部能新增）。<b>只有「案件短名」一定要填</b>，其他知道多少填多少；每一區點標題可以打開或收起來。', side: 'top' },
-      { title: '填好按「儲存並上傳」', text: '編輯頁最下面按<b>儲存並上傳</b>，全隊會自動收到。填到一半離開也沒關係，App 會自動保存草稿。' },
+      { title: '填好按「儲存並上傳」', text: '編輯頁最下面按<b>儲存並上傳</b>，看得到這個案件的人會自動收到。填到一半離開也沒關係，App 會自動保存草稿。' },
     ],
   },
   {
@@ -435,7 +435,7 @@ export function blockedReason(tour, { hasCase = false, signedIn = false, role = 
     if (n === 'staff' && !['admin', 'staff'].includes(role)) return '這一段只有幹部和管理員用得到。';
     if (n === 'admin' && !signedIn) return '這一段只有管理員用得到，要先用管理員的 Google 帳號登入。';
     if (n === 'admin' && role !== 'admin') return '這一段只有管理員用得到。';
-    if (n === 'case' && !hasCase) return '要先選一個案件（在「案件」頁點一下案件），再開始這段導覽。';
+    if (n === 'case' && !hasCase) return '要先選一個案件，再開始這段導覽。請在「案件」頁點一下案件；還沒有案件的話，先登入。';
     if (n === 'signedIn' && !signedIn) return '要先用 Google 登入，才有練習模式。請到「案件」頁的「同步與登入」登入。';
     if (n === 'rescuer' && !signedIn) return '要先用 Google 登入，才能用這一段。請到「案件」頁的「同步與登入」登入。';
     if (n === 'rescuer' && (!role || role === 'trainee')) return '這一段只有搜救員用得到。';

@@ -6,6 +6,11 @@
 export const PROD_HOST = 'eastern-rescue.github.io';
 export const TEST_HOST = 'ben901227.github.io';
 export const PROD_URL = `https://${PROD_HOST}/rescue-offline/`;
+// 擋頁「前往新網址」：從教學的導覽按鈕進來的，把那段導覽一起帶過去。只帶認得的格式
+export function prodLink(search, hash) {
+  const tour = new URLSearchParams(search).get('tour');
+  return /^[a-z-]+$/.test(tour || '') && /^#\/[a-z]+$/.test(hash) ? `${PROD_URL}?tour=${tour}${hash}` : PROD_URL;
+}
 export const PROD_PROJECT = 'eastern-rescue';
 export const LEGACY_PROJECT = 'escue-offline-test';
 

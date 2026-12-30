@@ -82,6 +82,13 @@ function dayNumber(v) {
   return t.getUTCMonth() === m - 1 && t.getUTCDate() === d ? t.getTime() / 86400000 : null;
 }
 
+// 搜索第幾天：通報當天是第 1 天。today 用台灣日期（todayTW）。沒填、看不懂或還沒到，回傳 null
+export function searchDay(reportDate, today) {
+  const from = dayNumber(reportDate);
+  const to = dayNumber(today);
+  return from == null || to == null || to < from ? null : to - from + 1;
+}
+
 // 尋獲天數：從失蹤日期算到發現時間（當天是第 1 天，和「搜索第 N 天」同一種算法）。
 // 沒填失蹤日期改用通報日期，並寫明是「通報後」。還在搜索或算不出來回傳空字串。
 export function foundDays(c) {
