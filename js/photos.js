@@ -7,10 +7,11 @@ export { personLabel };
 import { esc, pickFiles, toast, sheet, closeSheet } from './ui.js';
 import { icon } from './icons.js';
 import * as log from './log.js';
+import { db, kv } from './db.js';
 import { remember, withCarried, getCarry } from './carry.js';
 import { HELD, SPLIT_PHOTOS } from './config.js';
 import { createPhotoStore, createPhotoFeed, createCoverCache, toParts, isSplit } from './lib/photoStore.js';
-import { collection, doc, getDoc, getDocFromCache, getDocs, setDoc, updateDoc, deleteField, deleteDoc, writeBatch, onSnapshot, query, where, orderBy, Bytes } from '../vendor/firebase/firebase.js';
+import { collection, doc, getDoc, getDocFromCache, getDocs, getDocsFromServer, setDoc, updateDoc, deleteField, deleteDoc, writeBatch, onSnapshot, query, where, orderBy, Bytes } from '../vendor/firebase/firebase.js';
 
 import { KIND_LABEL, uploadForm, coordField, bindCoord, readCoord, onDismiss } from './views/photoForm.js';
 import { itemWrite, checkContext, writeContext } from './itemWrite.js';
@@ -132,14 +133,50 @@ async function addCarried(root, caseId, list) {
 
 // 離線一定要看得到的原圖：失聯者照片與路線圖（敏感照片除外）在背景先存好。舊格式的原圖已經跟著清單進來，不用另外存
 const saved = new Set();
-async function saveForOffline(root, caseId, list) {
+async function saveForOffline(root, caseId, list, owner = email()) {
+  let complete = true;
   for (const p of list) {
     const key = `${root}/${caseId}/${p.id}`;
-    if (!isSplit(p) || p.sensitive || !['subject', 'route'].includes(p.kind) || saved.has(key) || !navigator.onLine) continue;
-    saved.add(key);
-    if (!(await photoStore.full(root, caseId, p))) saved.delete(key);
+    if (!isSplit(p) || p.sensitive || !['subject', 'route'].includes(p.kind) || saved.has(key)) continue;
+    if (!navigator.onLine || owner !== email() || root !== casesRoot()) return false;
+    // 同時開啟照片時由 photoStore.full 共用下載，只有成功的才算存好。
+    if (await photoStore.full(root, caseId, p)) saved.add(key);
+    else complete = false;
   }
+  return complete;
 }
+
+// 離線快取清掉之後（cloud.js 的 cleanCache），把自己案件的照片重新抓回來，不用一個一個打開。沒抓完的留著，下次同步再抓
+let fetching = false;
+window.addEventListener('cloud-synced', async () => {
+  if (fetching || casesRoot() !== 'cases') return;
+  fetching = true;
+  const me = email();
+  const active = () => me && me === email() && casesRoot() === 'cases' && navigator.onLine;
+  try {
+    const ids = await kv.get('photosAgain');
+    if (!ids?.length) return;
+    saved.clear();
+    for (const id of ids) {
+      if (!active()) return;
+      const c = await db.get('cases', id);
+      if (c?._sync?.source === 'cloud' && (c._sync.root || 'cases') === 'cases') {
+        const snap = await getDocsFromServer(col('cases', id));
+        if (!active()) return;
+        if (!(await saveForOffline('cases', id, docsOf(snap), me))) continue;
+      }
+      if (!active()) return;
+      await db.update('kv', 'photosAgain', (pending) => {
+        const left = pending?.filter((x) => x !== id);
+        return left?.length ? left : null;
+      });
+    }
+  } catch (e) {
+    log.warn('照片', '照片還沒重新下載完，下次同步再試', e.message);
+  } finally {
+    fetching = false;
+  }
+});
 
 const feed = createPhotoFeed({
   // 和以前一次讀完用同一個查詢：手機快取裡已經有的照片不會重新下載

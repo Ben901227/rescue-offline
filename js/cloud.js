@@ -20,7 +20,7 @@ import { encode, decode } from './lib/fsCodec.js';
 import { hasPhoneEdits } from './lib/carry.js';
 import { keepHidden, cleanTrackName, cleanTeam, cleanDate } from './lib/trackTags.js';
 import { listCarry, getCarry, dropCarry, withCarried, remember, STASH } from './carry.js';
-import { dropOldCache } from './projectSwitch.js';
+import { dropOldCache, hasUnsent } from './projectSwitch.js';
 import { slimTracks, pointCount } from './lib/gpx.js';
 import { planImport, writeEach, MAX_BATCH } from './lib/memberImport.js';
 import { pickName } from './lib/people.js';
@@ -321,6 +321,7 @@ async function wipeCloudData(reason) {
   try {
     await terminate(fs);
     await clearIndexedDbPersistence(fs);
+    await kv.set(CACHE, 'empty');
   } catch {
     /* 下次重新開啟 App 時會清 */
   }
@@ -809,6 +810,7 @@ function casesQuery(root) {
 }
 
 function startCaseListener(root) {
+  if (mineOnly(root)) noteCache();
   const me = email();
   const run = (listenRun = {});
   let owned = null;
@@ -829,6 +831,7 @@ function startCaseListener(root) {
       const last = { email: email(), at: new Date().toISOString(), ...((await owned) === false ? { confirmed: false } : {}) };
       if (email() === me) kv.set('cloudLast', last).catch(() => {});
       maybeUploadLogs();
+      window.dispatchEvent(new Event('cloud-synced'));
     }
     checkQueued().catch((e) => log.warn('同步', '檢查還沒上傳的修改失敗', e.message));
   };
@@ -853,6 +856,7 @@ function startCaseListener(root) {
       // 伺服器的清單一收到就記下，不等寫進手機：剛被加入的案件才不會被舊清單當成沒有參與而刪掉
       const ids = snap.metadata.fromCache ? null : new Set(snap.docs.map((d) => d.id));
       if (ids) confirmed = ids;
+      if (snap.docs.length && !mineOnly(root)) noteCache();
       run.busy = (run.busy || 0) + 1;
       try {
         await mirrorChanges(snap);
@@ -921,6 +925,7 @@ function applyAccess(restricted) {
   if (restricted === state.restricted) return rightsChanged();
   log.info('同步', restricted ? '案件改為只有參與的人看得到' : '案件改回全部隊員都看得到');
   setState({ restricted });
+  noteCache(); // 練習模式不會重新監聽，也要記
   switchRoot();
 }
 const isRestricted = (snap) => snap.exists() && snap.data().cases === 'restricted';
@@ -980,10 +985,64 @@ async function doPurge() {
   }
 }
 
+// ---------- 清掉 Firestore 離線快取裡不能看的案件 ----------
+// dropCase 只清 App 自己的資料；Firestore 另外存了一份案件、照片和航跡，只能整份清掉再重新下載。
+// 使用中清掉會弄丟還沒送出的修改、讓各頁的監聽斷掉，所以只記下來，等下次打開 App、登入狀態還沒交給畫面之前才清。
+// kv 'cacheState'：all 是有全部案件；stale 是有不能看的案件，要清；empty 是空的；clean:帳號 是只有那個帳號能看的案件
+const CACHE = 'cacheState';
+const TAB_LOCK = 'app-tab'; // 每個開著的分頁各拿一份，用來知道有沒有別的分頁也在用快取
+const PHOTOS_AGAIN = 'photosAgain'; // 清掉後要重新抓照片的案件（js/photos.js），路線、航跡、握手範圍會自己同步
+let signingIn = null; // 正在清快取、確認登入狀態
+async function markCache() {
+  const me = email();
+  if (HELD || !state.role || !me) return;
+  const limited = state.restricted && !isStaff() && !isTrainee(); // 練習模式中也算
+  if (!limited && casesRoot() !== 'cases') return;
+  const used = (await kv.get(OWNER)) || (await kv.get('cloudLast')); // 沒有記過狀態的舊版手機，用有沒有同步過來分
+  await local.update('kv', CACHE, (now = used ? 'all' : 'empty') => (!limited ? 'all' : now === 'empty' || now === `clean:${me}` ? `clean:${me}` : 'stale'));
+}
+const noteCache = () => markCache().catch((e) => log.warn('同步', '記錄離線快取狀態失敗', e.message));
+async function otherTabs() {
+  const { held = [] } = (await navigator.locks?.query?.()) || {};
+  return held.filter((l) => l.name === TAB_LOCK).length > 1;
+}
+async function cleanCache(user) {
+  if (HELD || !navigator.onLine || (await kv.get(CACHE)) !== 'stale') return;
+  const me = user.email?.toLowerCase();
+  const busy = async () => {
+    const why = (await otherTabs()) ? '另一個分頁也開著 App' : (await hasUnsent()) ? '還有修改沒送到雲端（也可能是別的帳號的）' : ''; // 別的帳號沒送出的也要留給他送
+    if (why) log.info('同步', '這次不清除離線快取，下次打開再試', why);
+    return !!why;
+  };
+  // 清掉後要重新下載：真的連得到伺服器、也還在名單上才清
+  if ((await busy()) || (await checkAccess(user, me, 4000)) !== true) return;
+  try {
+    await within(terminate(fs), 3000);
+    if (await busy()) return;
+    // 路線與航跡另有本機副本；標記和握手範圍只在 Firestore。先撤下「已下載」，避免清完就斷線時誤報。
+    for (const id of await local.keys('cases')) {
+      await local.update('cases', id, (c) => {
+        if (c?._sync?.source !== 'cloud' || !c._sync.loaded) return;
+        return { ...c, _sync: { ...c._sync, loaded: { ...c._sync.loaded, marks: false, handshakes: false } } };
+      });
+    }
+    await app?.reload();
+    if (await busy()) return;
+    const mine = (await local.all('cases')).filter((c) => formal(c) && isLiveCase(c, { currentId: app?.current?.id })).map((c) => c.id);
+    await kv.set(PHOTOS_AGAIN, mine);
+    await within(clearIndexedDbPersistence(fs), 5000);
+    await kv.set(CACHE, `clean:${me}`);
+    log.info('同步', '已清除離線快取裡不能看的案件，重新下載自己的案件');
+  } finally {
+    fs = openStore();
+  }
+}
+
 // 移除一個案件和它在手機上的所有東西。還沒上傳的不能無聲消失：記下來提醒使用者
 // 手機上是別的帳號留下的資料（foreign）時只移除案件：那個人的標記點、航跡、草稿和還沒送出的紀錄都留著，等他登入再處理，也不拿去提醒現在這個人
 async function dropCase(id) {
   drops.set(id, (drops.get(id) || 0) + 1);
+  await kv.set(CACHE, 'stale');
   stopCase(id);
   if (foreign) {
     await local.delete('cases', id);
@@ -1308,7 +1367,14 @@ export function start(appState) {
   app = appState;
   let explicitSignOut = false;
   window.addEventListener('cloud-signout', () => (explicitSignOut = true));
+  navigator.locks?.request?.(TAB_LOCK, { mode: 'shared' }, () => new Promise(() => {}))?.catch(() => {});
+  let turn = 0;
   onAuthStateChanged(auth, async (user) => {
+    const mine = ++turn;
+    let done;
+    const now = (signingIn = user ? new Promise((r) => (done = r)) : null);
+    if (user) await cleanCache(user).catch((e) => log.warn('同步', '這次不能清除離線快取，下次打開再試', e.message));
+    if (mine !== turn) return done?.(); // 等待期間登出或換帳號了
     // 之前登入過、這次沒按登出卻變成未登入：記下來方便追查
     const last = await kv.get('cloudLast').catch(() => null);
     if (!user && last?.email && !explicitSignOut) {
@@ -1320,12 +1386,16 @@ export function start(appState) {
     const access = await kv.get(ACCESS).catch(() => null);
     const lost = await kv.get(LOST).catch(() => null);
     knownRoot = (await kv.get('mirrorRoot').catch(() => null)) || null;
-    setState({ user, role: null, personId: null, restricted: !!access?.restricted, lost: lostOf(lost, user?.email?.toLowerCase()), status: user ? 'connecting' : 'signed-out', error: null, authKnown: true, tester: null, practice: !!(await kv.get('practice').catch(() => false)) });
+    const practice = !!(await kv.get('practice').catch(() => false));
+    if (mine !== turn) return done?.();
+    setState({ user, role: null, personId: null, restricted: !!access?.restricted, lost: lostOf(lost, user?.email?.toLowerCase()), status: user ? 'connecting' : 'signed-out', error: null, authKnown: true, tester: null, practice });
     retries = 0;
     if (user) gateMsg = '';
     if (user) kv.del('needRelogin').then(emit).catch(() => {});
     if (user) startListeners();
     else stopListeners();
+    done?.();
+    if (signingIn === now) signingIn = null;
   });
   window.addEventListener('online', () => {
     flushCarry();
@@ -1419,6 +1489,13 @@ export async function saveAndUpload(c, routeChange, { base, norm, ask = conflict
     await local.put('cases', rec);
     return true;
   };
+  // 剛打開 App、還在清離線快取：等登入狀態和角色確認好，不要當成沒登入
+  if (signingIn) {
+    const pendingUser = auth.currentUser;
+    await signingIn;
+    for (const end = Date.now() + 8000; state.user && !state.role && state.status === 'connecting' && Date.now() < end; ) await new Promise((r) => setTimeout(r, 100));
+    if (pendingUser && auth.currentUser !== pendingUser) return cut();
+  }
   let prev = (await local.get('cases', c.id)) || {};
   c = { ...omitAccess(freshenRoutes(c, prev)), ...pickAccess(prev) }; // 參與者名單、結案時間不從這裡改
   // 還沒上過雲端的案件（只在這支手機、或舊版 Drive 來的）一律整份上傳
@@ -1434,7 +1511,7 @@ export async function saveAndUpload(c, routeChange, { base, norm, ask = conflict
   const onPhone = { ...mine, _sync: prev._sync, _localEdit: true, ...(fromCloud ? { _base: prev._localEdit ? prev._base : stripLocal(prev) } : {}) };
   if (!state.user) {
     if (!(await keep(onPhone))) return cut();
-    return { uploaded: false, reason: '尚未登入，只存在這支手機。登入後請重新儲存' };
+    return { uploaded: false, reason: fromCloud ? '尚未登入，只存在這支手機。登入後請重新儲存' : '尚未登入，只存在這支手機。登入後可以從摘要上傳' };
   }
   // 角色還沒讀到前不知道該寫正式還是練習資料，先只存手機
   if (!state.role) {
@@ -1907,6 +1984,7 @@ export async function syncNow() {
     startListeners();
   } else {
     setState({ status: 'synced', error: null, lastSync: new Date().toISOString() });
+    window.dispatchEvent(new Event('cloud-synced'));
   }
   await maybeUploadLogs(true);
   return n;
@@ -2098,6 +2176,7 @@ export const roleChipHtml = (role) => (role ? ` <span class="chip ${ROLE_CHIP[ro
 
 export function cloudCardHtml() {
   const s = state;
+  if (!s.user && !s.authKnown) return '<h2>雲端同步</h2><p class="small" role="status">正在確認登入狀態…</p>';
   if (!s.user) {
     return `<h2>雲端同步</h2>
       <p class="small">用 Google 帳號登入，取得你有權限的案件。登入時只會分享你的 email，<b>不會存取你的雲端硬碟</b>。</p>

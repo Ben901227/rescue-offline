@@ -1,6 +1,6 @@
 import { esc, has, nl2br, linkify } from '../ui.js';
 import { icon } from '../icons.js';
-import { caseStatus, foundDistance, foundDays, hasDebrief, debriefForEdit, signalPoints } from '../lib/caseSchema.js';
+import { caseStatus, foundDistance, foundDays, searchDay, hasDebrief, debriefForEdit, signalPoints } from '../lib/caseSchema.js';
 import { wgs84ToTwd97 } from '../lib/twd97.js';
 import { KEY_POINTS } from '../lib/mapLabels.js';
 import { watchPhotos, PARTIAL_TEXT, thumbsHtml, bindThumbs, releaseUrls, photoImg, upgradeImg, swapHtml, sensLabel, pickAndUpload } from '../photos.js';
@@ -10,6 +10,8 @@ import { showAccess, accessHref, readOnlyBanner } from './caseaccess.js';
 import { showCallout, calloutHref } from './callout.js';
 import { showAttendance, attendanceHref } from './attendance.js';
 import { isLoaded } from '../lib/liveCase.js';
+import { todayTW } from '../lib/roster.js';
+import { drawUnsent } from '../saveStatus.js';
 import { createFoldState } from '../lib/foldState.js';
 
 const telLink = (phone) => `<a class="btn small primary" href="tel:${esc(phone.replace(/[^\d+]/g, ''))}">撥打</a>`;
@@ -50,17 +52,10 @@ function fold(key, title, body, { cls = '', style = '', extra = '' } = {}) {
     </details>`;
 }
 
-function daysSince(dateStr) {
-  if (!dateStr) return null;
-  const d = new Date(`${dateStr}T00:00:00`);
-  if (Number.isNaN(+d)) return null;
-  return Math.floor((Date.now() - d) / 86400000) + 1;
-}
-
 function statusCard(c) {
   const s = caseStatus(c);
   const found = s === '已尋獲';
-  const day = daysSince(c.meta.reportDate);
+  const day = searchDay(c.meta.reportDate, todayTW());
   const took = foundDays(c);
   return fold(
     'status',
@@ -313,6 +308,7 @@ export function render(el, app) {
     <div class="stack">
       ${c.meta.notice ? `<div class="banner" role="note">${icon('alert')}<span>${esc(c.meta.notice)}</span></div>` : ''}
       ${readOnlyBanner(c)}
+      <div class="banner plain unsent" id="unsent" role="note" hidden></div>
       ${statusCard(c)}
       ${taskCard(c)}
       ${foundCard(c)}
@@ -331,6 +327,7 @@ export function render(el, app) {
     </div>`;
 
   const wrap = el.firstElementChild;
+  drawUnsent(wrap.querySelector('#unsent'), c, app);
   // 從某一區的「編輯」存檔回來時，捲回那一區（照片載入後版面會變，再對一次）
   const at = new URLSearchParams(location.hash.split('?')[1] || '').get('at');
   const backTo = () => {

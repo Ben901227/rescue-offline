@@ -25,7 +25,7 @@ export async function cloudReachable() {
 }
 
 // 讀舊快取裡還沒送出的寫入。快取不存在就回傳空的，不要順便建一個
-function readPending(project) {
+function readPending(project, { strict = false } = {}) {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(cacheName(project));
     req.onupgradeneeded = () => req.transaction.abort();
@@ -34,6 +34,7 @@ function readPending(project) {
       const d = req.result;
       if (!d.objectStoreNames.contains('mutations')) {
         d.close();
+        if (strict) return reject(new Error('無法辨識離線快取格式'));
         return resolve([]);
       }
       const all = d.transaction('mutations').objectStore('mutations').getAll();
@@ -48,6 +49,9 @@ function readPending(project) {
     };
   });
 }
+
+// 現在這個專案還有沒有沒送出的寫入，不管是哪個帳號的。讀不出來就丟出錯誤
+export const hasUnsent = async () => (await within(readPending(FIREBASE.projectId, { strict: true }), 5000)).length > 0;
 
 // 回傳有沒有讀成功
 async function savePending(project) {

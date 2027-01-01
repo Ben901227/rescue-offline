@@ -275,8 +275,16 @@ export const initializeFirestore = () => ({ path: '' });
 export const persistentLocalCache = () => ({});
 export const persistentMultipleTabManager = () => ({});
 export const CACHE_SIZE_UNLIMITED = -1;
-export const terminate = async () => {};
-export const clearIndexedDbPersistence = async () => {};
+// 離線快取：steps 記下關掉、清除的順序，fail 模擬清不掉，onStop 在關掉之後執行
+export const cache = { steps: [], fail: null, onStop: null };
+export const terminate = async () => {
+  cache.steps.push('terminate');
+  cache.onStop?.();
+};
+export const clearIndexedDbPersistence = async () => {
+  cache.steps.push('clear');
+  if (cache.fail) throw cache.fail;
+};
 export const indexedDBLocalPersistence = {};
 export const initializeAuth = () => ({});
 export class GoogleAuthProvider {

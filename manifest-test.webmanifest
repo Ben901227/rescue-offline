@@ -1,0 +1,30 @@
+{
+  "name": "【測試】搜救資訊離線版",
+  "short_name": "測試搜救",
+  "description": "測試站僅供演練，請使用虛構資料。",
+  "lang": "zh-Hant",
+  "start_url": "./#/summary",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f6f4f1",
+  "theme_color": "#5828b0",
+  "icons": [
+    {
+      "src": "icons/test-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/test-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/test-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

@@ -133,4 +133,4 @@ export function signupState(s, notice, queued = null) {
 }
 
 // 手機上還沒有案件時，打開 App 要不要留在網址指定的頁面。召集連結會傳到 LINE，收到的人多半沒有這個案件；手機通知也會打開設定、管理頁
-export const staysWithoutCase = (hash) => /^#\/(cases|list)/.test(hash) || /^#\/(callout|notice|signups|settings|admin)(\?|$)/.test(hash);
+export const staysWithoutCase = (hash) => /^#\/(cases|list)/.test(hash) || /^#\/(gps|callout|notice|signups|settings|admin)(\?|$)/.test(hash);

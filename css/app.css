@@ -160,6 +160,7 @@ main.full { padding: 0; max-width: none; }
 .card.accent { border-color: var(--accent); }
 .banner { display: flex; gap: 8px; align-items: flex-start; font-size: .9rem; padding: 10px 14px; border-radius: var(--radius); background: var(--warn-soft); color: var(--warn); }
 .banner[hidden] { display: none; }
+.banner.unsent .btn { margin-top: 8px; }
 .draft-offer { margin-top: 8px; }
 .draft-offer + .draft-offer { margin-top: 12px; padding-top: 12px; border-top: 1px solid currentColor; }
 #bootFail { margin: calc(var(--topbar-h) + var(--safe-t) + 16px) 16px 0; }
@@ -329,6 +330,8 @@ textarea { min-height: 120px; font-family: ui-monospace, Menlo, monospace; font-
   background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-size: .9rem;
   max-width: calc(100% - 32px); box-shadow: 0 4px 14px rgba(0,0,0,.25);
 }
+.toast.top { bottom: auto; top: calc(var(--topbar-h) + var(--safe-t) + 8px); left: auto; right: 8px; transform: none; max-width: min(320px, calc(100% - 16px)); }
+body:is(.has-update, .has-cloudbar) .toast.top { top: calc(var(--topbar-h) + var(--safe-t) + 76px); }
 .muted { color: var(--muted); }
 .small { font-size: .85rem; }
 .hidden { display: none !important; }

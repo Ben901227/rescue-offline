@@ -78,9 +78,9 @@ test('報名狀態：還在手機上的優先說明', () => {
   assert.match(signupState(s('p1', { status: 'removed', cancelReason: '人數調整' }), notice).text, /人數調整/);
 });
 
-test('手機上沒有案件時，從召集連結進來要留在那一頁；其他頁照舊回目錄', async () => {
+test('手機上沒有案件時，從定位或召集連結進來要留在那一頁；其他頁照舊回目錄', async () => {
   const { staysWithoutCase } = await import('../js/lib/calloutView.js');
-  for (const h of ['#/callout?id=c1', '#/signups?id=c1', '#/notice?id=c1', '#/cases', '#/list', '#/settings', '#/admin']) assert.equal(staysWithoutCase(h), true, h);
+  for (const h of ['#/gps', '#/callout?id=c1', '#/signups?id=c1', '#/notice?id=c1', '#/cases', '#/list', '#/settings', '#/admin']) assert.equal(staysWithoutCase(h), true, h);
   for (const h of ['', '#/', '#/map', '#/summary', '#/calloutx']) assert.equal(staysWithoutCase(h), false, h);
 });
 

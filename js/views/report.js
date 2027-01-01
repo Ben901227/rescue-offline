@@ -11,7 +11,7 @@ import { normalizeCase } from '../lib/caseSchema.js';
 import { buildArchive, buildAssistReport } from '../lib/report.js';
 import { toDocx, THUMB_ONLY } from '../export/docx.js';
 import { renderPdf } from '../export/pdfRender.js';
-import { HELD } from '../config.js';
+import { HELD, TESTERS_ONLY } from '../config.js';
 import { isLoaded } from '../lib/liveCase.js';
 import { isStaff, freshRoutes, state as cloud } from '../cloud.js';
 import { listMarks } from '../marks.js';
@@ -199,7 +199,7 @@ export async function render(el) {
   if (imagePdf) pdfBtn.onclick = () => makeImagePdf(el, model, T, c, pdfBtn, stale);
   else pdfBtn.onclick = () => {
     const old = document.title;
-    document.title = model.fileBase;
+    document.title = (TESTERS_ONLY ? '【測試】' : '') + model.fileBase;
     restoreTitle = () => {
       document.title = old;
       restoreTitle = null;

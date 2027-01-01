@@ -6,6 +6,7 @@
 <title>搜救資訊 App 使用教學</title>
 <meta name="description" content="搜救資訊離線版 App 的一步一步使用教學，適合第一次使用的隊員。">
 <link rel="icon" href="icons/icon-192.png">
+<script type="module" src="js/siteIdentity.js"></script>
 <style>
 :root {
   --bg: #faf7f2;
@@ -285,9 +286,9 @@ footer { margin-top: 40px; color: var(--muted); font-size: .9rem; text-align: ce
         <svg role="img" aria-label="App 網址的 QR Code" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 37 37" class="segno"><path class="qrline" stroke="#1c1917" d="M2 2.5h7m1 0h1m2 0h1m1 0h2m1 0h3m7 0h7m-33 1h1m5 0h1m1 0h2m3 0h2m3 0h2m6 0h1m5 0h1m-33 1h1m1 0h3m1 0h1m1 0h7m1 0h1m2 0h3m4 0h1m1 0h3m1 0h1m-33 1h1m1 0h3m1 0h1m2 0h2m1 0h1m1 0h1m1 0h1m1 0h1m1 0h2m2 0h1m1 0h1m1 0h3m1 0h1m-33 1h1m1 0h3m1 0h1m1 0h2m1 0h1m1 0h1m1 0h3m3 0h1m4 0h1m1 0h3m1 0h1m-33 1h1m5 0h1m4 0h1m1 0h5m1 0h1m1 0h4m1 0h1m5 0h1m-33 1h7m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h7m-24 1h3m1 0h4m-17 1h1m2 0h6m3 0h1m1 0h1m1 0h3m1 0h1m2 0h3m2 0h1m1 0h3m-33 1h2m1 0h3m7 0h3m1 0h3m1 0h3m4 0h4m-32 1h5m1 0h5m1 0h2m1 0h2m5 0h5m1 0h5m-33 1h1m1 0h1m10 0h1m4 0h2m2 0h2m1 0h1m1 0h1m2 0h3m-31 1h1m1 0h1m1 0h1m1 0h1m3 0h2m1 0h1m1 0h1m1 0h1m3 0h5m-27 1h1m2 0h1m3 0h1m2 0h1m1 0h2m2 0h5m1 0h1m1 0h1m1 0h1m2 0h1m-29 1h1m1 0h4m2 0h1m1 0h1m1 0h2m1 0h1m1 0h2m3 0h1m1 0h1m1 0h1m-27 1h1m7 0h2m1 0h2m1 0h1m1 0h1m1 0h1m1 0h2m1 0h1m1 0h4m1 0h1m-33 1h2m1 0h1m1 0h4m4 0h4m3 0h1m2 0h1m1 0h5m-30 1h3m2 0h1m3 0h1m1 0h1m1 0h1m1 0h1m1 0h4m1 0h1m3 0h1m1 0h1m1 0h1m1 0h1m-32 1h1m1 0h1m2 0h1m2 0h3m3 0h5m1 0h1m1 0h1m3 0h1m1 0h4m-33 1h1m1 0h2m4 0h3m3 0h1m5 0h1m1 0h3m1 0h1m1 0h3m-29 1h1m1 0h1m1 0h4m1 0h3m2 0h1m1 0h2m2 0h1m1 0h1m4 0h1m2 0h1m-33 1h2m1 0h3m4 0h2m2 0h1m6 0h3m3 0h4m-31 1h1m5 0h1m2 0h1m2 0h2m5 0h8m1 0h1m1 0h3m-33 1h1m2 0h3m1 0h3m2 0h2m1 0h1m1 0h1m1 0h2m4 0h1m2 0h1m1 0h1m-31 1h4m1 0h3m2 0h2m1 0h2m1 0h1m6 0h6m2 0h2m-25 1h4m3 0h4m2 0h4m3 0h1m1 0h2m-32 1h7m1 0h1m6 0h3m1 0h2m2 0h2m1 0h1m1 0h1m1 0h1m-31 1h1m5 0h1m1 0h1m2 0h2m1 0h1m2 0h2m4 0h2m3 0h5m-33 1h1m1 0h3m1 0h1m1 0h3m1 0h1m2 0h3m2 0h2m1 0h6m-29 1h1m1 0h3m1 0h1m1 0h4m4 0h1m1 0h1m3 0h1m1 0h2m1 0h1m1 0h4m-33 1h1m1 0h3m1 0h1m2 0h1m2 0h1m1 0h2m1 0h4m1 0h4m1 0h2m2 0h2m-33 1h1m5 0h1m2 0h1m4 0h1m4 0h2m6 0h6m-33 1h7m1 0h4m1 0h3m1 0h1m1 0h1m3 0h2m1 0h3"/></svg>
         <div>
           <p>或是直接點下面的網址：</p>
-          <a class="url" id="appUrl" href="./">https://eastern-rescue.github.io/rescue-offline/</a><br>
+          <a class="url" id="appUrl" href="https://eastern-rescue.github.io/rescue-offline/">https://eastern-rescue.github.io/rescue-offline/</a><br>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
-            <a class="copy open" href="./">打開 App</a>
+            <a class="copy open" id="openApp" href="./">打開 App</a>
             <button class="copy" type="button" id="copyUrl" style="background:var(--card);color:var(--text);border:2px solid var(--line)">複製網址</button>
           </div>
           <p class="muted" style="margin-top:8px">iPhone 請用 <b>Safari</b> 打開；Android 請用 <b>Chrome</b> 打開。</p>
@@ -375,7 +376,7 @@ footer { margin-top: 40px; color: var(--muted); font-size: .9rem; text-align: ce
               <div class="ph-card"><b>雲端同步</b><br>用 Google 帳號登入，取得你有權限的案件。
                 <div class="ph-btn pri tap" style="margin-top:6px">以 Google 登入</div></div>
               <div class="ph-btn">＋ 新增案件</div>
-              <div class="ph-card"><b>離線準備</b><br>○ 加入主畫面<br>○ 同步或新增案件資料</div>
+              <div class="ph-card"><b>離線準備</b><br>○ 加入主畫面<br>○ 先登入取得案件，或新增案件</div>
             </div>
             <div class="ph-tab"><span class=""><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>摘要</span><span class=""><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3z"/><path d="M9 3v15M15 6v15"/></svg>地圖</span><span class=""><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>定位</span><span class=""><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m8 12 3 3 5-6"/></svg>任務</span><span class="on"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9l-2-3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z"/></svg>案件</span></div>
           </div>
@@ -514,7 +515,7 @@ footer { margin-top: 40px; color: var(--muted); font-size: .9rem; text-align: ce
         </figure>
       </div>
       <div class="callout tip" role="note"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false"><rect x="5" y="8" width="14" height="13" rx="2"/><path d="M9 8 15 3"/><circle cx="12" cy="15" r="3"/></svg><div><p><b>用無線電回報時</b>，唸大大的那組「TWD97 座標」數字就可以，例如「三零三九九零、二七六九二零七」。</p></div></div>
-      <p>想記住某個地方（例如發現腳印），按 <span class="btnlike plain">打點</span>，取個名字就會存起來。</p>
+      <p>想記住某個地方（例如發現腳印），按 <span class="btnlike plain">打點</span>，取個名字就會存起來。<b>還沒選案件時也能直接開啟定位頁打點</b>：App 會先記住那個位置和時間，等你選好案件，再請你確認要存到哪個案件。還沒存好之前不要關掉 App。登出或換帳號會取消暫存。若定位權限被關閉，請先開啟權限，再按「重新定位」。</p>
     </article>
 
     <article class="step" id="s8">
@@ -625,7 +626,7 @@ footer { margin-top: 40px; color: var(--muted); font-size: .9rem; text-align: ce
         <li><b>失蹤後第幾天尋獲</b>：App 會自動算，只要填兩個地方：「基本資料」的<b>失蹤日期</b>，和「發現失聯者」的<b>發現時間</b>（要寫年月日，例如 2026-10-12 11:36）。<b>失蹤當天算第 1 天</b>，例如 10 月 9 日失蹤、10 月 12 日找到，就是第 4 天。沒填失蹤日期時，會改從通報日期算，寫成「通報後第幾天尋獲」。</li>
         <li><b>可通訊／訊號點</b>：在「案件所在地與地圖」區，「訊號握手資訊」下面按 <span class="btnlike plain">＋ 新增訊號點</span>，一個地點一筆。填<b>地點</b>（例如：稜線 2K 鞍部）、<b>電信或頻道</b>（例如：中華電信 2 格、145.00 可通指揮所）和備註。<b>座標可以不填</b>；有填的話會標在地圖上。要改就直接改字，要刪按那一筆右上角的 ✕。</li>
         <li><b>行後檢討</b>：案件結束後，打開最下面的「行後檢討」區，填<b>原因</b>、<b>經驗與建議</b>（一行寫一則）、<b>資料來源</b>、<b>連結</b>和<b>新聞</b>。知道多少填多少，都沒填就不會顯示。填了之後摘要頁最下面會多一區「行後檢討」，匯出的存檔版也會有。</li>
-        <li>填好按最下面的 <span class="btnlike">儲存並上傳</span>，全隊會自動收到。</li>
+        <li>填好按最下面的 <span class="btnlike">儲存並上傳</span>，看得到這個案件的人會自動收到。<b>還沒登入時</b>，按鈕會寫 <span class="btnlike">儲存到這支手機</span>，只有你自己看得到；摘要最上面會一直寫著<b>「尚未上傳」</b>，登入後按 <span class="btnlike plain">上傳到雲端</span>，別人才看得到。</li>
         <li>現場照片若有可讀取的 JPEG 位置，會自動帶入。失蹤者照片可能是在家中拍的，請確認需要公開位置再按「填入」。從地圖上加照片，會先用地圖選的位置。HEIC 或沒有位置的照片可手填座標、按「用目前位置」或留空。</li>
         <li>按照片旁的「編輯」可以改說明和座標，路線圖只能改說明。離線時會顯示待同步，等連線後再確認結果。</li>
         <li>失蹤者照片：在編輯頁的「失聯者」區按 <span class="btnlike plain">上傳失蹤者照片</span>；現場照片：在編輯頁最下面按 <span class="btnlike plain">上傳現場照片</span>。可以選相簿的照片或直接拍照，照片會自動縮小再上傳。照片下面會顯示<b>上傳的人的名字</b>（成員名單上的名字，沒填就用 Google 帳號的名字）。</li>
@@ -800,7 +801,7 @@ footer { margin-top: 40px; color: var(--muted); font-size: .9rem; text-align: ce
       </ul>
       <p><b>結案</b>：切換之後，編輯頁的狀態不再有「結案」，改在「參與的人」頁最下面按 <span class="btnlike plain">結案</span>。還在收報名的召集會一起結束。結案後大家只能看，不能再改；<b>行後檢討</b>還可以補寫 30 天。結錯了請幹部按 <span class="btnlike plain">重新開案</span>。</p>
       <p><b>幹部找漏掉的案件</b>：在 <b>案件</b> 頁按 <span class="btnlike plain">還沒設定參與者</span>，就會只列出還沒有名單的案件。</p>
-      <p class="muted">你被移出名單後就看不到案情，畫面會寫「你不在這個案件的參與名單」；手機連上網路時會把那個案件從手機移除，包括只存在手機上的標記點和還沒分享的航跡。如果有內容來不及上傳，案件頁會出現「有內容沒有上傳」，寫出是哪個案件、哪一類內容；請告訴那個案件的帶隊官或幹部。</p>
+      <p class="muted">你被移出名單後就看不到案情，畫面會寫「你不在這個案件的參與名單」；手機連上網路時會把那個案件從手機移除，包括只存在手機上的標記點和還沒分享的航跡。下次<b>有網路時完全關閉 App 再打開</b>（只切到其他 App 再切回來不算），會先確認資料都已送出、沒有其他分頁在用，再清除快取並重新下載你參與的案件。若無法確認，會等下次開啟再試。出發前，請確認全隊標記、握手範圍和需要的照片都已下載。如果有內容來不及上傳，案件頁會出現「有內容沒有上傳」，寫出是哪個案件、哪一類內容；請告訴那個案件的帶隊官或幹部。</p>
     </article>
     <article class="step" id="s20">
       <div class="step-head"><span class="num">20</span><h3>看修改歷史、改回舊的內容</h3></div>
@@ -1058,7 +1059,7 @@ footer { margin-top: 40px; color: var(--muted); font-size: .9rem; text-align: ce
     <div class="part-head"><span class="tag">問題</span><h2 id="p5">遇到問題怎麼辦</h2></div>
     <details class="faq"><summary>沒有訊號真的能用嗎？</summary><div><p>可以。只要先在有網路時做完「第一次使用」的 5 個步驟，並且<b>從桌面圖示打開</b>，案件資料、已下載的地圖、定位都能用。</p><p>只有「同步最新資料」和「上傳」需要網路。</p></div></details>
     <details class="faq"><summary>地圖一片空白、看不到地形？</summary><div><p>那個區域的地圖還沒下載。回到有網路的地方，照第 4 步再下載一次。</p></div></details>
-    <details class="faq"><summary>座標一直出不來，或誤差很大？</summary><div><p>請走到<b>天空看得到的空曠地方</b>，等 1～2 分鐘。森林、山谷裡會比較慢、比較不準。畫面上「精度 ±多少公尺」越小越準。</p><p>如果顯示「未允許定位權限」：iPhone 到「設定 → 隱私權與安全性 → 定位服務 → Safari」開啟；Android 到「設定 → 應用程式 → Chrome → 權限 → 位置」開啟。</p></div></details>
+    <details class="faq"><summary>座標一直出不來，或誤差很大？</summary><div><p>請走到<b>天空看得到的空曠地方</b>，等 1～2 分鐘。森林、山谷裡會比較慢、比較不準。畫面上「精度 ±多少公尺」越小越準。</p><p>如果顯示「未允許定位權限」：iPhone 到「設定 → 隱私權與安全性 → 定位服務 → Safari」開啟；Android 到「設定 → 應用程式 → Chrome → 權限 → 位置」開啟。 開好之後，回到「定位」頁按 <span class="btnlike plain">重新定位</span>。</p></div></details>
     <details class="faq"><summary>按「以 Google 登入」後畫面空白、回不到 App？</summary><div><p>先回到 App 再按一次「以 Google 登入」。還是不行的話，到 ⚙︎ 設定 →「使用記錄」按 <span class="btnlike">複製／分享使用記錄</span>，貼給管理員。</p></div></details>
     <details class="faq"><summary>登入後顯示「不在成員名單內」？</summary><div><p>你的 Google 帳號還沒被加入。隊員請按 <span class="btnlike">申請綁定</span> 填資料（見第 3 節）；不是隊員，請把你的 Gmail 傳給管理員，加入名單後重新打開 App 就好。</p><p>如果是<b>選錯帳號</b>，App 會自動登出，手機上的案件和還沒上傳的修改都還在。再按一次 <span class="btnlike">以 Google 登入</span>，選原本的帳號就好。</p><p>請不要同時開著<b>兩個 App 分頁</b>登入，可能要多等幾秒才會連上。如果一直連不上，把其他分頁關掉，再重新打開 App。手機上的資料不會因此被清掉。</p><p class="muted">原本的帳號被管理員移出名單時，手機上的雲端案件會全部清掉，還沒上傳的修改、名稱有「（手機上的版本）」的案件也會一起清掉。沒登入時自己新增、從沒上傳過的案件會留著；登入後新增的算雲端案件，會一起清掉。隊員被改成學員時也一樣。</p><p class="muted">自己按 <b>登出</b> 時，名稱有「（手機上的版本）」的案件會留在手機，不需要的話請自己刪除。</p></div></details>
     <details class="faq"><summary>畫面上方出現「雲端已更換」？</summary><div><p>搜救隊的雲端資料庫搬家了，每支手機都要切換並再登入一次。在<b>訊號好的地方</b>按 <span class="btnlike">切換</span>，再按 <span class="btnlike">以 Google 登入</span> 就好，原本的案件都還在。在山上可以先不切換：App 會照常讓你看原本的資料，這時拍的照片、改的內容先存在手機，切換並登入後再處理。已經分享給全隊的航跡，要等切換並登入後才能修改或刪除。還沒切換時看不到別人的新資料，下山後請盡快切換。</p><p><b>請先登入再編輯</b>：還沒登入時改的內容只存在你的手機。登入後如果和雲端不同，會另外存成一個「（手機上的版本）」的案件，請自己比對、把需要的內容補到原本的案件。新雲端沒有的案件和航跡會變成「只在這支手機」，不會刪掉。</p><p>登入後連著網路把常用的案件和照片打開一次，手機才會重新存一份，沒訊號時也看得到。</p></div></details>
@@ -1119,6 +1120,13 @@ footer { margin-top: 40px; color: var(--muted); font-size: .9rem; text-align: ce
   tabs.ios.addEventListener('click', () => show('ios'));
   tabs.android.addEventListener('click', () => show('android'));
   if (/Android/i.test(navigator.userAgent)) show('android');
+
+  // 在測試站看教學時，這顆按鈕打開的是測試站，要寫清楚；上面的網址、QR Code、複製的都是正式站
+  if (location.hostname === 'ben901227.github.io') {
+    document.getElementById('openApp').textContent = '打開測試站';
+    document.querySelector('h1').textContent = '【測試】搜救資訊 App 使用教學';
+    document.getElementById('openApp').parentElement.insertAdjacentHTML('afterend', '<p>分頁標有「【測試】」和紫色燒瓶時，只用虛構資料。請勿輸入真實案情或個資。</p>');
+  }
 
   // 複製網址
   document.getElementById('copyUrl').addEventListener('click', async (e) => {

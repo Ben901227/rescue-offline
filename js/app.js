@@ -22,6 +22,8 @@ import * as insurance from './views/insurance.js';
 import * as callout from './views/callout.js';
 import * as signups from './views/signups.js';
 import { staysWithoutCase } from './lib/calloutView.js';
+import { noCaseWords } from './lib/statusWords.js';
+import { refreshSave, drawUnsent } from './saveStatus.js';
 import * as attendance from './views/attendance.js';
 import * as linechat from './views/linechat.js';
 import * as familyform from './views/familyform.js';
@@ -128,9 +130,10 @@ async function route({ keepScroll = false } = {}) {
   document.querySelectorAll('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tabName));
   active = views[name];
   if (!inPlace) window.scrollTo(0, 0);
-  shownCase = ['summary', 'map', 'tasks', 'case'].includes(name) ? app.current?.id : null;
+  shownCase = ['summary', 'map', 'tasks', 'case', 'gps'].includes(name) ? app.current?.id : null;
   if (!app.current && !['cases', 'gps', 'settings', 'edit', 'admin', 'list', 'report', 'backup', 'access', 'history', 'people', 'person', 'activity', 'bind', 'insurance', 'insured', 'callout', 'notice', 'signups', 'attendance', 'linechat', 'family'].includes(name)) {
-    viewEl.innerHTML = `<div class="card empty"><p>尚未選擇案件</p><a class="btn primary" href="#/list">選擇案件</a></div>`;
+    const w = noCaseWords({ tab: name, signedIn: !!cloud.state.user, canCreate: cloud.canCreate() });
+    viewEl.innerHTML = `<div class="card empty" data-nocase><h1 style="font-size:1.2rem;color:var(--text)">${w.title}</h1><p style="margin:8px 0 16px">${w.text}</p><div class="btn-row">${w.links.map((l, i) => `<a class="btn ${i ? '' : 'primary'}" href="${l.href}">${l.label}</a>`).join('')}</div></div>`;
     return;
   }
   // 確定不在參與名單：不顯示案情，定位頁當作沒有選案件
@@ -198,7 +201,8 @@ await app.reload();
 let currentTab = () => (location.hash.match(/^#\/(\w+)/) || [])[1] || 'summary';
 const SAFE_RERENDER = ['summary', 'tasks', 'cases', 'list'];
 // 背景更新時保持捲動位置，不要把正在看的人跳回頂端
-window.addEventListener('cloud-data', () => SAFE_RERENDER.includes(currentTab()) && route({ keepScroll: true }));
+const noCase = () => !!viewEl.querySelector('[data-nocase]'); // 「還沒有案件」的說明頁，登入或拿到案件後就要換掉
+window.addEventListener('cloud-data', () => (SAFE_RERENDER.includes(currentTab()) || noCase()) && route({ keepScroll: true }));
 // 正在看的案件因為不再參與而從手機移除：回目錄並說明，不要默默換成別的案件
 window.addEventListener('case-dropped', async (e) => {
   if (e.detail !== shownCase) return;
@@ -268,9 +272,13 @@ cloud.onChange((s) => {
   showCloudBar();
   // 練習模式（學員、或隊員打開練習模式）：上方一直顯示「練習」
   document.getElementById('practiceChip').hidden = !(s.user && s.role && cloud.inPractice());
-  const key = `${s.user?.email}|${s.role}|${s.status}|${s.practice}|${cloud.loginMsg}|${s.restricted}|${s.personId}|${s.lost.length}`;
+  const key = `${s.authKnown}|${s.user?.email}|${s.role}|${s.status}|${s.practice}|${cloud.loginMsg}|${s.restricted}|${s.personId}|${s.lost.length}`;
   if (key === lastCloud) return;
   lastCloud = key;
+  gps.claimWaiting();
+  refreshSave();
+  const unsent = document.getElementById('unsent');
+  if (unsent && app.current?.id === shownCase) drawUnsent(unsent, app.current, app);
   // 能看、能改的範圍變了，或有沒上傳的修改要提醒：案件目錄、摘要、任務頁跟著更新（角色確定後才算，免得剛開 App 多畫一次）
   const rights = s.role && s.restricted ? `${s.role}|${s.personId}` : '';
   const rightsChanged = rights !== lastRights || s.lost.length !== lastLost;
@@ -279,7 +287,7 @@ cloud.onChange((s) => {
   // 管理員頁面在角色讀到之前會先顯示沒有權限，角色確定後重畫
   const roleChanged = s.role !== lastRole;
   lastRole = s.role;
-  if (currentTab() === 'cases' || (rightsChanged && SAFE_RERENDER.includes(currentTab())) || (roleChanged && ['report', 'admin', 'backup', 'settings', 'people', 'person', 'activity', 'insurance', 'insured', 'attendance'].includes(currentTab()))) route({ keepScroll: true });
+  if (currentTab() === 'cases' || noCase() || (rightsChanged && SAFE_RERENDER.includes(currentTab())) || (roleChanged && ['report', 'admin', 'backup', 'settings', 'people', 'person', 'activity', 'insurance', 'insured', 'attendance'].includes(currentTab()))) route({ keepScroll: true });
   else if (roleChanged) peopleNotice();
 });
 // 還沒送達的報名和離線記的出勤：確認身分後、連上網路、回到 App 時各試一次。
@@ -355,7 +363,7 @@ async function intro() {
   } else if (!(await kv.get('tourHint').catch(() => true))) {
     // 第一次打開：只提示一次右上角 ? 可以看導覽
     kv.set('tourHint', 1).catch(() => {});
-    setTimeout(() => toast('第一次用嗎？按右上角的 ? ，App 會帶你看每個功能怎麼用', 7000), 1200);
+    setTimeout(() => toast('第一次用嗎？按右上角的 ? ，App 會帶你看每個功能怎麼用', 7000, { top: true }), 1200);
   }
 }
 await intro();

@@ -1,12 +1,14 @@
 // 測試站（舊網址）的擋頁：不是測試人員就不能進 App，請對方改用新網址。只擋畫面，不清手機資料。
 import * as cloud from './cloud.js';
 import { TESTERS_ONLY } from './config.js';
-import { gateView, PROD_URL } from './lib/site.js';
+import { gateView, prodLink, PROD_URL } from './lib/site.js';
 import { esc } from './ui.js';
 
 const view = () => gateView({ testersOnly: TESTERS_ONLY, authKnown: cloud.state.authKnown, user: cloud.state.user, tester: cloud.state.tester });
 export const gated = () => view() !== 'open';
 
+// 載入時就記下來：開機後網址可能被換成別的頁面
+const prodHref = prodLink(location.search, location.hash);
 let shown = null;
 // onOpen：確認是測試人員、可以進 App 時呼叫；onClose：進了 App 之後又被擋（登出、換帳號）時呼叫
 export function renderGate({ onOpen, onClose }) {
@@ -39,7 +41,7 @@ export function renderGate({ onOpen, onClose }) {
     <section class="card">
       <p>搜救資訊離線版的正式網址已經換成：</p>
       <p class="gate-url">${esc(PROD_URL)}</p>
-      <a class="btn primary" style="width:100%;margin-top:12px" href="${esc(PROD_URL)}">前往新網址</a>
+      <a class="btn primary" style="width:100%;margin-top:12px" href="${esc(prodHref)}">前往新網址</a>
       <p class="muted small" style="margin-top:10px">打開後請重新登入，再「加入主畫面」並下載離線地圖。<b>舊的圖示先不要刪</b>：只存在這支手機的案件、標記點、航跡會跟著消失，有需要請先聯絡管理員。</p>
     </section>
     <section class="card">${tester}
